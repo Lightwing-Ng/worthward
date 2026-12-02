@@ -1,4 +1,5 @@
-{# Code version: v1.90.2
+{# Code version: v1.90.3
+   Changed: Loads the Holdings detail toolbar collapse action.
    Changed: Align the HSBC sync preview status with the import steps.
    Added: Pass locally saved portfolio lot assignments to Stock details.
    Fixed: Loads stable first-frame geometry for the Overview range control.
@@ -810,5 +811,5 @@
 {% block page_scripts %}
     <script id="investment_portfolio_lot_assignments" type="application/json">{{ investment_portfolio_lot_assignments|default({})|tojson }}</script>
     <script src="{{ url_for('static', filename='assets/js/chart.js', v=version ~ '-chart-v0.14.1') }}"></script>
-    <script type="module" src="{{ url_for('static', filename='assets/js/investment.js', v=version ~ '-investment-v2.179.2') }}"></script>
+    <script type="module" src="{{ url_for('static', filename='assets/js/investment.js', v=version ~ '-investment-v2.180.0') }}"></script>
 {% endblock %}

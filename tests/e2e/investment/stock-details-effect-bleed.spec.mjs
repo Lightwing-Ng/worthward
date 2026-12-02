@@ -1,4 +1,4 @@
-/* Code version: v1.1.6
+/* Code version: v1.2.0
  * The inline Holdings share drawer follows its owning row.
  */
 import {expect, test} from '@playwright/test';
@@ -46,12 +46,32 @@ test('opens the Holdings summary independently of the single expanded ticker', a
     const tickerDetails = scroll.locator('tr[data-investment-holding-detail]');
     const euv = tickerDetails.filter({has: page.locator('#stock_panel .investment-stock-details-price-chart-card')});
     const dramRow = scroll.locator('tr[data-investment-holdings-ticker="DRAM"]');
+    const summaryIndicator = summary.locator('td').first();
+    const dramLink = dramRow.locator('[data-investment-stock-link]');
+    const toolbar = tickerDetails.locator('.investment-holding-detail-actions');
+    const euvCollapse = toolbar.getByRole('button', {name: 'Collapse EUV details', exact: true});
+    const dramCollapse = toolbar.getByRole('button', {name: 'Collapse DRAM details', exact: true});
+    const before = {pseudo: 'before'};
+    const expectNoChevron = (host) => expect(host).toHaveCSS('content', /^(none|normal)$/, before);
+    const expectExpandedChevron = async (host) => {
+        await expect(host).toHaveCSS('content', '""', before);
+        await expect(host).toHaveCSS('mask-image', /url\(/, before);
+        await expect(host).toHaveCSS('pointer-events', 'none', before);
+        await expect(host).toHaveCSS('transform', /^matrix\(-1, 0, 0, -1,/, before);
+    };
 
     await expect(page.locator('#investment_view_chart')).toHaveCount(0);
     await expect(summaryDetails).toBeHidden();
     await expect(euv).toHaveAttribute('data-investment-holding-detail', 'EUV');
+    await expectNoChevron(summaryIndicator);
+    await expectNoChevron(dramLink);
+    await expect(dramCollapse).toBeHidden();
+    await expect(euvCollapse).toHaveJSProperty('tagName', 'BUTTON');
+    await expect(euvCollapse).toHaveAttribute('aria-controls', 'stock_panel');
+    await expectExpandedChevron(euvCollapse);
     await summaryValue.click();
     await expect(summaryDetails).toBeVisible();
+    await expectExpandedChevron(summaryIndicator);
     await expect(summaryDetails.locator('#investment_equity_chart canvas')).toBeVisible();
     await expect(summaryDetails.locator('#investment_dummy_chart')).toBeVisible();
     await expect(scroll.locator('tbody > tr').first()).toHaveAttribute('data-investment-holdings-overview-row');
@@ -69,19 +89,35 @@ test('opens the Holdings summary independently of the single expanded ticker', a
         }));
     })).toBeLessThanOrEqual(1);
 
-    await dramRow.locator('[data-investment-stock-link]').click();
+    await dramLink.click({position: {x: 1, y: 18}});
     await expect(tickerDetails).toHaveCount(1);
     await expect(tickerDetails).toHaveAttribute('data-investment-holding-detail', 'DRAM');
+    await expectNoChevron(dramLink);
+    await expect(euvCollapse).toBeHidden();
+    await expect(dramCollapse).toHaveAttribute('aria-controls', 'stock_panel');
+    await expectExpandedChevron(dramCollapse);
     await expect(summaryDetails).toBeVisible();
     await summaryValue.click();
     await expect(summaryDetails).toBeHidden();
+    await expectNoChevron(summaryIndicator);
     await expect(tickerDetails).toHaveAttribute('data-investment-holding-detail', 'DRAM');
 
     await summaryValue.click();
     await expect(summaryDetails).toBeVisible();
-    await dramRow.locator('[data-investment-stock-link]').press('Enter');
-    await expect(tickerDetails).toHaveCount(0);
-    await expect(summaryDetails).toBeVisible();
+    const expectDramCollapsed = async () => {
+        await expect(tickerDetails).toHaveCount(0);
+        await expect(dramCollapse).toBeHidden();
+        await expect(dramLink).toBeFocused();
+        await expect(dramLink).toHaveAttribute('aria-expanded', 'false');
+        await expectNoChevron(dramLink);
+        await expect(summaryDetails).toBeVisible();
+    };
+    await dramCollapse.click();
+    await expectDramCollapsed();
+    await dramLink.press('Enter');
+    await expect(dramCollapse).toBeVisible();
+    await dramCollapse.press('Space');
+    await expectDramCollapsed();
 });
 
 for (const width of [390, 806, 1_024]) {
