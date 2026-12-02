@@ -1,7 +1,8 @@
 /**
  * Investment workspace composition entry.
  *
- * Code version: v2.180.0
+ * Code version: v2.180.1
+ * - Fixed: Loads row-aware scrolling for Holdings disclosures.
  * - Added: Loads the collapse button in the expanded Holdings ticker toolbar.
  * - Changed: Load the HSBC paste preview outcome and status icon.
  * - Added: Load cross-broker Portfolio attribution and assigned lots in Stock details.
@@ -108,7 +109,7 @@ import {createInvestmentExportHistoryRuntime} from './investment/runtime/export-
 import {createInvestmentFundingMetricsRuntime} from './investment/runtime/funding-metrics.js?v=investment-funding-metrics-v1.7.3';
 import {createInvestmentHistoryPaginationRuntime} from './investment/runtime/history-pagination.js?v=investment-history-pagination-v1.1.0';
 import {createInvestmentHoldingsLiveRuntime} from './investment/runtime/holdings-live.js?v=investment-holdings-live-v1.9.0';
-import {createInvestmentHoldingsWorkspaceRuntime} from './investment/runtime/holdings-workspace.js?v=investment-holdings-workspace-v1.9.0';
+import {createInvestmentHoldingsWorkspaceRuntime} from './investment/runtime/holdings-workspace.js?v=investment-holdings-workspace-v1.9.1';
 import {createHsbcCreditCardImportRuntime} from './investment/runtime/credit-card-import.js?v=hsbc-credit-card-import-v1.6.1';
 import {createInvestmentImportWorkflowRuntime} from './investment/runtime/import-workflows.js?v=investment-import-workflows-v1.7.2';
 import {
@@ -200,7 +201,8 @@ import {
 import {
     INVESTMENT_LAYOUT_MODULE_VERSION,
     bindInvestmentSectionResizer,
-} from './investment/layout.js?v=investment-layout-v1.7.1';
+    revealInvestmentHoldingRow,
+} from './investment/layout.js?v=investment-layout-v1.7.2';
 import {
     INVESTMENT_TRANSACTION_TABLE_MODULE_VERSION,
     INVESTMENT_HISTORY_PAGE_SIZE,
@@ -225,7 +227,7 @@ const chartAxis = window.WORTHWARD_CHART_AXIS || {};
 const preferenceStorage = window.WORTHWARD_STORAGE || {local: window.localStorage};
 
 window.WORTHWARD_INVESTMENT_MODULE_VERSIONS = Object.freeze({
-    entry: 'v2.180.0',
+    entry: 'v2.180.1',
     chartOrbit: INVESTMENT_CHART_ORBIT_MODULE_VERSION,
     dataUtils: INVESTMENT_DATA_UTILS_MODULE_VERSION,
     importFeedback: INVESTMENT_IMPORT_FEEDBACK_MODULE_VERSION,
@@ -322,6 +324,7 @@ document.addEventListener('DOMContentLoaded', () => {
         sortInvestmentBrokerFilterCodesCore,
         INVESTMENT_LAYOUT_MODULE_VERSION,
         bindInvestmentSectionResizer,
+        revealInvestmentHoldingRow,
         INVESTMENT_TRANSACTION_TABLE_MODULE_VERSION,
         INVESTMENT_HISTORY_PAGE_SIZE,
         buildInvestmentHistoryPage,
