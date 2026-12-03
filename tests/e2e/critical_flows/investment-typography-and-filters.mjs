@@ -1,4 +1,4 @@
-/* Code version: v1.1.2 */
+/* Code version: v1.1.3 */
 import {
     expect,
     test,
@@ -240,10 +240,16 @@ test('uses Longbridge extended-hours quotes for inline Holdings charts without r
         };
     });
     const dailyHistory = [53, 54, 55];
-    await expect.poll(readEndpoint).toMatchObject({
+    let readyEndpoint;
+    await expect.poll(async () => {
+        readyEndpoint = await readEndpoint();
+        return readyEndpoint;
+    }).toMatchObject({
         prices: [...dailyHistory, 55.54], markerHidden: false, markerAligned: true,
+        terminalSegmentColor: expect.any(String),
     });
-    const {terminalSegmentColor: priceLineColor} = await readEndpoint();
+    // Keep the color from the ready frame; a later read can cross a chart rebuild.
+    const {terminalSegmentColor: priceLineColor} = readyEndpoint;
     expect(priceLineColor).toEqual(expect.any(String));
     expect(priceLineColor).not.toBe('transparent');
     const metricGrid = page.locator('.investment-stock-details-metrics');

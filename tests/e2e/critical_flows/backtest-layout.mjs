@@ -1,4 +1,4 @@
-/* Code version: v1.2.2 */
+/* Code version: v1.2.3 */
 import {
     expect,
     test,
@@ -1134,10 +1134,17 @@ test('intersects 1m availability across every required Backtest ticker', async (
     });
 
     await page.goto('/workspaces/backtest?ticker=QQQ&range=1y&strategy=buy-and-hold');
-    await page.locator('#trade_strategy').evaluate((select) => {
+    // Keep the mocked client availability state instead of replacing it with server bootstrap data.
+    await page.locator('#trade_strategy').evaluate((select) => new Promise((resolve) => {
+        select.form.addEventListener('submit', (event) => {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            resolve();
+        }, {capture: true});
         select.value = 'leveraged-rotation';
         select.dispatchEvent(new Event('change', {bubbles: true}));
-    });
+    }));
+    await expect(page.locator('#trade_strategy')).toHaveValue('leveraged-rotation');
 
     await expect.poll(() => presenceSnapshots.find((tickers) => tickers.length === 2) || null).toEqual([
         'QQQ',

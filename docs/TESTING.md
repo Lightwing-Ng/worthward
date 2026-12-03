@@ -1,6 +1,6 @@
 # Testing guide
 
-Documentation version: `v1.104.7`
+Documentation version: `v1.104.8`
 
 ## SQLite persistence verification
 
@@ -54,6 +54,13 @@ initialization frame. Before inspecting chart internals, browser tests wait for
 the exact expected canvas count and a mounted chart with populated datasets and
 labels on every canvas. A changed URL or hidden loading overlay does not prove
 chart readiness.
+
+Stock-details live-endpoint checks capture the rendered line color in the same
+snapshot that satisfies data and marker readiness. A subsequent read can land
+between chart destruction and replacement. Backtest client-availability checks
+intercept the subsequent form submission after the real strategy-change handler
+applies the mocked presence response. This keeps server-rendered bootstrap state
+from replacing that fixture; separate tests cover strategy navigation.
 
 Mobile overlay geometry checks use the existing settled-open helper before
 measuring. Read related parent, child and label rectangles in one browser
