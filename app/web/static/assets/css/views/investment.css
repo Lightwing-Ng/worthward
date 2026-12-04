@@ -1,6 +1,7 @@
-/* Code version: v1.89.2 */
+/* Code version: v1.90.0 */
 
 :root {
+    --investment-broker-filter-chevron-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1.41 1.59 6 6.17l4.59-4.58L12 3l-6 5-6-5z'/%3E%3C/svg%3E");
     --investment-community-share-print-width: 53.98mm;
     --investment-community-share-print-height: 86.50mm;
     --investment-community-share-print-radius: 3.18mm;
@@ -810,7 +811,6 @@
 .investment-broker-filter-trigger.live-trading-broker-trigger,
 .investment-broker-filter-trigger.form-select,
 .investment-stock-details-metric-breakdown-trigger {
-    --investment-broker-filter-chevron-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1.41 1.59 6 6.17l4.59-4.58L12 3l-6 5-6-5z'/%3E%3C/svg%3E");
     position: relative;
     width: 20px;
     min-width: 20px;
@@ -830,7 +830,9 @@
 
 .investment-broker-filter-trigger.live-trading-broker-trigger::before,
 .investment-broker-filter-trigger.form-select::before,
-.investment-stock-details-metric-breakdown-trigger::before {
+.investment-stock-details-metric-breakdown-trigger::before,
+#investment_holdings_panel [data-table-header] .investment-holdings-summary-row:has([data-investment-holdings-overview-toggle][aria-expanded="true"]) > td:first-child::before,
+.investment-holding-detail-collapse::before {
     content: "";
     position: absolute;
     left: 50%;
@@ -3266,6 +3268,15 @@ button.investment-holdings-overview-toggle:focus-visible {
     height: var(--circular-icon-button-size);
     position: relative;
     z-index: calc(var(--layer-surface-content) + 3);
+}
+
+#investment_holdings_panel [data-table-header] .investment-holdings-summary-row:has([data-investment-holdings-overview-toggle][aria-expanded="true"]) > td:first-child::before,
+.investment-holding-detail-collapse::before {
+    transform: translate(-50%, -50%) rotate(180deg);
+}
+
+.investment-holding-detail-collapse {
+    margin-inline-end: auto;
 }
 
 .investment-holding-detail-actions > .investment-share-actions {

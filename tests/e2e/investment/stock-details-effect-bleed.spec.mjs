@@ -1,4 +1,4 @@
-/* Code version: v1.1.6
+/* Code version: v1.3.0
  * The inline Holdings share drawer follows its owning row.
  */
 import {expect, test} from '@playwright/test';
@@ -46,12 +46,32 @@ test('opens the Holdings summary independently of the single expanded ticker', a
     const tickerDetails = scroll.locator('tr[data-investment-holding-detail]');
     const euv = tickerDetails.filter({has: page.locator('#stock_panel .investment-stock-details-price-chart-card')});
     const dramRow = scroll.locator('tr[data-investment-holdings-ticker="DRAM"]');
+    const summaryIndicator = summary.locator('td').first();
+    const dramLink = dramRow.locator('[data-investment-stock-link]');
+    const toolbar = tickerDetails.locator('.investment-holding-detail-actions');
+    const euvCollapse = toolbar.getByRole('button', {name: 'Collapse EUV details', exact: true});
+    const dramCollapse = toolbar.getByRole('button', {name: 'Collapse DRAM details', exact: true});
+    const before = {pseudo: 'before'};
+    const expectNoChevron = (host) => expect(host).toHaveCSS('content', /^(none|normal)$/, before);
+    const expectExpandedChevron = async (host) => {
+        await expect(host).toHaveCSS('content', '""', before);
+        await expect(host).toHaveCSS('mask-image', /url\(/, before);
+        await expect(host).toHaveCSS('pointer-events', 'none', before);
+        await expect(host).toHaveCSS('transform', /^matrix\(-1, 0, 0, -1,/, before);
+    };
 
     await expect(page.locator('#investment_view_chart')).toHaveCount(0);
     await expect(summaryDetails).toBeHidden();
     await expect(euv).toHaveAttribute('data-investment-holding-detail', 'EUV');
+    await expectNoChevron(summaryIndicator);
+    await expectNoChevron(dramLink);
+    await expect(dramCollapse).toBeHidden();
+    await expect(euvCollapse).toHaveJSProperty('tagName', 'BUTTON');
+    await expect(euvCollapse).toHaveAttribute('aria-controls', 'stock_panel');
+    await expectExpandedChevron(euvCollapse);
     await summaryValue.click();
     await expect(summaryDetails).toBeVisible();
+    await expectExpandedChevron(summaryIndicator);
     await expect(summaryDetails.locator('#investment_equity_chart canvas')).toBeVisible();
     await expect(summaryDetails.locator('#investment_dummy_chart')).toBeVisible();
     await expect(scroll.locator('tbody > tr').first()).toHaveAttribute('data-investment-holdings-overview-row');
@@ -69,19 +89,35 @@ test('opens the Holdings summary independently of the single expanded ticker', a
         }));
     })).toBeLessThanOrEqual(1);
 
-    await dramRow.locator('[data-investment-stock-link]').click();
+    await dramLink.click({position: {x: 1, y: 18}});
     await expect(tickerDetails).toHaveCount(1);
     await expect(tickerDetails).toHaveAttribute('data-investment-holding-detail', 'DRAM');
+    await expectNoChevron(dramLink);
+    await expect(euvCollapse).toBeHidden();
+    await expect(dramCollapse).toHaveAttribute('aria-controls', 'stock_panel');
+    await expectExpandedChevron(dramCollapse);
     await expect(summaryDetails).toBeVisible();
     await summaryValue.click();
     await expect(summaryDetails).toBeHidden();
+    await expectNoChevron(summaryIndicator);
     await expect(tickerDetails).toHaveAttribute('data-investment-holding-detail', 'DRAM');
 
     await summaryValue.click();
     await expect(summaryDetails).toBeVisible();
-    await dramRow.locator('[data-investment-stock-link]').press('Enter');
-    await expect(tickerDetails).toHaveCount(0);
-    await expect(summaryDetails).toBeVisible();
+    const expectDramCollapsed = async () => {
+        await expect(tickerDetails).toHaveCount(0);
+        await expect(dramCollapse).toBeHidden();
+        await expect(dramLink).toBeFocused();
+        await expect(dramLink).toHaveAttribute('aria-expanded', 'false');
+        await expectNoChevron(dramLink);
+        await expect(summaryDetails).toBeVisible();
+    };
+    await dramCollapse.click();
+    await expectDramCollapsed();
+    await dramLink.press('Enter');
+    await expect(dramCollapse).toBeVisible();
+    await dramCollapse.press('Space');
+    await expectDramCollapsed();
 });
 
 for (const width of [390, 806, 1_024]) {
@@ -336,6 +372,70 @@ test('keeps the clicked ticker visible when switching after scrolling past an ex
     const samples = await page.evaluate(() => window.holdingsSwitchSamples);
     expect(Math.min(...samples.map(({topGap, bottomGap}) => Math.min(topGap, bottomGap)))).toBeGreaterThanOrEqual(-1);
 });
+
+for (const motion of ['reduce', 'no-preference']) {
+    test(`fully reveals a clicked Holdings row clipped at either edge with ${motion} motion`, async ({page}) => {
+        await page.setViewportSize({width: 856, height: 1_105});
+        await page.emulateMedia({reducedMotion: motion});
+        await mockStockDetails(page, Array.from({length: 36}, (_, index) => `POS${index + 1}`));
+        await page.goto('/trade/investment?view=holdings');
+        await setSidebarExpanded(page, false);
+        await page.evaluate(() => document.fonts.ready);
+
+        const scroll = page.locator('#investment_holdings_panel .investment-holdings-table-scroll');
+        const rows = scroll.locator('tr[data-investment-holdings-ticker]');
+        const edges = motion === 'reduce' ? ['bottom', 'top', 'bottom'] : ['top', 'bottom', 'top'];
+        for (const [index, edge] of edges.entries()) {
+            const row = rows.nth(18 + index);
+            const ticker = await row.getAttribute('data-investment-holdings-ticker');
+            const hit = await row.evaluate((element, edge) => {
+                const viewport = element.closest('[data-table-scroll]');
+                const bounds = viewport.getBoundingClientRect();
+                const top = bounds.top + viewport.clientTop;
+                const bottom = top + viewport.clientHeight;
+                const start = element.getBoundingClientRect();
+                const targetTop = (edge === 'top' ? top : bottom) - start.height / 2;
+                viewport.scrollBy({top: start.top - targetTop, behavior: 'instant'});
+                const clipped = element.getBoundingClientRect();
+                const x = bounds.left + viewport.clientWidth / 2;
+                const y = (Math.max(top, clipped.top) + Math.min(bottom, clipped.bottom)) / 2;
+                element.addEventListener('click', () => {
+                    const panel = element.closest('#investment_holdings_panel');
+                    const selector = `tr[data-investment-holdings-ticker="${element.dataset.investmentHoldingsTicker}"]`;
+                    window.holdingsRowClearances = new Promise((resolve) => {
+                        const gaps = [];
+                        const started = performance.now();
+                        const sample = (now) => {
+                            const scroll = panel.querySelector('[data-table-scroll]');
+                            const row = scroll.querySelector(selector).getBoundingClientRect();
+                            const top = scroll.getBoundingClientRect().top + scroll.clientTop;
+                            gaps.push(Math.min(row.top - top, top + scroll.clientHeight - row.bottom));
+                            if (now - started < 650) requestAnimationFrame(sample);
+                            else resolve(gaps);
+                        };
+                        requestAnimationFrame(sample);
+                    });
+                }, {once: true});
+                return {
+                    x, y,
+                    clippedBy: edge === 'top' ? top - clipped.top : clipped.bottom - bottom,
+                    hitsRow: element.contains(document.elementFromPoint(x, y)),
+                };
+            }, edge);
+            expect(hit.clippedBy).toBeGreaterThan(1);
+            expect(hit.hitsRow).toBe(true);
+            // Clicking the visible strip avoids the automatic scrolling of locator.click().
+            await page.mouse.click(hit.x, hit.y);
+            const detail = scroll.locator('tr[data-investment-holding-detail]');
+            await expect(detail).toHaveAttribute('data-investment-holding-detail', ticker);
+            await expect(detail.locator('.investment-holding-detail-reveal')).toHaveCSS('overflow-y', 'visible');
+            const gaps = await page.evaluate(() => window.holdingsRowClearances);
+            expect(gaps.length).toBeGreaterThan(1);
+            expect(Math.min(...gaps), `${ticker} must fit from the first opening frame through settlement at the ${edge} edge`)
+                .toBeGreaterThanOrEqual(-1);
+        }
+    });
+}
 
 test('shows a translucent frosted tooltip over the Holdings chart in Dark mode', async ({page}) => {
     await page.setViewportSize({width: 806, height: 1_180});

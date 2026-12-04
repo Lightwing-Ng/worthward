@@ -26,7 +26,12 @@ summary stays open independently of the single expanded ticker. Legacy Overview
 URLs open the summary and preserve its range. The restored range control paints
 as one row with the selected range indicator at its measured size and position.
 The Holdings summary count button uses the table body size and medium weight
-across viewport widths.
+across viewport widths. Only expanded Holdings rows show an up chevron.
+The summary shows it in the first cell. An open ticker shows a round collapse
+button at the left of its detail toolbar. Activating the button returns focus
+to the ticker link and closes the detail row. Opening a ticker brings its entire
+row into the Holdings viewport, including when switching from another ticker.
+The chart can extend below the viewport when both cannot fit.
 Holdings ticker rows open an inline price chart and cost-lot distribution.
 While a ticker is expanded, Transaction history and Markdown export use its
 existing ticker-scoped ledger rows and original ledger numbers. The share drawer
@@ -1457,7 +1462,7 @@ those daily signals on real minute bars; this is not minute-frequency model
 training. Adding technical indicators from local OHLCV would add derived
 features, not the missing external observations or independent accuracy proof.
 
-Documentation version: `v1.292.3`
+Documentation version: `v1.292.5`
 
 Price Field display-lattice expansion, 14 Sep 2026: every Price Field strategy
 now publishes one reusable 20-column by 24-row display lattice with 12 rows

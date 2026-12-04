@@ -1,12 +1,25 @@
 /**
  * Shared investment and workspace split-layout and resizer helpers.
  *
- * Code version: v1.7.1
+ * Code version: v1.7.2
+ * - Fixed: Fit the selected Holdings row before its chart during passive layout.
  * - Fixed: Follow the measured chart bounds while dragging the Holdings divider.
  * - Fixed: Keep Stock-details effects visible until real workspace scrolling is required.
  */
 
-export const INVESTMENT_LAYOUT_MODULE_VERSION = 'v1.7.1';
+export const INVESTMENT_LAYOUT_MODULE_VERSION = 'v1.7.2';
+
+export function revealInvestmentHoldingRow(scroll, row, content, preferredShift = 0) {
+    const viewportTop = scroll.getBoundingClientRect().top + scroll.clientTop;
+    const viewportBottom = viewportTop + scroll.clientHeight;
+    const rowTop = row.getBoundingClientRect().top;
+    // Fit as much detail as the viewport allows while keeping its owner fully visible.
+    const shift = Math.min(
+        Math.floor(rowTop - viewportTop),
+        Math.max(Math.round(preferredShift), Math.ceil(content.getBoundingClientRect().bottom - viewportBottom)),
+    );
+    if (shift !== 0) scroll.scrollBy({top: shift, behavior: 'instant'});
+}
 
 export function resolveInvestmentTrackRange({
     availableHeight,
@@ -217,6 +230,11 @@ export function bindInvestmentSectionResizer({
         const previousHeight = inlineDetailHeights.get(detail);
         inlineDetailHeights.set(detail, bounds.height);
         if (!followDivider && bounds.height === previousHeight) return;
+        const tickerRow = detail.closest('tr[data-investment-holding-detail]')?.previousElementSibling;
+        if (tickerRow && !followDivider) {
+            revealInvestmentHoldingRow(scroll, tickerRow, detail);
+            return;
+        }
         const tableTop = table.getBoundingClientRect().top;
         const detailTop = bounds.top - tableTop;
         const minimumScroll = Math.max(0, Math.ceil(bounds.bottom - tableTop - scroll.clientHeight));
