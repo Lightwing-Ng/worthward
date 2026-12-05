@@ -1,7 +1,8 @@
 /**
  * Daily equity and ticker-summary composition utilities.
  *
- * Code version: v1.4.0
+ * Code version: v1.4.1
+ * - Added: Overview can request independently verified transaction-level realized amounts.
  * - Changed: Realized reconciliation and current unrealized valuation have independent coverage.
  * - Added: Current broker/all-account snapshot scope is explicit.
  * - Fixed: Dated realized amounts use each account currency and current FX.
@@ -354,6 +355,7 @@ export function createInvestmentSummaryUtils(runtime) {
             useAuthoritativePerformanceSnapshot: allowAuthoritativePerformanceSnapshot = true,
             valuationDate = '',
             snapshotBrokerScope = '',
+            includeRealizedPnlTransactions = false,
         } = {},
     ) {
         const tickerMap = new Map();
@@ -508,6 +510,13 @@ export function createInvestmentSummaryUtils(runtime) {
                 scopedState.realizedPnlByDate[ledgerDate] = (
                     Number(scopedState.realizedPnlByDate[ledgerDate]) || 0
                 ) + scopedRealizedPnlDelta;
+                if (includeRealizedPnlTransactions) {
+                    scopedState.realizedPnlTransactionsByDate ||= {};
+                    (scopedState.realizedPnlTransactionsByDate[ledgerDate] ||= []).push({
+                        transaction: txn,
+                        amountLocal: scopedRealizedPnlDelta,
+                    });
+                }
             }
         });
 
@@ -696,6 +705,13 @@ export function createInvestmentSummaryUtils(runtime) {
                 status = 'unavailable';
                 source = 'missing_fx_rate';
             }
+            const realizedReplayComplete = scopeState.realizedPnlStatus === 'complete'
+                && (scopeState.sellCount <= scopeState.brokerRealizedSellCount
+                    || !scopeState.hasPartialTaxLotHistory
+                    || verifiedTaxLotHistory);
+            const realizedPnlBaseRate = includeRealizedPnlTransactions
+                ? convertAmountToBaseCurrencyAtLatestRate(1, sourceCurrency, fxTimeline, baseCurrency)
+                : null;
             const accountResult = {
                 ...scope,
                 realizedPnl: Number.isFinite(realizedPnl) ? Number(realizedPnl.toFixed(12)) : null,
@@ -717,6 +733,14 @@ export function createInvestmentSummaryUtils(runtime) {
                 realizedPnlByDateLocal: status === 'complete'
                     ? {...reconciliation.realizedPnlByDateLocal}
                     : {},
+                ...(includeRealizedPnlTransactions ? {
+                    realizedPnlBaseRate: Number.isFinite(realizedPnlBaseRate) && realizedPnlBaseRate > 0
+                        ? realizedPnlBaseRate : null,
+                } : {}),
+                ...(includeRealizedPnlTransactions && status === 'complete' && realizedReplayComplete
+                    && scope.currency === sourceCurrency && scopeState.realizedPnlTransactionsByDate
+                    ? {realizedPnlTransactionsByDate: scopeState.realizedPnlTransactionsByDate}
+                    : {}),
                 sellCount: scopeState.sellCount,
                 brokerRealizedSellCount: scopeState.brokerRealizedSellCount,
                 taxLotHistoryVerification: verifiedTaxLotHistory

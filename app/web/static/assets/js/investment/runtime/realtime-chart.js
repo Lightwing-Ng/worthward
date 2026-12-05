@@ -1,7 +1,8 @@
 /**
  * Realtime session, quote, and chart synchronization.
  *
- * Code version: v1.4.1
+ * Code version: v1.4.2
+ * - Fixed: Transfer binding refreshes replace and clear carried lot allocations.
  * - Fixed: Daily equity retains closing observations and uses one eligible extended-hours endpoint.
  * - Changed: Holdings remembers the portfolio overview disclosure and restores legacy Overview visits.
  * - Fixed: Missing current cash remains unavailable during realtime quote updates.
@@ -1133,11 +1134,13 @@ async function rememberInvestmentInternalTransferBinding(
         }
         if (payload?.summary && window.WORTHWARD_INVESTMENT_DATA) {
             window.WORTHWARD_INVESTMENT_DATA.summary = payload.summary;
+            applyInvestmentSecurityTransferBasisToTransactions(
+                runtime.state.investmentRawTransactionsCache, {preserveLegacyAllocations: false},
+            );
         }
         if (payload?.broker_summaries && window.WORTHWARD_INVESTMENT_DATA) {
             window.WORTHWARD_INVESTMENT_DATA.broker_summaries = payload.broker_summaries;
         }
-        applyInvestmentSecurityTransferBasisToTransactions(runtime.state.investmentRawTransactionsCache);
         return payload || {success: true};
     }
 
@@ -1147,65 +1150,74 @@ function getInvestmentSecurityTransferReconciliation() {
         return reconciliation && typeof reconciliation === 'object' ? reconciliation : {};
     }
 
-function applyInvestmentSecurityTransferBasisToTransactions(transactions = []) {
+function applyInvestmentSecurityTransferBasisToTransactions(
+        transactions = [], {preserveLegacyAllocations = true} = {},
+    ) {
         const reconciliation = getInvestmentSecurityTransferReconciliation();
         const basisEntries = Array.isArray(reconciliation?.transfer_basis)
             ? reconciliation.transfer_basis
             : [];
-        if (!basisEntries.length) {
-            (Array.isArray(transactions) ? transactions : []).forEach((txn) => {
-                if (!txn || typeof txn !== 'object') return;
-                [
-                    'carried_cost_basis_raw',
-                    'carried_cost_basis_status',
-                    'carried_cost_basis_method',
-                    'carried_cost_basis_method_label',
-                    'carried_cost_basis_quantity_raw',
-                    'carried_cost_basis_source_transfer_key',
-                    'carried_cost_basis_allocations',
-                    'transfer_out_cost_basis_raw',
-                    'transfer_out_cost_basis_status',
-                    'transfer_out_cost_basis_method',
-                    'transfer_out_cost_basis_method_label',
-                    'transfer_out_cost_basis_quantity_raw',
-                    'transfer_out_cost_basis_allocations',
-                ].forEach((fieldName) => delete txn[fieldName]);
-            });
-            return;
+        const rows = Array.isArray(transactions) ? transactions : [];
+        const text = (value) => String(value ?? '').trim();
+        const receiptByKey = new Map();
+        if (preserveLegacyAllocations) {
+            for (const txn of rows) {
+                if (!txn || !Object.hasOwn(txn, 'carried_cost_basis_allocations')) continue;
+                const key = text(txn?.manual_internal_transfer_key);
+                if (key) receiptByKey.set(key, txn);
+            }
         }
-        const bySourceKey = new Map(
-            basisEntries
-                .map((entry) => [String(entry?.source_key || '').trim(), entry])
-                .filter(([key]) => Boolean(key)),
-        );
-        const byTargetKey = new Map(
-            basisEntries
-                .map((entry) => [String(entry?.target_key || '').trim(), entry])
-                .filter(([key]) => Boolean(key)),
-        );
-        (Array.isArray(transactions) ? transactions : []).forEach((txn) => {
-            if (!txn || typeof txn !== 'object') return;
-            const transactionKey = String(txn?.manual_internal_transfer_key || '').trim();
-            const sourceEntry = bySourceKey.get(transactionKey);
-            const targetEntry = byTargetKey.get(transactionKey);
-            if (sourceEntry) {
-                const basis = String(sourceEntry.source_transfer_out_cost_basis || '').trim();
-                txn.transfer_out_cost_basis_raw = basis;
-                txn.transfer_out_cost_basis_status = String(sourceEntry.status || '').trim();
-                txn.transfer_out_cost_basis_method = String(sourceEntry.method || '').trim();
-                txn.transfer_out_cost_basis_method_label = String(sourceEntry.method_label || '').trim();
-                txn.transfer_out_cost_basis_quantity_raw = String(sourceEntry.quantity || '').trim();
+        const bySourceKey = new Map();
+        const byTargetKey = new Map();
+        for (const entry of basisEntries) {
+            const sourceKey = text(entry?.source_key);
+            const targetKey = text(entry?.target_key);
+            const receipt = receiptByKey.get(targetKey);
+            // Older read payloads carry allocations on the receipt row only.
+            // Reuse them only for the same pair and the same basis.
+            const matchingReceipt = receipt
+                && text(receipt.carried_cost_basis_source_transfer_key) === sourceKey
+                && text(receipt.carried_cost_basis_quantity_raw) === text(entry.quantity)
+                && text(receipt.carried_cost_basis_raw) === text(entry.carried_cost_basis)
+                && text(receipt.carried_cost_basis_status) === text(entry.status)
+                && text(receipt.carried_cost_basis_method) === text(entry.method);
+            // Preserve malformed evidence so the lot parser can reject it.
+            const allocations = entry && Object.hasOwn(entry, 'allocations')
+                ? entry.allocations
+                : matchingReceipt ? receipt.carried_cost_basis_allocations : undefined;
+            const basis = {entry, allocations};
+            if (sourceKey) bySourceKey.set(sourceKey, basis);
+            if (targetKey) byTargetKey.set(targetKey, basis);
+        }
+        for (const txn of rows) {
+            if (!txn || typeof txn !== 'object') continue;
+            const key = text(txn.manual_internal_transfer_key);
+            const source = bySourceKey.get(key);
+            const target = byTargetKey.get(key);
+            if (!source && !target && txn.type !== 'transfer_out' && txn.type !== 'transfer_in') continue;
+            for (const [prefix, match, amountField] of [
+                ['transfer_out_cost_basis', source, 'source_transfer_out_cost_basis'],
+                ['carried_cost_basis', target, 'carried_cost_basis'],
+            ]) {
+                const entry = match?.entry;
+                const values = {
+                    raw: entry && text(entry[amountField]),
+                    status: entry && text(entry.status),
+                    method: entry && text(entry.method),
+                    method_label: entry && text(entry.method_label),
+                    quantity_raw: entry && text(entry.quantity),
+                    allocations: match?.allocations,
+                };
+                if (prefix === 'carried_cost_basis') {
+                    values.source_transfer_key = entry && text(entry.source_key);
+                }
+                for (const [suffix, value] of Object.entries(values)) {
+                    const field = `${prefix}_${suffix}`;
+                    if (value === undefined) delete txn[field];
+                    else txn[field] = value;
+                }
             }
-            if (targetEntry) {
-                const basis = String(targetEntry.carried_cost_basis || '').trim();
-                txn.carried_cost_basis_raw = basis;
-                txn.carried_cost_basis_status = String(targetEntry.status || '').trim();
-                txn.carried_cost_basis_method = String(targetEntry.method || '').trim();
-                txn.carried_cost_basis_method_label = String(targetEntry.method_label || '').trim();
-                txn.carried_cost_basis_quantity_raw = String(targetEntry.quantity || '').trim();
-                txn.carried_cost_basis_source_transfer_key = String(targetEntry.source_key || '').trim();
-            }
-        });
+        }
     }
 
 function refreshInvestmentAggregateSecurityTransferState(transactions = []) {

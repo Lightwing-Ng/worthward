@@ -1,7 +1,8 @@
 /**
  * Authoritative snapshot, reconciliation, and transaction-state utilities.
  *
- * Code version: v1.6.0
+ * Code version: v1.8.1
+ * - Fixed: Preserve evidenced per-lot transfer basis during scoped and boundary replay.
  * - Added: Reuse evidenced net sell proceeds in portfolio lot attribution.
  * - Changed: Position-boundary helpers use a cohesive injected utility factory.
  * - Fixed: Omitted current positions retain scoped historical boundary evidence for P&L replay.
@@ -341,21 +342,6 @@ export function createInvestmentReconciliationUtils(runtime) {
         return Number.isFinite(quantity) && quantity > 1e-9 ? quantity : null;
     }
 
-    function getInvestmentReplayCarriedCostBasis(txn, prefix) {
-        const directBasis = getTransactionDerivedCostBasis(txn, prefix);
-        if (directBasis !== null) return directBasis;
-        const allocationField = prefix === 'transfer_out'
-            ? 'transfer_out_cost_basis_allocations'
-            : 'carried_cost_basis_allocations';
-        const allocations = Array.isArray(txn?.[allocationField])
-            ? txn[allocationField]
-            : [];
-        if (!allocations.length) return null;
-        const allocationCosts = allocations.map((allocation) => Number(allocation?.cost_basis_raw));
-        if (allocationCosts.some((value) => !Number.isFinite(value) || value < 0)) return null;
-        return allocationCosts.reduce((total, value) => total + value, 0);
-    }
-
     function getInvestmentBrokerPerformanceReplayCoverage(scope, performanceAsOf, transactions) {
         const normalizedPerformanceAsOf = normalizeLedgerDate(performanceAsOf);
         const supportedTypes = new Set([
@@ -461,15 +447,16 @@ export function createInvestmentReconciliationUtils(runtime) {
                 return addLot(quantity, unitCost);
             }
             if (normalizedType === 'transfer_in') {
-                const carriedCostBasis = getInvestmentReplayCarriedCostBasis(txn, 'carried');
-                return carriedCostBasis !== null
-                    && addLot(quantity, carriedCostBasis / quantity);
+                const carriedBasis = getTransactionTransferBasis(txn, 'carried', quantity);
+                return carriedBasis !== null && carriedBasis.lots.every((lot) => (
+                    addLot(lot.quantity, lot.unitCost)
+                ));
             }
 
             const consumption = consumeLotInventory(quantity);
             if (!consumption) return false;
             if (normalizedType === 'transfer_out') {
-                const declaredCostBasis = getInvestmentReplayCarriedCostBasis(txn, 'transfer_out');
+                const declaredCostBasis = getTransactionDerivedCostBasis(txn, 'transfer_out');
                 if (
                     declaredCostBasis === null
                     || Math.abs(declaredCostBasis - consumption.removedCost) > 1e-6
@@ -1716,16 +1703,65 @@ export function createInvestmentReconciliationUtils(runtime) {
         return getTransactionEvidencedUnitPrice(txn, quantityOverride) ?? 0;
     }
 
-    function getTransactionDerivedCostBasis(txn, prefix = 'carried') {
+    function getTransactionTransferBasis(
+        txn, prefix = 'carried', replayQuantity = getInvestmentReplayTransactionQuantity(txn),
+    ) {
         const basisPrefix = prefix === 'transfer_out'
             ? 'transfer_out_cost_basis'
             : 'carried_cost_basis';
         const status = String(txn?.[`${basisPrefix}_status`] || '').trim().toLowerCase();
-        if (status !== 'known') return null;
-        const rawBasis = txn?.[`${basisPrefix}_raw`];
-        if (rawBasis === undefined || rawBasis === null || String(rawBasis).trim() === '') return null;
-        const numericBasis = Number(rawBasis);
-        return Number.isFinite(numericBasis) && numericBasis >= 0 ? numericBasis : null;
+        const totalCost = getAuthoritativeSnapshotFiniteNumber(txn?.[`${basisPrefix}_raw`]);
+        const executionQuantity = getInvestmentReplayTransactionQuantity(txn);
+        if (status !== 'known' || totalCost === null || totalCost < 0 || !executionQuantity
+            || !Number.isFinite(replayQuantity) || replayQuantity <= 0) return null;
+
+        const declaredQuantity = txn?.[`${basisPrefix}_quantity_raw`];
+        if (declaredQuantity !== undefined
+            && Math.abs((getAuthoritativeSnapshotFiniteNumber(declaredQuantity) ?? Infinity)
+                - executionQuantity) > 1e-9) return null;
+
+        const allocations = txn?.[`${basisPrefix}_allocations`];
+        if (allocations === undefined || (Array.isArray(allocations) && allocations.length === 0)) {
+            const unitCost = totalCost / replayQuantity;
+            return Number.isFinite(unitCost)
+                ? {totalCost, lots: [{quantity: replayQuantity, unitCost}]}
+                : null;
+        }
+        if (!Array.isArray(allocations)) return null;
+
+        const lots = [];
+        let totalAllocatedQuantity = 0;
+        let totalAllocatedCost = 0;
+        for (const allocation of allocations) {
+            const quantity = getAuthoritativeSnapshotFiniteNumber(allocation?.quantity_raw);
+            const unitCost = getAuthoritativeSnapshotFiniteNumber(allocation?.unit_cost_raw);
+            const lotCost = getAuthoritativeSnapshotFiniteNumber(allocation?.cost_basis_raw);
+            if (typeof allocation?.source_record_key !== 'string' || !allocation.source_record_key.trim()
+                || quantity === null || quantity <= 0
+                || unitCost === null || unitCost < 0
+                || lotCost === null || lotCost < 0
+                || Math.abs(quantity * unitCost - lotCost) > 1e-7) return null;
+            lots.push({quantity, lotCost});
+            totalAllocatedQuantity += quantity;
+            totalAllocatedCost += lotCost;
+        }
+        if (Math.abs(totalAllocatedQuantity - executionQuantity) > 1e-9
+            || Math.abs(totalAllocatedCost - totalCost) > 1e-7) return null;
+
+        // The allocations are in execution shares. Adjust their quantities for
+        // the replay's split basis while preserving each lot's total cost.
+        const quantityScale = replayQuantity / totalAllocatedQuantity;
+        for (const lot of lots) {
+            lot.quantity *= quantityScale;
+            lot.unitCost = lot.lotCost / lot.quantity;
+            if (!Number.isFinite(lot.quantity) || lot.quantity <= 0
+                || !Number.isFinite(lot.unitCost)) return null;
+        }
+        return {totalCost, lots};
+    }
+
+    function getTransactionDerivedCostBasis(txn, prefix = 'carried') {
+        return getTransactionTransferBasis(txn, prefix)?.totalCost ?? null;
     }
 
     function getTransactionDerivedCostBasisMethod(txn, prefix = 'carried') {
@@ -1739,14 +1775,12 @@ export function createInvestmentReconciliationUtils(runtime) {
         ).trim();
     }
 
-    function markReconstructedCostBasis(state, txn, prefix, status) {
+    function markReconstructedCostBasis(state, txn, prefix, hasKnownBasis) {
         const method = getTransactionDerivedCostBasisMethod(txn, prefix);
         if (method) state.costBasisMethod = method === 'fifo_reconstructed' ? 'FIFO reconstructed' : method;
-        const normalizedStatus = String(status || '').trim().toLowerCase();
-        if (normalizedStatus === 'known') return;
-        if (normalizedStatus === 'partial' || normalizedStatus === 'unknown') {
-            state.costBasisStatus = normalizedStatus;
-        }
+        if (hasKnownBasis) return;
+        const status = prefix === 'transfer_out' ? txn?.transfer_out_cost_basis_status : txn?.carried_cost_basis_status;
+        state.costBasisStatus = String(status || '').trim().toLowerCase() === 'partial' ? 'partial' : 'unknown';
     }
 
     function applyInvestmentTransactionToState(
@@ -1848,27 +1882,18 @@ export function createInvestmentReconciliationUtils(runtime) {
             return 0;
         }
         if (normalizedType === 'transfer_in' && quantity !== null && !Number.isNaN(quantity)) {
-            const carriedCostBasis = getTransactionDerivedCostBasis(txn, 'carried');
-            if (carriedCostBasis !== null) {
-                openPositionLots(summary, 'long', quantity, carriedCostBasis / quantity);
-                markReconstructedCostBasis(
-                    summary,
-                    txn,
-                    'carried',
-                    txn?.carried_cost_basis_status,
-                );
+            const carriedBasis = getTransactionTransferBasis(txn, 'carried', quantity);
+            if (carriedBasis !== null) {
+                for (const lot of carriedBasis.lots) {
+                    openPositionLots(summary, 'long', lot.quantity, lot.unitCost);
+                }
             } else {
                 // Preserve existing lot identities. Unknown carried basis is represented by
                 // a zero-cost lot and remains marked unknown below; it must not erase lots
                 // that were opened before the transfer receipt.
                 openPositionLots(summary, 'long', quantity, 0);
-                markReconstructedCostBasis(
-                    summary,
-                    txn,
-                    'carried',
-                    txn?.carried_cost_basis_status || 'unknown',
-                );
             }
+            markReconstructedCostBasis(summary, txn, 'carried', carriedBasis !== null);
             if (isFlatPosition(summary.shares)) summary.lastCloseDate = ledgerDate;
             return 0;
         }
@@ -1886,14 +1911,7 @@ export function createInvestmentReconciliationUtils(runtime) {
             } else {
                 summary.shares -= quantity;
             }
-            markReconstructedCostBasis(
-                summary,
-                txn,
-                'transfer_out',
-                transferredCostBasis !== null
-                    ? txn?.transfer_out_cost_basis_status
-                    : txn?.transfer_out_cost_basis_status || 'unknown',
-            );
+            markReconstructedCostBasis(summary, txn, 'transfer_out', transferredCostBasis !== null);
             if (isFlatPosition(summary.shares)) summary.lastCloseDate = ledgerDate;
             return 0;
         }
@@ -1958,7 +1976,7 @@ export function createInvestmentReconciliationUtils(runtime) {
         derivePartialBrokerPositionBoundaryFromHistory,
         consumeInvestmentFifoReplayLots,
         getInvestmentReplayTransactionQuantity,
-        getInvestmentReplayCarriedCostBasis,
+        getInvestmentReplayCarriedCostBasis: getTransactionDerivedCostBasis,
         getInvestmentBrokerPerformanceReplayCoverage,
         buildAuthoritativeBrokerFifoReplay,
         addInvestmentRealizedPnlByDate,
@@ -1982,7 +2000,6 @@ export function createInvestmentReconciliationUtils(runtime) {
         getTransactionEffectiveUnitPrice,
         getTransactionDerivedCostBasis,
         getTransactionDerivedCostBasisMethod,
-        markReconstructedCostBasis,
         applyInvestmentTransactionToState,
         getTransactionTradePriceAndCommissionUnitPrice,
     };

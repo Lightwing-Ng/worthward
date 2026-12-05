@@ -1,7 +1,8 @@
 /**
  * Equity chart rendering and historical P&L state.
  *
- * Code version: v1.5.6
+ * Code version: v1.5.7
+ * - Fixed: Realized P&L follows evidenced execution minutes in intraday hover.
  * - Fixed: Keeps finite live equity points within the daily value axis across markets.
  * - Fixed: Live equity markers share rendered point geometry and stay within the value axis.
  * - Fixed: The portfolio chart measures its viewport after the Holdings summary opens.
@@ -27,7 +28,7 @@
 import {
     isInvestmentRealizedPnlUnavailable,
     isInvestmentUnrealizedPnlUnavailable,
-} from '../data-utils.js?v=investment-data-utils-v1.127.0';
+} from '../data-utils.js?v=investment-data-utils-v1.127.4';
 
 const EQUITY_CHART_Y_PADDING_PX = 5;
 
@@ -129,7 +130,7 @@ function updateDashboardWithEquity(
             mergedLatestPrices,
             AGGREGATE_TOTAL_EQUITY,
             brokerBenefitMetrics,
-            { brokerCode: 'all', currentCash: AGGREGATE_CASH },
+            { brokerCode: 'all', currentCash: AGGREGATE_CASH, includeRealizedPnlTransactions: true },
         );
         refreshInvestmentChartPnlState(holdingsSummaryMetrics);
         if (runtime.state.investmentProcessedTransactionsCache !== processed) {
@@ -205,7 +206,7 @@ function refreshInvestmentRewardViews() {
         );
         const holdingsSummaryMetrics = runtime.getHoldingsSummaryMetrics(
             aggregateTransactions, latestPrices, current.totalEquity, brokerBenefitMetrics,
-            {brokerCode: 'all', currentCash: current.aggregateCash},
+            {brokerCode: 'all', currentCash: current.aggregateCash, includeRealizedPnlTransactions: true},
         );
         refreshInvestmentChartPnlState(holdingsSummaryMetrics);
         const holdingsPanel = document.getElementById('investment_holdings_panel');
@@ -297,6 +298,10 @@ function refreshInvestmentChartPnlState(holdingsSummaryMetrics = null) {
         runtime.state.investmentChartPnlMetricsByPoint = new WeakMap();
     }
 
+function getInvestmentChartAccountKey(ticker, account) {
+        return JSON.stringify([ticker, account.broker, account.accountToken, account.currency]);
+    }
+
 function buildInvestmentChartRealizedPnlTimeline(tickerSummaries) {
         // Historical hover must agree with Holdings: every ticker contributes
         // exactly its Holdings realized P&L, split across the dates on which it
@@ -341,11 +346,12 @@ function buildInvestmentChartRealizedPnlTimeline(tickerSummaries) {
                 const basePnl = Number(account?.realizedPnl);
                 if (!Number.isFinite(localPnl) || !Number.isFinite(basePnl)) return null;
                 const localToBase = Math.abs(localPnl) > 1e-9 ? basePnl / localPnl : 1;
+                const intradayExchangeRate = account.realizedPnlBaseRate;
                 const byDateLocal = {...(account?.realizedPnlByDateLocal || {})};
                 const reconciliation = account?.reconciliation || {};
                 const baselineLocal = Number(reconciliation.baselineRealizedPnlLocal) || 0;
+                const performanceAsOf = runtime.normalizeLedgerDate(reconciliation.asOf?.performanceSnapshot);
                 if (!reconciliation.baselineDate && account?.source === 'broker_performance_snapshot' && Math.abs(baselineLocal) > 1e-9) {
-                    const performanceAsOf = runtime.normalizeLedgerDate(reconciliation.asOf?.performanceSnapshot);
                     if (performanceAsOf && Number.isFinite(Number(byDateLocal[performanceAsOf]))) {
                         byDateLocal[performanceAsOf] = Number(byDateLocal[performanceAsOf]) - baselineLocal;
                     }
@@ -358,9 +364,26 @@ function buildInvestmentChartRealizedPnlTimeline(tickerSummaries) {
                 }
                 Object.entries(byDateLocal).forEach(([date, value]) => {
                     const normalizedDate = runtime.normalizeLedgerDate(date);
-                    const amount = Number(value) * localToBase;
-                    if (!normalizedDate || !Number.isFinite(amount) || Math.abs(amount) <= 1e-9) return;
-                    events.push({date: normalizedDate, amount});
+                    const amountLocal = Number(value);
+                    const amount = amountLocal * localToBase;
+                    if (!normalizedDate || !Number.isFinite(amount)) return;
+                    const baselineOnDate = performanceAsOf && reconciliation.baselineDate === normalizedDate
+                        ? baselineLocal : 0;
+                    const transactions = account.realizedPnlTransactionsByDate?.[normalizedDate];
+                    // Only a reconciled daily delta can be split into executions.
+                    const verifiedTransactions = Number.isFinite(intradayExchangeRate)
+                        && Array.isArray(transactions) && transactions.length
+                        && Math.abs(transactions.reduce((sum, entry) => sum + entry.amountLocal, 0)
+                            - (amountLocal - baselineOnDate)) <= 1e-9;
+                    if (verifiedTransactions) {
+                        events.push({
+                            date: normalizedDate, amount,
+                            accountKey: getInvestmentChartAccountKey(ticker, account),
+                            transactions, exchangeRate: intradayExchangeRate,
+                        });
+                    } else if (Math.abs(amount) > 1e-9) {
+                        events.push({date: normalizedDate, amount});
+                    }
                 });
                 attributedPnl += basePnl;
             }
@@ -372,19 +395,39 @@ function buildInvestmentChartRealizedPnlTimeline(tickerSummaries) {
         return events.sort((left, right) => left.date.localeCompare(right.date));
     }
 
-function getInvestmentChartTimelineRealizedPnl(pointDate) {
+function getInvestmentChartTimelineRealizedPnl(pointDate, {minuteKey = '', pointRealizedByAccount = null} = {}) {
         const timeline = runtime.state.investmentChartRealizedPnlTimeline;
         if (!Array.isArray(timeline) || !pointDate) return null;
-        // A remainder with no disposal date is only known at the Holdings
-        // valuation, so it enters the latest chart date and no earlier point.
+        // An undated remainder can enter the latest daily point only.
         const latestPointDate = runtime.normalizeLedgerDate(
             runtime.state.investmentChartPointsCache?.at?.(-1)?.date,
         );
-        return timeline.reduce((total, event) => (
-            (event.date ? event.date <= pointDate : Boolean(latestPointDate) && pointDate >= latestPointDate)
-                ? total + event.amount
-                : total
-        ), 0);
+        const includeUndated = !minuteKey && latestPointDate && pointDate >= latestPointDate;
+        let total = 0;
+        for (const event of timeline) {
+            if (event.date === pointDate && minuteKey) {
+                let minuteAmountLocal = 0;
+                for (const entry of event.transactions || []) {
+                    const effectiveMinute = runtime.getInvestmentOverviewSnapshotEffectiveMinuteKey(
+                        entry.transaction, pointDate,
+                    );
+                    if (effectiveMinute && effectiveMinute <= minuteKey) {
+                        minuteAmountLocal += entry.amountLocal;
+                    }
+                }
+                // A full-day match can depend on a date-only acquisition
+                // omitted from the point's available lots.
+                const pointAmountLocal = pointRealizedByAccount?.get(event.accountKey) ?? 0;
+                const replayMatches = !pointRealizedByAccount
+                    || Math.abs(minuteAmountLocal - pointAmountLocal) <= 1e-9;
+                if (minuteAmountLocal !== 0 && replayMatches) {
+                    total += minuteAmountLocal * event.exchangeRate;
+                }
+            } else if (event.date ? event.date <= pointDate : includeUndated) {
+                total += event.amount;
+            }
+        }
+        return total;
     }
 
 function getInvestmentChartPnlPointTransactions(pointRecord) {
@@ -478,11 +521,30 @@ function buildInvestmentHistoricalChartPnlMetrics(pointRecord) {
         );
         // Realized P&L follows the Holdings attribution timeline; open-position
         // valuation remains an independent point-in-time replay.
-        const timelineRealizedPnl = getInvestmentChartTimelineRealizedPnl(pointDate);
+        const minuteKey = pointRecord.is_intraday_equity === true ? String(pointRecord.date).trim() : '';
+        const pointRealizedByAccount = minuteKey ? new Map() : null;
+        if (pointRealizedByAccount) {
+            for (const summary of tickerSummaries) {
+                const ticker = runtime.getInvestmentCanonicalTicker(summary?.ticker);
+                for (const account of summary?.realizedPnlAccounts || []) {
+                    if (account.status === 'complete') {
+                        pointRealizedByAccount.set(
+                            getInvestmentChartAccountKey(ticker, account),
+                            account.realizedPnlByDateLocal?.[pointDate] ?? 0,
+                        );
+                    }
+                }
+            }
+        }
+        const timelineRealizedPnl = getInvestmentChartTimelineRealizedPnl(pointDate, {
+            minuteKey, pointRealizedByAccount,
+        });
         const realizedPnl = timelineRealizedPnl === null
             ? null
             : timelineRealizedPnl + runtime.getInvestmentHistoricalRealizedPnl(
-                pointTransactions, [], {asOfDate: pointDate, brokerCode: 'all'},
+                pointTransactions, [], {
+                    asOfDate: pointDate, brokerCode: 'all', includeDateOnlyThroughAsOf: !minuteKey,
+                },
             );
         const openPositions = tickerSummaries.filter((summary) => summary?.hasOpenPosition);
         const unrealizedComplete = openPositions.every((summary) => (

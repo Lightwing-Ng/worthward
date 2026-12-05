@@ -1,6 +1,6 @@
 """Investment import domain: records.
 
-Code version: v0.1.3
+Code version: v0.1.4
 """
 
 from __future__ import annotations
@@ -1756,6 +1756,7 @@ def _reconstruct_security_transfer_fifo_basis(
                         _normalize_text(target_record.get("ticker"))
                     ),
                     "quantity": _decimal_to_str(quantity) or "0",
+                    "allocations": allocations,
                     "status": status,
                     "method": _SECURITY_TRANSFER_FIFO_METHOD,
                     "method_label": _SECURITY_TRANSFER_FIFO_METHOD_LABEL,

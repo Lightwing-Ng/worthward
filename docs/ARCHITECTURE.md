@@ -1,6 +1,6 @@
 # Architecture guide
 
-Documentation version: `v1.150.7`
+Documentation version: `v1.150.11`
 
 ## Canonical SQLite persistence
 
@@ -1540,6 +1540,11 @@ Broker-reported closed-trade P&L remains authoritative; security-transfer basis
 reconstruction is explicitly labelled FIFO reconstructed in its transfer-basis
 detail and remains separate from the selected buy/sell matcher shown in Stock
 details.
+Matched security receipts replay individual carried allocations through both
+ordinary lot replay and broker snapshot boundaries. Each allocation retains
+its evidenced share of the total basis, including across split-adjusted
+quantities. Legacy receipts can retain an evidenced total alone. A nonempty
+allocation list must reconcile its quantities and costs before it supports P&L.
 An evidenced FIFO-reconstructed transfer may consume FIFO lots when the
 available inventory reproduces that exact basis. Earlier selected-method sales
 can leave a different inventory; in that case preserve the existing matcher
@@ -1868,6 +1873,12 @@ for market-close evidence.
   date-only transaction, the project convention time `20:00:00`, and any
   pre-market, post-market, or final-minute record become part of the next
   trading-day opening state.
+- A verified sale enters intraday Realized P&L at the same minute as its
+  position change. Account transaction amounts must reconcile to the daily
+  realized amount and the available cost lots at the hovered minute. Date-only
+  amounts enter intraday valuation at the next trading-day opening. The daily
+  chart uses the full daily total, and the current Holdings endpoint uses
+  current totals.
 - For every held ticker, price is the latest positive one-minute close observed
   at or before the visible minute. The price is carried across sparse minute
   gaps. If the ticker has no usable one-minute row for that trading day, the

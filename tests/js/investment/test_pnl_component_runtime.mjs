@@ -1,13 +1,16 @@
-/* Code version: v1.0.2
+/* Code version: v1.0.3
  * Runtime availability retains independently verified P&L components.
  */
 import assert from 'node:assert/strict';
 import {afterEach, beforeEach, test} from 'node:test';
-import {createUtils, filterAggregateOnlyOverlayTransactions, getInvestmentAggregatePnlCoverage} from './data_utils/context.mjs';
+import {
+    createUtils, filterAggregateOnlyOverlayTransactions, getInvestmentAggregatePnlCoverage, makeScopedDramTrade,
+} from './data_utils/context.mjs';
 import {createInvestmentExportHistoryRuntime} from '../../../app/web/static/assets/js/investment/runtime/export-history.js';
 import {createInvestmentImportWorkflowRuntime} from '../../../app/web/static/assets/js/investment/runtime/import-workflows.js';
 import {createInvestmentRealtimeChartRuntime} from '../../../app/web/static/assets/js/investment/runtime/realtime-chart.js';
 import {createInvestmentHoldingsLiveRuntime} from '../../../app/web/static/assets/js/investment/runtime/holdings-live.js';
+import {createInvestmentWorkspaceControlsRuntime} from '../../../app/web/static/assets/js/investment/runtime/workspace-controls.js';
 import {isInvestmentBrokerFilterAllSelected} from '../../../app/web/static/assets/js/investment/transaction-filters.js';
 
 const previousWindow = globalThis.window;
@@ -28,6 +31,104 @@ function makeRuntime(blocked = []) {
     Object.assign(runtime, createInvestmentHoldingsLiveRuntime(runtime));
     return runtime;
 }
+
+test('transfer mutations replace and clear both legs even while other bindings remain', async (t) => {
+    const runtime = makeRuntime();
+    Object.assign(runtime, createInvestmentWorkspaceControlsRuntime(runtime));
+    runtime.buildInvestmentRequestOptions = (options) => options;
+    const binding = {
+        source_key: 'original', target_key: 'receipt', quantity: '2',
+        source_transfer_out_cost_basis: '24', carried_cost_basis: '24',
+        status: 'known', method: 'fifo_reconstructed', method_label: 'FIFO reconstructed',
+    };
+    const original = {type: 'transfer_out', manual_internal_transfer_key: 'original'};
+    const alternate = {type: 'transfer_out', manual_internal_transfer_key: 'alternate'};
+    const originalAllocations = [
+        {source_record_key: 'first', quantity_raw: '2', unit_cost_raw: '12', cost_basis_raw: '24'},
+    ];
+    const replacementAllocations = [
+        {source_record_key: 'second', quantity_raw: '1', unit_cost_raw: '10', cost_basis_raw: '10'},
+        {source_record_key: 'third', quantity_raw: '1', unit_cost_raw: '14', cost_basis_raw: '14'},
+    ];
+    const receipt = {
+        type: 'transfer_in', manual_internal_transfer_key: 'receipt',
+        carried_cost_basis_source_transfer_key: 'original',
+        carried_cost_basis_raw: '24', carried_cost_basis_quantity_raw: '2',
+        carried_cost_basis_status: 'known', carried_cost_basis_method: 'fifo_reconstructed',
+        carried_cost_basis_allocations: originalAllocations,
+    };
+    const transactions = [original, alternate, receipt];
+    runtime.state.investmentRawTransactionsCache = transactions;
+    const toSummary = (...entries) => ({security_transfer_reconciliation: {transfer_basis: entries}});
+    window.WORTHWARD_INVESTMENT_DATA.summary = toSummary(binding);
+    runtime.applyInvestmentSecurityTransferBasisToTransactions(transactions);
+    assert.deepEqual(original.transfer_out_cost_basis_allocations, originalAllocations);
+    assert.deepEqual(receipt.carried_cost_basis_allocations, originalAllocations);
+
+    const unrelated = {...binding, source_key: 'other-source', target_key: 'other-receipt'};
+    const replacement = {...binding, source_key: 'alternate', allocations: replacementAllocations};
+    t.mock.method(globalThis, 'fetch', async (url) => ({
+        ok: true,
+        json: async () => ({
+            success: true,
+            summary: url.endsWith('/internal-transfer-binding')
+                ? toSummary(replacement, unrelated)
+                : toSummary(unrelated),
+        }),
+    }));
+    await runtime.rememberInvestmentInternalTransferBinding('alternate', 'receipt');
+    assert.deepEqual(alternate.transfer_out_cost_basis_allocations, replacementAllocations);
+    assert.deepEqual(receipt.carried_cost_basis_allocations, replacementAllocations);
+    assert.equal(receipt.carried_cost_basis_source_transfer_key, 'alternate');
+    assert.equal(receipt.carried_cost_basis_raw, '24');
+    assert.equal(Object.hasOwn(original, 'transfer_out_cost_basis_raw'), false);
+    assert.equal(Object.hasOwn(original, 'transfer_out_cost_basis_allocations'), false);
+
+    await runtime.rememberInvestmentSecurityTransferAttribution('receipt', '', '');
+    assert.deepEqual(alternate, {type: 'transfer_out', manual_internal_transfer_key: 'alternate'});
+    assert.deepEqual(receipt, {type: 'transfer_in', manual_internal_transfer_key: 'receipt'});
+});
+
+test('explicit malformed allocation evidence cannot fall back to a transfer total after binding refresh', () => {
+    const runtime = makeRuntime();
+    const binding = {
+        source_key: 'source', target_key: 'receipt', quantity: '2',
+        source_transfer_out_cost_basis: '24', carried_cost_basis: '24',
+        status: 'known', method: 'fifo_reconstructed', method_label: 'FIFO reconstructed',
+    };
+    const original = {type: 'transfer_out', manual_internal_transfer_key: 'source'};
+    const trade = (type, date, quantity, price) => makeScopedDramTrade({
+        broker: 'schwab', account: 'TEST-SCHWAB', type, date, quantity, price,
+    });
+    const receipt = {
+        ...trade('transfer_in', '2026-09-14', 2, 0),
+        manual_internal_transfer_key: 'receipt',
+    };
+    const sale = trade('sell', '2026-09-15', 1, 15);
+    const setBinding = (entry) => {
+        window.WORTHWARD_INVESTMENT_DATA.summary = {
+            security_transfer_reconciliation: {transfer_basis: [entry]},
+        };
+        runtime.applyInvestmentSecurityTransferBasisToTransactions([original, receipt]);
+    };
+    setBinding(binding);
+    const [legacySummary] = runtime.buildTickerSummaries([receipt, sale], {DRAM: 15}, 0);
+    assert.equal(legacySummary.realizedPnlLocal, 3);
+
+    for (const allocations of [null, {entries: []}]) {
+        setBinding({...binding, allocations});
+        assert.deepEqual(original.transfer_out_cost_basis_allocations, allocations);
+        assert.deepEqual(receipt.carried_cost_basis_allocations, allocations);
+        const [summary] = runtime.buildTickerSummaries([receipt, sale], {DRAM: 15}, 0);
+        assert.equal(summary.shares, 1);
+        assert.equal(summary.realizedPnlUnavailable, true);
+        assert.equal(summary.unrealizedPnlUnavailable, true);
+
+        // Older read responses can put allocation evidence on the receipt.
+        setBinding(binding);
+        assert.deepEqual(receipt.carried_cost_basis_allocations, allocations);
+    }
+});
 
 test('historical realized gaps retain known current unrealized values without a transfer marker', () => {
     const runtime = makeRuntime();

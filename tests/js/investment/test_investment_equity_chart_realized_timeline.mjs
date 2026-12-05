@@ -1,4 +1,4 @@
-/* Investment equity-chart realized P&L timeline regressions. Code version: v1.1.0 */
+/* Investment equity-chart realized P&L timeline regressions. Code version: v1.2.0 */
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -18,6 +18,7 @@ function createTimelineRuntime(transactions, chartDates) {
         normalizeLedgerDate: (value) => String(value || '').slice(0, 10),
         normalizeInvestmentBroker: (value) => String(value || '').toLowerCase(),
         getTransactionBrokerCode: (txn) => txn.broker,
+        getInvestmentOverviewSnapshotEffectiveMinuteKey: (txn) => txn.effectiveMinute || '',
         getOptionalInvestmentNumber: (value) => (
             value === null || value === undefined || !Number.isFinite(Number(value))
                 ? null
@@ -95,6 +96,129 @@ test('historical realized P&L totals equal Holdings at the latest point', () => 
     assert.equal(chart.getInvestmentChartTimelineRealizedPnl('2026-09-22'), holdingsRealizedPnl);
 });
 
+test('intraday P&L recognizes timed transactions and carries date-only transactions into the next day', () => {
+    const date = '2026-09-04';
+    const timedSale = {date, effectiveMinute: `${date} 11:06`};
+    const dateOnlySale = {date};
+    const {runtime, chart} = createTimelineRuntime([timedSale, dateOnlySale], [date, '2026-09-05']);
+    runtime.state.investmentChartPnlMetricsByPoint = new WeakMap();
+    runtime.state.investmentChartPnlTickerPriceIndex = {};
+    runtime.applyInvestmentAggregatePnlAvailability = (rows) => rows;
+    let timedSaleAmount = 5;
+    runtime.buildTickerSummaries = (pointTransactions) => [{
+        ticker: 'AAA',
+        realizedPnlAccounts: [{
+            status: 'complete',
+            realizedPnlByDateLocal: {[date]: pointTransactions.includes(timedSale) ? timedSaleAmount : 0},
+        }],
+    }];
+    runtime.getInvestmentHistoricalRealizedPnl = (transactions, summaries, {includeDateOnlyThroughAsOf}) => (
+        includeDateOnlyThroughAsOf ? 2 : 0
+    );
+    runtime.state.investmentChartRealizedPnlTimeline = chart.buildInvestmentChartRealizedPnlTimeline([
+        {
+            ticker: 'AAA',
+            realizedPnl: 27,
+            realizedPnlAccounts: [{
+                realizedPnl: 27, realizedPnlLocal: 27, realizedPnlBaseRate: 1,
+                realizedPnlByDateLocal: {'2026-09-03': 15, [date]: 12},
+                realizedPnlTransactionsByDate: {
+                    [date]: [
+                        {transaction: timedSale, amountLocal: 5},
+                        {transaction: dateOnlySale, amountLocal: 7},
+                    ],
+                },
+            }],
+        },
+    ]);
+    const at = (time) => chart.buildInvestmentHistoricalChartPnlMetrics({
+        date: `${date} ${time}`, is_intraday_equity: true,
+    }).realizedPnl;
+    assert.equal(at('11:05'), 15);
+    assert.equal(at('11:06'), 20);
+    assert.equal(at('15:59'), 20);
+    // Replay through the minute may lack a date-only acquisition included
+    // in the confirmed daily ledger.
+    timedSaleAmount = 4;
+    assert.equal(at('11:06'), 15);
+    assert.equal(chart.buildInvestmentHistoricalChartPnlMetrics({date}).realizedPnl, 29);
+    assert.equal(chart.getInvestmentChartTimelineRealizedPnl(date), 27);
+    assert.equal(chart.getInvestmentChartTimelineRealizedPnl('2026-09-05'), 27);
+});
+
+test('offsetting executions retain independent minutes even when daily P&L is zero', () => {
+    const date = '2026-09-04';
+    const {runtime, chart} = createTimelineRuntime([], [date, '2026-09-05']);
+    runtime.state.investmentChartRealizedPnlTimeline = chart.buildInvestmentChartRealizedPnlTimeline([
+        {
+            ticker: 'AAA',
+            realizedPnl: 0,
+            realizedPnlAccounts: [{
+                realizedPnl: 0, realizedPnlLocal: 0, realizedPnlBaseRate: 0.125,
+                realizedPnlByDateLocal: {[date]: 0},
+                realizedPnlTransactionsByDate: {
+                    [date]: [
+                        {transaction: {effectiveMinute: `${date} 11:06`}, amountLocal: 80},
+                        {transaction: {effectiveMinute: `${date} 11:07`}, amountLocal: -80},
+                    ],
+                },
+            }],
+        },
+    ]);
+    const at = (minute) => chart.getInvestmentChartTimelineRealizedPnl(date, {
+        minuteKey: `${date} ${minute}`,
+    });
+    assert.equal(at('11:05'), 0);
+    assert.equal(at('11:06'), 10);
+    assert.equal(at('11:07'), 0);
+    assert.equal(chart.getInvestmentChartTimelineRealizedPnl(date), 0);
+});
+
+test('broker calibration and an unreconciled account stay at the daily boundary', () => {
+    const date = '2026-09-04';
+    const {runtime, chart} = createTimelineRuntime([], [date, '2026-09-05']);
+    const setAccounts = (secondAccountAmount) => {
+        runtime.state.investmentChartRealizedPnlTimeline = chart.buildInvestmentChartRealizedPnlTimeline([
+            {
+                ticker: 'AAA',
+                realizedPnl: 105 + secondAccountAmount,
+                realizedPnlAccounts: [
+                    {
+                        realizedPnl: 105, realizedPnlLocal: 105, realizedPnlBaseRate: 1,
+                        realizedPnlByDateLocal: {[date]: 105},
+                        realizedPnlTransactionsByDate: {
+                            [date]: [{transaction: {effectiveMinute: `${date} 11:06`}, amountLocal: 5}],
+                        },
+                        reconciliation: {
+                            baselineDate: date, baselineRealizedPnlLocal: 100,
+                            asOf: {performanceSnapshot: '2026-09-03'},
+                        },
+                    },
+                    {
+                        realizedPnl: secondAccountAmount, realizedPnlLocal: secondAccountAmount,
+                        realizedPnlBaseRate: 1,
+                        realizedPnlByDateLocal: {[date]: secondAccountAmount},
+                        realizedPnlTransactionsByDate: {
+                            [date]: [{transaction: {effectiveMinute: `${date} 12:01`}, amountLocal: 7}],
+                        },
+                    },
+                ],
+            },
+        ]);
+    };
+    const at = (minute) => chart.getInvestmentChartTimelineRealizedPnl(date, {
+        minuteKey: `${date} ${minute}`,
+    });
+    setAccounts(8);
+    assert.equal(at('10:00'), 0);
+    assert.equal(at('11:06'), 5);
+    assert.equal(at('12:01'), 5);
+    assert.equal(chart.getInvestmentChartTimelineRealizedPnl(date), 113);
+    setAccounts(7);
+    assert.equal(at('12:01'), 12);
+    assert.equal(chart.getInvestmentChartTimelineRealizedPnl(date), 112);
+});
+
 test('a remainder without any disposal enters only the latest chart date', () => {
     const {runtime, chart} = createTimelineRuntime([], ['2026-01-02', '2026-09-22']);
     runtime.state.investmentChartRealizedPnlTimeline = chart.buildInvestmentChartRealizedPnlTimeline([
@@ -103,6 +227,9 @@ test('a remainder without any disposal enters only the latest chart date', () =>
 
     assert.equal(chart.getInvestmentChartTimelineRealizedPnl('2026-09-21'), 0);
     assert.equal(chart.getInvestmentChartTimelineRealizedPnl('2026-09-22'), 12);
+    assert.equal(chart.getInvestmentChartTimelineRealizedPnl('2026-09-22', {
+        minuteKey: '2026-09-22 15:59',
+    }), 0);
 });
 
 test('an unavailable ticker realized value leaves the timeline unavailable', () => {

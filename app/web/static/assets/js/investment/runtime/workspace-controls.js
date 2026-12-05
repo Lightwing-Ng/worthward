@@ -1,7 +1,8 @@
 /**
  * Workspace navigation, segmented controls, and responsive layout.
  *
- * Code version: v1.5.3
+ * Code version: v1.5.4
+ * - Fixed: Source reattribution refreshes carried lot allocations before replay.
  * - Fixed: Current aggregate cash cannot reuse historical execution FX when market FX is missing.
  * - Fixed: Current Metrics retains foreign cash beside pending USD history,
  *   and explicit CNH funding can settle one day after an IBKR receipt.
@@ -99,6 +100,9 @@ async function rememberInvestmentSecurityTransferAttribution(
         }
         if (window.WORTHWARD_INVESTMENT_DATA && payload?.summary) {
             window.WORTHWARD_INVESTMENT_DATA.summary = payload.summary;
+            runtime.applyInvestmentSecurityTransferBasisToTransactions(
+                runtime.state.investmentRawTransactionsCache, {preserveLegacyAllocations: false},
+            );
         }
         if (
             window.WORTHWARD_INVESTMENT_DATA
