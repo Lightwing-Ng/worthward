@@ -1,7 +1,7 @@
 /**
  * Investment stock-details composition and chart runtime.
  *
- * Code version: v0.44.1
+ * Code version: v0.44.6
  * - Added: Use local lot assignments in Portfolio realized P&L.
  * - Added: Portfolio-level realized P&L alongside broker-attributed sell rows.
  * - Fixed: The live cost-lot snapshot reports the quote observation date.
@@ -36,7 +36,7 @@ import {
     aggregateInvestmentScopedPositionStates,
     isInvestmentRealizedPnlUnavailable,
     parseInvestmentOptionalNumber,
-} from './data-utils.js?v=investment-data-utils-v1.127.0';
+} from './data-utils.js?v=investment-data-utils-v1.127.4';
 import {
     INVESTMENT_TRADE_MARKER_GLOW_MAX_DISTANCE_PX,
     INVESTMENT_TRADE_MARKER_GLOW_MAX_NEIGHBORS,
@@ -91,7 +91,7 @@ import {
 
 const aggregateInvestmentStockDetailPositionStates = aggregateInvestmentScopedPositionStates;
 
-export const INVESTMENT_STOCK_DETAILS_MODULE_VERSION = 'v0.44.1';
+export const INVESTMENT_STOCK_DETAILS_MODULE_VERSION = 'v0.44.6';
 
 export function resolveInvestmentStockDetailsHistoricalUnrealizedPnl(snapshot, {
     ledgerDate,

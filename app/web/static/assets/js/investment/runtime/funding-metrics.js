@@ -1,7 +1,9 @@
 /**
  * Funding and broker-benefit metric calculations.
  *
- * Code version: v1.7.3
+ * Code version: v1.7.4
+ * - Fixed: Overview aligns date-only realized rewards with intraday valuation.
+ * - Added: Overview can request transaction-level realized amounts with Holdings metrics.
  * - Fixed: Uses the current Investment data-utils cache version.
  * - Fixed: Realized and unrealized coverage gate their own totals and disclosures.
  * - Added: Structured reward categories retain dated conversions and signed native totals.
@@ -22,7 +24,7 @@
 import {
     isInvestmentRealizedPnlUnavailable,
     isInvestmentUnrealizedPnlUnavailable,
-} from '../data-utils.js?v=investment-data-utils-v1.127.0';
+} from '../data-utils.js?v=investment-data-utils-v1.127.4';
 
 const BROKER_REWARD_LABELS = {
     coupons: 'Coupons',
@@ -166,7 +168,7 @@ function classifyInvestmentRealizedCashFlow(txn) {
 function getInvestmentHistoricalRealizedPnl(
         transactions,
         tickerSummaries,
-        {asOfDate = '', brokerCode = 'all'} = {},
+        {asOfDate = '', brokerCode = 'all', includeDateOnlyThroughAsOf = true} = {},
     ) {
         const safeTransactions = Array.isArray(transactions) ? transactions : [];
         const safeTickerSummaries = Array.isArray(tickerSummaries) ? tickerSummaries : [];
@@ -235,8 +237,10 @@ function getInvestmentHistoricalRealizedPnl(
             ),
             0,
         );
-        const creditCardRewardIncome = asOfDate
-            ? getMetricsRewardDisclosureMetrics({}, safeTransactions, {brokerCode, asOfDate}).creditCardRewardIncome
+        const rewardAsOfDate = asOfDate && !includeDateOnlyThroughAsOf
+            ? runtime.shiftLedgerDate(asOfDate, -1) : asOfDate;
+        const creditCardRewardIncome = rewardAsOfDate
+            ? getMetricsRewardDisclosureMetrics({}, safeTransactions, {brokerCode, asOfDate: rewardAsOfDate}).creditCardRewardIncome
             : 0;
         return holdingsRealizedPnl + brokerRewardRealizedPnl + standaloneCashRealizedPnl + creditCardRewardIncome;
     }
@@ -454,7 +458,7 @@ function getHoldingsSummaryMetrics(
         latestPrices,
         TOTAL_EQUITY,
         brokerBenefitMetrics = null,
-        { brokerCode = 'all', currentCash = null } = {},
+        { brokerCode = 'all', currentCash = null, includeRealizedPnlTransactions = false } = {},
     ) {
         const safeTransactions = Array.isArray(transactions) ? transactions : [];
         const safeLatestPrices = latestPrices && typeof latestPrices === 'object' ? latestPrices : {};
@@ -464,7 +468,7 @@ function getHoldingsSummaryMetrics(
                 safeLatestPrices,
                 TOTAL_EQUITY,
                 runtime.normalizePriceHistoryPayload(window.WORTHWARD_INVESTMENT_DATA?.price_history_by_ticker || {}),
-                {snapshotBrokerScope: brokerCode},
+                {snapshotBrokerScope: brokerCode, includeRealizedPnlTransactions},
             ),
         );
         const resolvedBrokerBenefitMetrics = brokerBenefitMetrics || getBrokerBenefitMetrics(

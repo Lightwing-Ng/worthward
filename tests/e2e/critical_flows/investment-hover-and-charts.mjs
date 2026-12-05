@@ -1,4 +1,4 @@
-/* Code version: v1.0.6 */
+/* Code version: v1.0.7 */
 import {
     expect,
     test,
@@ -531,6 +531,67 @@ test('keeps current broker snapshots out of historical Overview hover P&L', asyn
     await expect(
         tooltip.locator('[data-investment-tooltip-pnl="cumulativePnl"] .chart-tooltip-value'),
     ).toHaveText('100.00');
+});
+
+test('Overview hover recognizes timed sales during the session and date-only sales at the next opening', async ({page}) => {
+    await page.clock.setFixedTime(new Date('2026-11-22T18:00:00Z'));
+    const scope = {broker: 'ibkr', account: 'TEST-001', ticker: 'QQQ', currency: 'USD'};
+    const tradingDays = Array.from({length: 35}, (_, index) => new Date(Date.UTC(2026, 9, 19 + index)))
+        .filter((date) => date.getUTCDay() !== 0 && date.getUTCDay() !== 6)
+        .map((date) => date.toISOString().slice(0, 10));
+    await mockInvestmentReadApis(page, {
+        tradingDays,
+        transactions: [
+            {...scope, ledger_no: 1, date: '2026-10-19', type: 'buy', quantity: 10, price: 100, amount: -1_000},
+            {
+                ...scope, ledger_no: 2, date: '2026-11-18', datetime: '2026-11-18 10:15:00',
+                source: {datetime_precision: 'second', source_has_intraday_timestamp: true},
+                type: 'sell', quantity: 4, price: 120, amount: 480,
+            },
+            {
+                ...scope, ledger_no: 3, date: '2026-11-18', datetime: '2026-11-18 20:00:00',
+                source: {datetime_precision: 'day', source_has_intraday_timestamp: false},
+                type: 'sell', quantity: 3, price: 130, amount: 390,
+            },
+        ],
+        priceHistoryByTicker: {QQQ: tradingDays.map((date) => ({date, close: 120}))},
+        intradayRows: (url) => String(url.searchParams.get('days') || '').split(',').filter(Boolean)
+            .map((day) => ({date: `${day} 09:30`, open: 120, high: 120, low: 120, close: 120})),
+    });
+    await page.setViewportSize({width: 1_440, height: 960});
+    await page.goto('/trade/investment?view=holdings&summary=expanded&summary-range=1m');
+    await expect(page.locator('#investmentEquityChart')).toHaveAttribute('data-investment-chart-ready', '1');
+    const tooltip = page.locator('[data-investment-chart-tooltip="1"]');
+    async function checkPnl(minute, expectedDay, values) {
+        await expect.poll(() => page.evaluate((key) => (
+            window.Chart?.getChart(document.getElementById('investmentEquityChart'))
+                ?.data.labels.includes(key) ?? false
+        ), minute)).toBe(true);
+        const pointer = await page.evaluate((key) => {
+            const chart = window.Chart.getChart(document.getElementById('investmentEquityChart'));
+            const index = chart.data.labels.indexOf(key);
+            const point = chart.getDatasetMeta(0).data[index];
+            const canvas = chart.canvas.getBoundingClientRect();
+            return {x: canvas.left + point.x, y: canvas.top + point.y};
+        }, minute);
+        await page.mouse.move(pointer.x, pointer.y);
+        await expect(tooltip.locator('.chart-tooltip-date')).toContainText(expectedDay);
+        await expect(tooltip).toHaveAttribute('data-investment-pnl-state', 'ready');
+        for (const [key, value] of Object.entries(values)) {
+            await expect(tooltip.locator(`[data-investment-tooltip-pnl="${key}"] .chart-tooltip-value`))
+                .toHaveText(value);
+        }
+    }
+
+    await checkPnl('2026-11-18 10:00', '18 Nov 2026', {
+        realizedPnl: '0.00', unrealizedPnl: '200.00', cumulativePnl: '200.00',
+    });
+    await checkPnl('2026-11-18 12:00', '18 Nov 2026', {
+        realizedPnl: '80.00', unrealizedPnl: '120.00', cumulativePnl: '200.00',
+    });
+    await checkPnl('2026-11-19 12:00', '19 Nov 2026', {
+        realizedPnl: '170.00', unrealizedPnl: '60.00', cumulativePnl: '230.00',
+    });
 });
 
 test('defers uncached 3M historical P&L replay until chart pointer movement settles', async ({page}) => {

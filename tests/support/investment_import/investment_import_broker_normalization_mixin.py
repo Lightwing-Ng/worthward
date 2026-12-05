@@ -1,6 +1,6 @@
 """Domain-focused investment-import regression mixin.
 
-Code version: v0.1.2
+Code version: v0.1.3
 """
 
 from __future__ import annotations
@@ -1414,6 +1414,20 @@ class BrokerNormalizationImportTestsMixin:
         self.assertEqual(basis[0]["method_label"], "FIFO reconstructed")
         self.assertEqual(basis[0]["status"], "known")
         self.assertEqual(basis[0]["carried_cost_basis"], "70.15")
+        self.assertEqual(
+            [
+                (allocation["quantity_raw"], allocation["cost_basis_raw"])
+                for allocation in basis[0]["allocations"]
+            ],
+            [("3", "30.09"), ("2", "40.06")],
+        )
+        self.assertEqual(
+            basis[0]["allocations"],
+            source_transfer_out["transfer_out_cost_basis_allocations"],
+        )
+        self.assertEqual(
+            basis[0]["allocations"], schwab_receipt["carried_cost_basis_allocations"]
+        )
         self.assertEqual(source_transfer_out["transfer_out_cost_basis_raw"], "70.15")
         self.assertEqual(schwab_receipt["carried_cost_basis_raw"], "70.15")
         self.assertEqual(
