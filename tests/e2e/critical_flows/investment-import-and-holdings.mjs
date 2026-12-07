@@ -1,4 +1,4 @@
-/* Code version: v1.3.12 */
+/* Code version: v1.3.13 */
 import {
     expect,
     test,
@@ -1291,6 +1291,7 @@ test('renders every calendar day in the long-range Investment equity chart', asy
 
 test('shows daily price and P&L badges below open-position values', async ({page}) => {
     const sessionDate = '2026-07-28';
+    await page.clock.setFixedTime(new Date(`${sessionDate}T07:30:00Z`));
     const shiftDate = (date, dayOffset) => {
         const shifted = new Date(`${date}T12:00:00Z`);
         shifted.setUTCDate(shifted.getUTCDate() + dayOffset);
@@ -1320,6 +1321,15 @@ test('shows daily price and P&L badges below open-position values', async ({page
                 {date: sessionDate, close: 35},
             ],
         },
+        realtimeQuotes: Object.entries({TQQQ: 112, ZERO: 50, LOSS: 35}).map(([ticker, price]) => ({
+            ticker,
+            price,
+            timestamp: `${sessionDate} 03:29`,
+            session: 'overnight',
+            session_date: sessionDate,
+            market: 'US',
+            source: 'longbridge',
+        })),
         marketSession: {
             session: 'overnight',
             is_trading_day: true,
@@ -1356,6 +1366,7 @@ test('shows daily price and P&L badges below open-position values', async ({page
     await expect(summaryRealizedBadge).toHaveAttribute('data-investment-live-display', '0.00');
     await expect(summaryRealizedBadge.locator('..')).toBeHidden();
     await expect(summaryUnrealizedBadge).toHaveAttribute('data-investment-live-display', '-3.00');
+    await expect(summaryUnrealizedBadge.locator('..')).toBeVisible();
     await expect(summaryUnrealizedBadge.locator('..')).toHaveCSS('background-color', 'rgb(255, 47, 146)');
     const summaryUnrealizedDecimalAlignment = await summaryRow.evaluate((row) => {
         const values = Array.from(
