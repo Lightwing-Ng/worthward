@@ -1,7 +1,8 @@
 /**
  * Investment realtime value transition helpers.
  *
- * Code version: v1.5.7
+ * Code version: v1.5.8
+ * - Fixed: Start with a closed-session valuation refresh and discard stopped poll results.
  * - Added: Holdings P&L uses interruptible, formatter-preserving spring digits.
  * - Fixed: Uses the current Investment data-utils cache version.
  * - Fixed: Unknown live values remove numeric metadata without becoming zero.
@@ -22,7 +23,7 @@ import {parseInvestmentOptionalNumber} from './data-utils.js?v=investment-data-u
 import {getNumericDisplayParts, parseNumericDisplayValue} from '../numeric-display.js?v=numeric-display-v1.3.0';
 import {createAnimatedNumber} from '../animated-number.js?v=animated-number-v1.1.0';
 
-export const INVESTMENT_REALTIME_MODULE_VERSION = 'v1.5.7';
+export const INVESTMENT_REALTIME_MODULE_VERSION = 'v1.5.8';
 
 export function createInvestmentRealtimeQuotePoller({
     pollDelayMs = 60_000,
@@ -67,7 +68,7 @@ export function createInvestmentRealtimeQuotePoller({
         }, delayMs);
     }
 
-    async function poll() {
+    async function poll({allowInactive = false} = {}) {
         if (isDisposed() || inflight) return;
         inflight = true;
         const activeAbortController = new AbortControllerClass();
@@ -77,13 +78,14 @@ export function createInvestmentRealtimeQuotePoller({
             if (isDisposed() || activeAbortController.signal.aborted) return;
             const tickers = getTickers();
             if (!Array.isArray(tickers) || !tickers.length) return;
-            if (!shouldRun()) {
+            if (!allowInactive && !shouldRun()) {
                 resetState();
                 return;
             }
             const quotes = await requestQuotes(tickers, {signal: activeAbortController.signal});
+            if (isDisposed() || activeAbortController.signal.aborted) return;
             if (quotes.length) applyQuotes(quotes);
-            else if (shouldRun()) resetState();
+            else resetState();
         } catch (error) {
             if (!isLifecycleInterrupted(error)) onError(error);
         } finally {
@@ -97,7 +99,7 @@ export function createInvestmentRealtimeQuotePoller({
 
     function restart() {
         stop();
-        return poll();
+        return poll({allowInactive: true});
     }
 
     return {

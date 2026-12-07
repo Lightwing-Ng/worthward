@@ -1,4 +1,4 @@
-/* Closed-session quote recovery values Holdings without a live indicator. Code version: v1.0.0 */
+/* Holdings quote fallback and overnight rollover. Code version: v1.1.0 */
 
 import {expect, test} from '@playwright/test';
 import {mockInvestmentReadApis} from '../critical_flows/support.mjs';
@@ -69,3 +69,97 @@ for (const scenario of [
         expect(errors).toEqual([]);
     });
 }
+
+test('Holdings restores the baseline when a later overnight response omits a ticker', async ({page}) => {
+    await page.addInitScript(() => {
+        const RealDate = Date;
+        window.testQuoteTime = '2026-12-04T04:30:00Z';
+        window.Date = class extends RealDate {
+            constructor(...args) {
+                super(...(args.length ? args : [window.testQuoteTime]));
+            }
+            static now() {
+                return new RealDate(window.testQuoteTime).valueOf();
+            }
+        };
+        const setTimeout = window.setTimeout.bind(window);
+        window.setTimeout = (callback, delay, ...args) => {
+            if (delay === 60_000 && typeof callback === 'function') {
+                window.testPollQuotes = () => callback(...args);
+                return 0;
+            }
+            return setTimeout(callback, delay, ...args);
+        };
+    });
+    const tickers = ['QQQ', 'SPY'];
+    let sessionDate = '2026-12-04';
+    const oldQqqQuote = {
+        ticker: 'QQQ', price: 123.45, session: 'overnight', market: 'US', source: 'longbridge',
+        session_date: sessionDate, timestamp: '2026-12-03 23:29',
+    };
+    let quotes = [oldQqqQuote];
+    await mockInvestmentReadApis(page, {
+        startingCash: 10_000,
+        transactions: tickers.map((ticker, index) => ({
+            ledger_no: index + 1, broker: 'ibkr', date: '2026-12-02', type: 'buy',
+            ticker, currency: 'USD', quantity: 10, price: 100, amount: -1_000,
+        })),
+        priceHistoryByTicker: Object.fromEntries(tickers.map((ticker) => [
+            ticker, [{date: '2026-12-02', close: 100}, {date: '2026-12-03', close: 120}],
+        ])),
+        marketSession: () => ({
+            session: 'overnight', session_date: sessionDate, is_trading_day: true, is_realtime_allowed: true,
+        }),
+        realtimeQuotes: [oldQqqQuote],
+        intradayRows: () => [],
+    });
+    await page.route('**/api/investment/realtime-quotes?*', async (route) => {
+        await route.fulfill({json: {success: Boolean(quotes.length), quotes}});
+    });
+    await page.goto('/trade/investment?view=holdings');
+    const panel = page.locator('#investment_holdings_panel:not([hidden])');
+    const rowFor = (ticker) => panel.locator(`.investment-holdings-table-scroll tr[data-investment-holdings-ticker="${ticker}"]`);
+    const qqq = rowFor('QQQ');
+    const spy = rowFor('SPY');
+    const value = (row, field) => row.locator(`[data-investment-live-field="${field}"]`);
+    const badges = (row) => row.locator('.investment-holdings-daily-pnl-badge:visible');
+    const poll = async () => {
+        await expect.poll(() => page.evaluate(() => typeof window.testPollQuotes)).toBe('function');
+        const response = page.waitForResponse('**/api/investment/realtime-quotes?*');
+        await page.evaluate(() => {
+            const runPoll = window.testPollQuotes;
+            delete window.testPollQuotes;
+            runPoll();
+        });
+        await response;
+    };
+
+    await expect(value(qqq, 'last')).toHaveAttribute('data-investment-live-number', '123.45');
+    await expect(badges(qqq)).not.toHaveCount(0);
+    sessionDate = '2026-12-07';
+    quotes = [{
+        ...oldQqqQuote, ticker: 'SPY', price: 125, session_date: sessionDate, timestamp: '2026-12-06 21:08',
+    }];
+    await page.evaluate(() => { window.testQuoteTime = '2026-12-07T02:09:00Z'; });
+    await poll();
+    await expect(value(qqq, 'last')).toHaveAttribute('data-investment-live-number', '120');
+    await expect(value(qqq, 'market_value')).toHaveAttribute('data-investment-live-number', '1200');
+    await expect(badges(qqq)).toHaveCount(0);
+    await expect(value(spy, 'last')).toHaveAttribute('data-investment-live-number', '125');
+    await expect(badges(spy)).not.toHaveCount(0);
+
+    // After New York midnight the preceding evening still belongs to this trading date.
+    quotes = [...quotes, {...oldQqqQuote, session_date: sessionDate, timestamp: ''}];
+    await page.evaluate(() => { window.testQuoteTime = '2026-12-07T05:10:00Z'; });
+    await poll();
+    await expect(value(spy, 'last')).toHaveAttribute('data-investment-live-number', '125');
+    await expect(badges(spy)).not.toHaveCount(0);
+    await expect(value(qqq, 'last')).toHaveAttribute('data-investment-live-number', '120');
+    await expect(badges(qqq)).toHaveCount(0);
+
+    quotes = [];
+    await poll();
+    await expect(value(spy, 'last')).toHaveAttribute('data-investment-live-number', '120');
+    await expect(value(spy, 'market_value')).toHaveAttribute('data-investment-live-number', '1200');
+    await expect(badges(spy)).toHaveCount(0);
+});

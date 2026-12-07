@@ -1,7 +1,8 @@
 """
 Broker-backed market data services.
 
-Code version: v0.19.0
+Code version: v0.20.0
+- Added: Legacy SDK quote contexts explicitly request US overnight data.
 - Fixed: Daily candles now resolve their trading dates in each ticker's native
   market timezone instead of applying New York dates to every market.
 """
@@ -376,7 +377,7 @@ def get_longbridge_quote_context(settings: BrokerSettings) -> Any:
             return _LONGBRIDGE_QUOTE_CONTEXT
 
         config_cls, quote_context_cls, _, _ = _load_longbridge_openapi()
-        config = _build_longbridge_config(config_cls, settings)
+        config = _build_longbridge_config(config_cls, settings, enable_overnight=True)
         context = quote_context_cls(config)
 
         previous = _LONGBRIDGE_QUOTE_CONTEXT

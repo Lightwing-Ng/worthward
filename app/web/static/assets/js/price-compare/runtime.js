@@ -1,41 +1,79 @@
-/* Code version: v1.4.0 */
+/* Code version: v1.5.0 */
 ((globalScope) => {
 	const createPriceMarketSession = ({getEndpoint, getMarkers}) => {
-		let session = "";
-		let requestPending = false;
+		let session = null;
+		let boundaryTimer = 0;
+		let pendingRequest = null;
 
 		const syncMarker = (marker) => {
 			marker.hidden = !session;
 			if (marker.hidden) return;
-			const label = session === "overnight"
-				? marker.dataset.overnightLabel
-				: marker.dataset.activeLabel;
+			let label = marker.dataset.activeLabel;
+			if (session.session === "overnight") {
+				label = marker.dataset.overnightLabel;
+				if (session.exchange_overnight_phase === "pre_exchange") {
+					label = marker.dataset.overnightAtsLabel || label;
+				} else if (session.exchange_overnight_phase === "exchange_session") {
+					label = marker.dataset.overnightExchangeLabel || label;
+				}
+			}
 			marker.setAttribute("aria-label", label);
 			marker.title = label;
 		};
 
+		const setSession = (value) => {
+			session = value;
+			getMarkers().forEach(syncMarker);
+		};
+
+		const reset = () => {
+			globalScope.clearTimeout(boundaryTimer);
+			boundaryTimer = 0;
+			pendingRequest?.abort();
+			pendingRequest = null;
+			setSession(null);
+		};
+
+		const parseServerTime = (value) => (
+			typeof value === "string" && /(?:Z|[+-]\d{2}:\d{2})$/.test(value) ? Date.parse(value) : NaN
+		);
+		const scheduleBoundary = (payload) => {
+			globalScope.clearTimeout(boundaryTimer);
+			const delay = parseServerTime(payload.next_status_change_at) - parseServerTime(payload.as_of);
+			if (!(delay > 0 && delay < 2 ** 31)) return;
+			// Measure from the server's status timestamp so client clock skew cannot move the boundary.
+			boundaryTimer = globalScope.setTimeout(() => {
+				reset();
+				void refresh();
+			}, delay);
+		};
+
 		const refresh = async () => {
 			const endpoint = getEndpoint();
-			if (!endpoint || requestPending || !getMarkers().length) return;
-			requestPending = true;
+			if (!endpoint || pendingRequest || !getMarkers().length) return;
+			const request = new AbortController();
+			pendingRequest = request;
+			const requestTimeout = globalScope.setTimeout(() => request.abort(), 10000);
 			try {
-				const response = await fetch(`${endpoint}?day_count=1`, {
+				const response = await globalScope.fetch(`${endpoint}?day_count=1`, {
 					headers: {Accept: "application/json"},
-					signal: AbortSignal.timeout(10000),
+					signal: request.signal,
 				});
 				const payload = response.ok ? await response.json() : null;
-				session = payload?.success && payload.is_realtime_allowed === true
+				if (pendingRequest !== request) return;
+				if (payload?.success) scheduleBoundary(payload);
+				setSession(payload?.success && payload.is_realtime_allowed === true
 					&& ["pre", "intraday", "post", "overnight"].includes(payload.session)
-					? payload.session : "";
+					? payload : null);
 			} catch (_error) {
-				session = "";
+				if (pendingRequest === request) setSession(null);
 			} finally {
-				requestPending = false;
-				getMarkers().forEach(syncMarker);
+				globalScope.clearTimeout(requestTimeout);
+				if (pendingRequest === request) pendingRequest = null;
 			}
 		};
 
-		return {refresh, syncMarker};
+		return {refresh, reset, syncMarker};
 	};
 
 	const createSessionAxis = ({bootstrap, state, chartAxis, yAxisMinWidth}) => {
@@ -648,7 +686,7 @@
 	};
 
 	globalScope.WORTHWARD_PRICE_COMPARE_RUNTIME = Object.freeze({
-		VERSION: "v1.4.0",
+		VERSION: "v1.5.0",
 		animatePriceSubplotOrder,
 		createPriceSubplotHandleJelly,
 		createChipRevealController,

@@ -1,6 +1,6 @@
 # Worthward
 
-Documentation version: `v3.48.1`
+Documentation version: `v3.48.2`
 
 `Worthward` is a local-first Flask web app for comparing supported-market stock tickers and historical market caps, building weighted portfolios, simulating dollar-cost averaging, running single- and multi-ticker strategy backtests, and inspecting locally imported investment records from a server-rendered workspace backed by on-disk caches. Optional Longbridge connectivity powers protected live-trading workflows, while IBKR remains file-import-only.
 
@@ -433,19 +433,25 @@ Their daily history, intraday charts, and extended-hours comparisons use
 require that provider during normal operation. Their local-store fallback is
 enabled only when remote market access is explicitly disabled; it requires
 existing local daily history and marks Longbridge-only factors unavailable.
-When configured, Investment realtime quotes use Longbridge first for US overnight, pre-market,
-regular, and post-market sessions. Overnight values require Longbridge because
-Yahoo does not expose that session. During the overnight window, a machine
-without a usable Longbridge quote keeps the latest `yfinance` post-market close
-for Holdings valuation without labeling or animating it as a live overnight
-quote. After trading closes, including weekends and holidays, configured
+When configured, Investment realtime quotes use Longbridge first for US overnight,
+pre-market, regular, and post-market sessions. An active overnight quote needs
+a timezone-aware provider timestamp in the current Longbridge overnight session.
+The market-session API separately reports the scheduled US exchange overnight
+phase, venues, and next scheduled change. The Prices session marker refreshes
+at that boundary to distinguish the ATS window before 21:00 ET from exchange
+overnight hours. Longbridge quotes identify the provider and carry no execution
+venue. Holdings keeps overnight prices separate from the underlying valuation
+prices. A ticker missing from a poll returns to its baseline or available Yahoo
+post-market mark, and its overnight live badge disappears. After trading closes,
+including weekends and holidays, configured
 Longbridge quotes retain the latest completed NYSE trading day's timestamped
 post-market price for Holdings valuation without a live-session indicator.
 Missing, stale, future-dated, or invalid post-market timestamps are rejected.
 Other unresolved quotes also fall back to batched
 `yfinance` requests, which make at most one rotating individual recovery request
-per poll. Investment polling and its server-side
-complete-batch cache use a 60-second interval. An
+per poll. Investment polling and its server-side complete-batch cache use a
+60-second interval. US batches expire at a session or trading-date change,
+and cache hits keep the original fetch time. An
 explicit Yahoo rate limit pauses all yfinance requests for 5 minutes, then uses
 bounded exponential backoff up to 30 minutes for repeated limits. Each returned
 quote identifies its provider, and a mixed response preserves that per-quote

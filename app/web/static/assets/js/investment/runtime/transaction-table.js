@@ -1,7 +1,8 @@
 /**
  * Investment transaction-table replay and dashboard composition.
  *
- * Code version: v1.6.1
+ * Code version: v1.6.2
+ * - Fixed: A fresh Holdings quote poll replaces the initial quote payload.
  * - Added: Cash rewards preserve signed cash deltas and their normalized display type.
  * - Fixed: Same-day settlement balances retain their exact cash-account scope.
  * - Fixed: Loads pending history cash with the dated foreign-currency basis.
@@ -1265,10 +1266,7 @@ async function renderTransactionTable(transactions, {
         };
         runtime.state.investmentOverviewIntradayRenderSerial += 1;
 
-        // Use server-preloaded realtime quotes (now using efficient batched yfinance download)
-        // for immediate render. The additional client-side bootstrap (for freshest possible)
-        // is fired without await so a large number of holdings after IBKR import does not
-        // block the UI / import completion feedback.
+        // Use eligible preloaded quotes for the first render. The poller replaces them.
         const embeddedQuotes = runtime.getInvestmentEmbeddedRealtimeQuotes();
         const bootstrapRealtimeQuotes = runtime.mergeInvestmentRealtimeQuotePayloads(embeddedQuotes);
         runtime.rememberInvestmentRealtimeQuotes(bootstrapRealtimeQuotes);
@@ -1291,46 +1289,6 @@ async function renderTransactionTable(transactions, {
                 runtime.rememberInvestmentOverviewRealtimeLinePoint(latestRealtimePoint);
             }
         }
-
-        // Fire-and-forget fresher quotes (using efficient batched yfinance).
-        // The main render uses the server-preloaded quotes so import doesn't block on this.
-        // Subsequent poll / interactions will pick up fresher data via caches.
-        const realtimeBootstrap = aggregateSecurityTransferState.blocked
-            ? Promise.resolve([])
-            : runtime.bootstrapInvestmentSessionRealtimeQuotes(latestSnapshot);
-        realtimeBootstrap.then((fresh) => {
-            assertActive();
-            const merged = runtime.mergeInvestmentRealtimeQuotePayloads(embeddedQuotes, fresh);
-            runtime.rememberInvestmentRealtimeQuotes(merged);
-            runtime.syncInvestmentStockDetailsLivePulse();
-            const sessionQuotes = merged.filter((quote) => runtime.shouldApplyInvestmentRealtimePriceForHoldings(quote));
-            if (sessionQuotes.length) {
-                runtime.applyInvestmentSessionRealtimePrices(latestPrices, sessionQuotes);
-                runtime.syncInvestmentHoldingsRealtimeValues();
-                if (runtime.isInvestmentDailyEquityLiveRange()) {
-                    const livePoints = runtime.buildInvestmentRealtimeChartPoints(sessionQuotes);
-                    if (livePoints.length) {
-                        runtime.state.investmentChartPointsCache = [...livePoints];
-                        if (runtime.state.investmentEquityChartInstance) {
-                            runtime.syncInvestmentEquityChartRealtime(livePoints);
-                        }
-                    }
-                } else {
-                    const livePoints = runtime.buildInvestmentRealtimeChartPoints(sessionQuotes);
-                    const latestRealtimePoint = [...livePoints]
-                        .reverse()
-                        .find((point) => point?.is_realtime === true) || null;
-                    if (runtime.rememberInvestmentOverviewRealtimeLinePoint(latestRealtimePoint)
-                        && runtime.state.investmentEquityChartInstance) {
-                        runtime.syncInvestmentEquityChartRealtime(livePoints);
-                    }
-                }
-            }
-        }).catch((err) => {
-            if (!runtime.isLifecycleInterruptedFetch(err)) {
-                console.warn('Post-import realtime bootstrap failed', err);
-            }
-        });
 
         const valuationStatus = runtime.buildValuationStatus({
             backendFailures: priceHistoryFailures,

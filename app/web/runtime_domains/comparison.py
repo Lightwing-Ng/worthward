@@ -1,6 +1,6 @@
 """Build the comparison web-runtime context.
 
-Code version: v0.3.1
+Code version: v0.3.2
 """
 
 from __future__ import annotations
@@ -492,6 +492,8 @@ def build_comparison_context(context: dict[str, object]) -> dict[str, object]:
             current_timestamp = current_timestamp.tz_localize("UTC")
         else:
             current_timestamp = current_timestamp.tz_convert("UTC")
+        if infer_ticker_market(ticker) == "US":
+            return nyse_market_session_state(reference=current_timestamp)["session"] == "intraday"
         localized = current_timestamp.tz_convert(market_timezone_for_ticker(ticker))
         if int(localized.weekday()) >= 5:
             return False

@@ -1,7 +1,8 @@
 /**
  * Realtime session, quote, and chart synchronization.
  *
- * Code version: v1.4.2
+ * Code version: v1.4.3
+ * - Fixed: US overnight quotes expire without changing the Holdings price baseline.
  * - Fixed: Transfer binding refreshes replace and clear carried lot allocations.
  * - Fixed: Daily equity retains closing observations and uses one eligible extended-hours endpoint.
  * - Changed: Holdings remembers the portfolio overview disclosure and restores legacy Overview visits.
@@ -15,6 +16,8 @@
  */
 
 export function createInvestmentRealtimeChartRuntime(runtime) {
+const overnightPriceTickers = new Set();
+
 function normalizeInvestmentView(value) {
         const normalized = String(value || '').trim().toLowerCase();
         return normalized === 'chart' || runtime.INVESTMENT_VIEW_ORDER.includes(normalized) ? normalized : 'holdings';
@@ -78,6 +81,8 @@ function refreshInvestmentMarketSessionState({
                     is_realtime_allowed: Boolean(safePayload.is_realtime_allowed),
                     session_date: String(safePayload.session_date || '').trim(),
                     as_of: String(safePayload.as_of || '').trim(),
+                    regular_close: String(safePayload.regular_close || '').trim(),
+                    postmarket_close: String(safePayload.postmarket_close || '').trim(),
                     early_close_trading_days: Array.isArray(safePayload.early_close_trading_days)
                         ? safePayload.early_close_trading_days.map(runtime.normalizeLedgerDate).filter(Boolean)
                         : [],
@@ -152,7 +157,15 @@ function getInvestmentNewYorkClockParts(date = new Date()) {
     }
 
 function getInvestmentRealtimeClockSession(date = new Date()) {
-        return runtime.classifyInvestmentUsRealtimeSession(getInvestmentNewYorkClockParts(date));
+        const clock = getInvestmentNewYorkClockParts(date);
+        const session = runtime.classifyInvestmentUsRealtimeSession(clock);
+        const calendar = getSafeInvestmentMarketSessionState();
+        if (!calendar?.is_early_close || calendar.session_date !== clock.dateKey) return session;
+        if (session !== 'intraday' && session !== 'post') return session;
+        const minute = formatInvestmentClockMinute(clock);
+        if (minute >= (calendar.postmarket_close || '17:00')) return 'off';
+        if (minute >= (calendar.regular_close || '13:00')) return 'post';
+        return session;
     }
 
 function shouldRunInvestmentRealtimeQuotes() {
@@ -330,7 +343,14 @@ function shouldShowInvestmentHoldingLiveBadge(ticker) {
         if (isInvestmentHongKongTicker(normalizedTicker)) {
             return shouldShowInvestmentRealtimePulse(getInvestmentHongKongClockSession());
         }
-        return Boolean(getCachedInvestmentMarketSessionState()?.is_realtime_allowed);
+        const marketState = getCachedInvestmentMarketSessionState();
+        if (!marketState?.is_realtime_allowed) return false;
+        const activeSession = getInvestmentRealtimeClockSession();
+        const quote = getInvestmentRealtimeQuoteForTicker(normalizedTicker);
+        if (activeSession === 'overnight' || isInvestmentUsOvernightQuote(quote)) {
+            return Boolean(quote && shouldUseInvestmentUsRealtimeQuote(quote));
+        }
+        return shouldShowInvestmentRealtimePulse(activeSession);
     }
 
 function hasInvestmentHoldingLiveBadgeSession(summaries = runtime.state.investmentTickerSummariesCache) {
@@ -352,8 +372,32 @@ function shiftInvestmentCalendarDateKey(dateKey, dayDelta = 0) {
         return `${shiftedYear}-${shiftedMonth}-${shiftedDay}`;
     }
 
+function isInvestmentUsOvernightQuote(quote) {
+        return getInvestmentQuoteMarket(quote) === 'US'
+            && String(quote?.session || '').trim().toLowerCase() === 'overnight';
+    }
+
+function formatInvestmentClockMinute(clock) {
+        return `${String(clock.hour).padStart(2, '0')}:${String(clock.minute).padStart(2, '0')}`;
+    }
+
+function isCurrentInvestmentUsOvernightQuote(quote, clock, quoteDateKey) {
+        if (String(quote?.source || '').trim().toLowerCase() !== 'longbridge') return false;
+        const timestamp = String(quote?.timestamp || '').trim();
+        const match = /^(\d{4}-\d{2}-\d{2}) ([0-2]\d):([0-5]\d)$/.exec(timestamp);
+        if (!match) return false;
+        const [, dateKey, quoteHour, quoteMinute] = match;
+        const hour = Number(quoteHour);
+        if (hour >= 24 || (hour >= 4 && hour < 20)) return false;
+        const expectedDate = clock.hour >= 20 ? shiftInvestmentCalendarDateKey(clock.dateKey, 1) : clock.dateKey;
+        const timestampDate = hour >= 20 ? shiftInvestmentCalendarDateKey(dateKey, 1) : dateKey;
+        return quoteDateKey === expectedDate
+            && timestampDate === expectedDate
+            && timestamp <= `${clock.dateKey} ${formatInvestmentClockMinute(clock)}`;
+    }
+
 function shouldUseInvestmentUsRealtimeQuote(quote) {
-        const currentDateKey = getInvestmentNewYorkClockParts().dateKey;
+        const clock = getInvestmentNewYorkClockParts();
         const quoteDateKey = getInvestmentRealtimeQuoteDateKey(quote);
         const activeSession = getInvestmentRealtimeClockSession();
         const quoteSession = String(quote?.session || '').trim().toLowerCase();
@@ -361,13 +405,16 @@ function shouldUseInvestmentUsRealtimeQuote(quote) {
             !shouldShowInvestmentRealtimePulse(activeSession)
             || !shouldShowInvestmentRealtimePulse(quoteSession)
             || quoteSession !== activeSession
-            || !currentDateKey
+            || !clock.dateKey
             || !quoteDateKey
         ) {
             return false;
         }
         if (activeSession === 'intraday') {
-            return quoteDateKey === currentDateKey;
+            return quoteDateKey === clock.dateKey;
+        }
+        if (activeSession === 'overnight') {
+            return isCurrentInvestmentUsOvernightQuote(quote, clock, quoteDateKey);
         }
         return true;
     }
@@ -490,8 +537,26 @@ async function requestInvestmentRealtimeQuotes(tickers = [], { signal } = {}) {
         return batchResults.flat();
     }
 
+function restoreInvestmentOvernightPrices(latestPrices = runtime.state.investmentLatestPricesCache) {
+        const livePrices = runtime.state.investmentLatestPricesCache;
+        const basePrices = runtime.state.investmentBaseLatestPricesCache;
+        for (const ticker of overnightPriceTickers) {
+            if (Object.hasOwn(basePrices, ticker)) {
+                livePrices[ticker] = basePrices[ticker];
+                latestPrices[ticker] = basePrices[ticker];
+            } else {
+                delete livePrices[ticker];
+                delete latestPrices[ticker];
+            }
+        }
+        const restored = overnightPriceTickers.size > 0;
+        overnightPriceTickers.clear();
+        return restored;
+    }
+
 function applyInvestmentSessionRealtimePrices(latestPrices, quotes = []) {
         const safeLatestPrices = latestPrices && typeof latestPrices === 'object' ? latestPrices : {};
+        restoreInvestmentOvernightPrices(safeLatestPrices);
         (Array.isArray(quotes) ? quotes : [])
             .filter((quote) => isInvestmentHoldingsRealtimeQuote(quote) && shouldApplyInvestmentRealtimePriceForHoldings(quote))
             .forEach((quote) => {
@@ -499,7 +564,11 @@ function applyInvestmentSessionRealtimePrices(latestPrices, quotes = []) {
                 const price = Number(quote?.price);
                 safeLatestPrices[ticker] = price;
                 runtime.state.investmentLatestPricesCache[ticker] = price;
-                runtime.state.investmentBaseLatestPricesCache[ticker] = price;
+                if (isInvestmentUsOvernightQuote(quote)) {
+                    overnightPriceTickers.add(ticker);
+                } else {
+                    runtime.state.investmentBaseLatestPricesCache[ticker] = price;
+                }
             });
         return safeLatestPrices;
     }
@@ -519,19 +588,6 @@ function mergeInvestmentRealtimeQuotePayloads(...quoteGroups) {
         return Array.from(merged.values());
     }
 
-async function bootstrapInvestmentSessionRealtimeQuotes(latestSnapshot) {
-        const tickers = getInvestmentRealtimeTickersFromSnapshot(latestSnapshot);
-        if (!tickers.length) return [];
-        try {
-            return await requestInvestmentRealtimeQuotes(tickers);
-        } catch (error) {
-            if (!runtime.isLifecycleInterruptedFetch(error)) {
-                console.warn('Unable to bootstrap investment session realtime quotes', error);
-            }
-            return [];
-        }
-    }
-
 function clearInvestmentOverviewExtendedEndpoint() {
         let removed = false;
         for (const [minute, entry] of runtime.investmentOverviewRealtimeLinePointsByMinute) {
@@ -545,6 +601,7 @@ function clearInvestmentOverviewExtendedEndpoint() {
 
 function resetInvestmentRealtimeChartState() {
         runtime.investmentRealtimeQuotesByTicker.clear();
+        if (restoreInvestmentOvernightPrices()) runtime.syncInvestmentHoldingsRealtimeValues();
         runtime.syncInvestmentStockDetailsLivePulse();
         if (!isInvestmentDailyEquityLiveRange()) {
             clearInvestmentOverviewExtendedEndpoint();
@@ -657,15 +714,12 @@ function isInvestmentChartRealtimeQuote(quote) {
         if (!quote || !shouldUseInvestmentRealtimeQuote(quote) || !runtime.isRealtimeQuotePulseProviderEligible(quote)) {
             return false;
         }
-        if (getInvestmentQuoteMarket(quote) !== 'US' || quote.session === 'intraday') return true;
+        if (getInvestmentQuoteMarket(quote) !== 'US' || ['intraday', 'overnight'].includes(quote.session)) return true;
         if (!runtime.normalizeInvestmentIntradayMinuteKey(quote.timestamp)) return false;
         const session = getSafeInvestmentMarketSessionState();
-        const clock = getInvestmentNewYorkClockParts();
         const expectedDate = session?.session === quote.session && session.session_date
             ? session.session_date
-            : quote.session === 'overnight' && clock.hour >= 20
-                ? shiftInvestmentCalendarDateKey(clock.dateKey, 1)
-                : clock.dateKey;
+            : getInvestmentNewYorkClockParts().dateKey;
         return getInvestmentRealtimeQuoteDateKey(quote) === expectedDate;
     }
 
@@ -890,24 +944,16 @@ function buildInvestmentRealtimeChartPoints(quotes = []) {
 function applyInvestmentRealtimeQuotes(quotes = []) {
         const holdingsQuotes = (Array.isArray(quotes) ? quotes : [])
             .filter((quote) => isInvestmentHoldingsRealtimeQuote(quote));
-        runtime.investmentRealtimeQuotesByTicker.clear();
-        rememberInvestmentRealtimeQuotes(holdingsQuotes);
-        runtime.syncInvestmentStockDetailsLivePulse();
         const liveSessionQuotes = holdingsQuotes.filter((quote) => shouldApplyInvestmentRealtimePriceForHoldings(quote));
-        if (liveSessionQuotes.length) {
-            liveSessionQuotes.forEach((quote) => {
-                const ticker = runtime.normalizeInvestmentTicker(quote?.ticker);
-                const price = Number(quote?.price);
-                runtime.state.investmentLatestPricesCache[ticker] = price;
-                runtime.state.investmentBaseLatestPricesCache[ticker] = price;
-            });
-            runtime.syncInvestmentHoldingsRealtimeValues();
-        }
-
         if (!liveSessionQuotes.length) {
             resetInvestmentRealtimeChartState();
             return;
         }
+        runtime.investmentRealtimeQuotesByTicker.clear();
+        rememberInvestmentRealtimeQuotes(holdingsQuotes);
+        runtime.syncInvestmentStockDetailsLivePulse();
+        applyInvestmentSessionRealtimePrices(runtime.state.investmentLatestPricesCache, liveSessionQuotes);
+        runtime.syncInvestmentHoldingsRealtimeValues();
         const liveChartPoints = buildInvestmentRealtimeChartPoints(liveSessionQuotes);
         if (!liveChartPoints.length) return;
         const latestRealtimePoint = [...liveChartPoints]
@@ -1433,7 +1479,6 @@ function applyInvestmentAggregatePnlAvailability(tickerSummaries = []) {
         applyInvestmentSessionRealtimePrices,
         getInvestmentEmbeddedRealtimeQuotes,
         mergeInvestmentRealtimeQuotePayloads,
-        bootstrapInvestmentSessionRealtimeQuotes,
         resetInvestmentRealtimeChartState,
         resetInvestmentRealtimeState,
         getInvestmentRealtimeOpenTickers,
