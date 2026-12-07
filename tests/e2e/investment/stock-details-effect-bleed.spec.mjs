@@ -1,4 +1,4 @@
-/* Code version: v1.3.0
+/* Code version: v1.3.1
  * The inline Holdings share drawer follows its owning row.
  */
 import {expect, test} from '@playwright/test';
@@ -235,6 +235,7 @@ test('keeps Holdings height animations continuous when clicks reverse them mid-f
 
     await expect(holdings.locator(summaryToggle)).toHaveAttribute('aria-expanded', 'false');
     await expect(holdings.locator(tickerToggle)).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.locator('#workspace_modal_overlay')).toBeHidden();
     await page.evaluate(() => document.fonts.ready);
 
     const sampleMotion = async (trigger, detailRow, directions) => {
