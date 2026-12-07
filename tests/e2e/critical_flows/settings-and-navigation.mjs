@@ -1,4 +1,4 @@
-/* Code version: v1.4.2 */
+/* Code version: v1.4.3 */
 import {
     expect,
     test,
@@ -353,6 +353,9 @@ test('copies every Style token name from a right-aligned round button with feedb
     await expect(stepperInput).toHaveCSS('height', '30px');
     await expect(copyButton).toHaveAttribute('data-style-token-copy', 'Settings execution option');
 
+    await copyButton.evaluate((button) => Promise.all(
+        button.getAnimations().map((animation) => animation.finished),
+    ));
     const geometry = await titleRow.evaluate((row) => {
         const button = row.querySelector('[data-style-token-copy]');
         const rowBounds = row.getBoundingClientRect();
