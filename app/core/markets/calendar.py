@@ -1,6 +1,6 @@
 """NYSE trading-calendar primitives shared across application layers.
 
-Code version: v1.1.2
+Code version: v1.3.0
 """
 
 from __future__ import annotations
@@ -21,10 +21,18 @@ _NYSE_REGULAR_OPEN_MINUTE = (9 * 60) + 30
 _NYSE_REGULAR_CLOSE_MINUTE = 16 * 60
 _NYSE_POSTMARKET_CLOSE_MINUTE = 20 * 60
 _NYSE_OVERNIGHT_CLOSE_MINUTE = 4 * 60
+_EXCHANGE_OVERNIGHT_FIRST_TRADING_DATE = date(2026, 12, 7)
+_EXCHANGE_OVERNIGHT_OPEN_MINUTE = 21 * 60
+# Published venue cutoffs in New York time.
+_EXCHANGE_OVERNIGHT_VENUE_CLOSES = (
+    ("NASDAQ", (3 * 60) + 55),
+    ("NYSE_ARCA", 4 * 60),
+    ("CBOE_EDGX", 4 * 60),
+    ("MEMX", 4 * 60),
+    ("24X", 4 * 60),
+)
 _NYSE_EARLY_CLOSE_MINUTE = 13 * 60
-_NYSE_EARLY_CLOSE_OVERRIDES: dict[int, frozenset[date]] = {
-    2025: frozenset({date(2025, 11, 28)}),
-}
+_NYSE_EARLY_POSTMARKET_CLOSE_MINUTE = 17 * 60
 
 
 def _nth_weekday_of_month(year: int, month: int, weekday: int, occurrence: int) -> date:
@@ -75,21 +83,17 @@ def _observed_fixed_holiday(year: int, month: int, day: int) -> date:
     return observed
 
 
+@lru_cache(maxsize=32)
 def _nyse_early_close_days(year: int) -> frozenset[date]:
-    early_closures = set(_NYSE_SPECIAL_CLOSURES.get(year, frozenset()))
-    early_closures.update(_NYSE_EARLY_CLOSE_OVERRIDES.get(year, frozenset()))
-    early_closures.add(_nth_weekday_of_month(year, 11, 3, 4) + timedelta(days=1))
-    christmas_day_observed = _observed_fixed_holiday(year, 12, 25)
-    if christmas_day_observed == date(year, 12, 24):
-        early_closures.add(date(year, 12, 24))
-    july4_observed = _observed_fixed_holiday(year, 7, 4)
-    if july4_observed == date(year, 7, 3):
-        early_closures.add(date(year, 7, 3))
-    return frozenset(early_closures)
-
-
-def _nyse_has_early_close_for(value: date) -> bool:
-    return value in _nyse_early_close_days(value.year)
+    return frozenset(
+        candidate
+        for candidate in (
+            date(year, 7, 3),
+            _nth_weekday_of_month(year, 11, 3, 4) + timedelta(days=1),
+            date(year, 12, 24),
+        )
+        if is_nyse_trading_day(candidate)
+    )
 
 
 def _find_next_nyse_trading_day(candidate: date) -> date:
@@ -131,7 +135,89 @@ def is_nyse_trading_day(value: date | pd.Timestamp | str) -> bool:
 
 def is_nyse_early_close(value: date | pd.Timestamp | str) -> bool:
     current = pd.Timestamp(value).date()
-    return is_nyse_trading_day(current) and _nyse_has_early_close_for(current)
+    return current in _nyse_early_close_days(current.year)
+
+
+def _nyse_close_minutes(is_early_close: bool) -> tuple[int, int]:
+    if is_early_close:
+        return _NYSE_EARLY_CLOSE_MINUTE, _NYSE_EARLY_POSTMARKET_CLOSE_MINUTE
+    return _NYSE_REGULAR_CLOSE_MINUTE, _NYSE_POSTMARKET_CLOSE_MINUTE
+
+
+def _resolve_nyse_session(
+        calendar_date: date,
+        minute_of_day: int,
+        include_overnight: bool,
+) -> tuple[str, date]:
+    if is_nyse_trading_day(calendar_date):
+        regular_close, postmarket_close = _nyse_close_minutes(is_nyse_early_close(calendar_date))
+        if _NYSE_PREMARKET_OPEN_MINUTE <= minute_of_day < _NYSE_REGULAR_OPEN_MINUTE:
+            return "pre", calendar_date
+        if _NYSE_REGULAR_OPEN_MINUTE <= minute_of_day < regular_close:
+            return "intraday", calendar_date
+        if regular_close <= minute_of_day < postmarket_close:
+            return "post", calendar_date
+        if include_overnight and minute_of_day < _NYSE_OVERNIGHT_CLOSE_MINUTE:
+            return "overnight", calendar_date
+
+    if include_overnight and minute_of_day >= _NYSE_POSTMARKET_CLOSE_MINUTE:
+        following_date = calendar_date + timedelta(days=1)
+        if is_nyse_trading_day(following_date):
+            return "overnight", following_date
+    return "off", calendar_date
+
+
+def nyse_session_at_local_minute(
+        calendar_date: date,
+        minute_of_day: int,
+        *,
+        include_overnight: bool = False,
+) -> str:
+    """Classify an equity bar at its Eastern calendar date and minute."""
+    session, _ = _resolve_nyse_session(calendar_date, minute_of_day, include_overnight)
+    return session
+
+
+def _exchange_overnight_schedule(
+        trading_date: date,
+        session: str,
+        total_minutes: int,
+) -> tuple[str, list[str]]:
+    if session != "overnight" or trading_date < _EXCHANGE_OVERNIGHT_FIRST_TRADING_DATE:
+        return "off", []
+    if _NYSE_POSTMARKET_CLOSE_MINUTE <= total_minutes < _EXCHANGE_OVERNIGHT_OPEN_MINUTE:
+        return "pre_exchange", []
+    return "exchange_session", [
+        venue
+        for venue, close_minute in _EXCHANGE_OVERNIGHT_VENUE_CLOSES
+        if total_minutes >= _EXCHANGE_OVERNIGHT_OPEN_MINUTE or total_minutes < close_minute
+    ]
+
+
+def _next_nyse_status_change_at(anchor: pd.Timestamp) -> str:
+    """Find the next local session boundary or listed overnight venue change."""
+    current_day = anchor.date()
+    current_minute = (anchor.hour * 60) + anchor.minute
+    day = current_day
+    while True:
+        following_day = day + timedelta(days=1)
+        boundaries: set[int] = set()
+        if is_nyse_trading_day(day):
+            regular_close, postmarket_close = _nyse_close_minutes(is_nyse_early_close(day))
+            boundaries.update(
+                (_NYSE_PREMARKET_OPEN_MINUTE, _NYSE_REGULAR_OPEN_MINUTE, regular_close, postmarket_close)
+            )
+            if day >= _EXCHANGE_OVERNIGHT_FIRST_TRADING_DATE:
+                boundaries.update(close for _, close in _EXCHANGE_OVERNIGHT_VENUE_CLOSES)
+        if is_nyse_trading_day(following_day):
+            boundaries.add(_NYSE_POSTMARKET_CLOSE_MINUTE)
+            if following_day >= _EXCHANGE_OVERNIGHT_FIRST_TRADING_DATE:
+                boundaries.add(_EXCHANGE_OVERNIGHT_OPEN_MINUTE)
+        for minute in sorted(boundaries):
+            if day != current_day or minute > current_minute:
+                local = pd.Timestamp(day) + pd.Timedelta(minutes=minute)
+                return local.tz_localize(_NYSE_SESSION_TIMEZONE).isoformat()
+        day = following_day
 
 
 def nyse_market_session_state(
@@ -145,37 +231,17 @@ def nyse_market_session_state(
     else:
         anchor = anchor.tz_convert(_NYSE_SESSION_TIMEZONE)
 
-    calendar_date = anchor.date()
-    trading_date = calendar_date
-    is_trading_day = is_nyse_trading_day(calendar_date)
-    is_early_close = is_nyse_early_close(calendar_date)
-    regular_close_minute = _NYSE_EARLY_CLOSE_MINUTE if is_early_close else _NYSE_REGULAR_CLOSE_MINUTE
     total_minutes = (int(anchor.hour) * 60) + int(anchor.minute)
-    session = "off"
-    if is_trading_day:
-        if _NYSE_PREMARKET_OPEN_MINUTE <= total_minutes < _NYSE_REGULAR_OPEN_MINUTE:
-            session = "pre"
-        elif _NYSE_REGULAR_OPEN_MINUTE <= total_minutes < regular_close_minute:
-            session = "intraday"
-        elif regular_close_minute <= total_minutes < _NYSE_POSTMARKET_CLOSE_MINUTE and not is_early_close:
-            session = "post"
-    if include_overnight and session == "off":
-        if total_minutes >= _NYSE_POSTMARKET_CLOSE_MINUTE:
-            overnight_trading_date = calendar_date + timedelta(days=1)
-            if is_nyse_trading_day(overnight_trading_date):
-                trading_date = overnight_trading_date
-                is_trading_day = True
-                is_early_close = is_nyse_early_close(trading_date)
-                session = "overnight"
-        elif total_minutes < _NYSE_OVERNIGHT_CLOSE_MINUTE and is_nyse_trading_day(calendar_date):
-            session = "overnight"
-
-    regular_close_minute = _NYSE_EARLY_CLOSE_MINUTE if is_early_close else _NYSE_REGULAR_CLOSE_MINUTE
+    session, trading_date = _resolve_nyse_session(anchor.date(), total_minutes, include_overnight)
+    is_trading_day = is_nyse_trading_day(trading_date)
+    is_early_close = is_nyse_early_close(trading_date)
+    regular_close_minute, postmarket_close_minute = _nyse_close_minutes(is_early_close)
     next_trading_day = _find_next_nyse_trading_day(trading_date + timedelta(days=1))
+    next_regular_close_minute, _ = _nyse_close_minutes(is_nyse_early_close(next_trading_day))
     next_trading_day_open = f"{next_trading_day.isoformat()}T{_format_minute_clock(_NYSE_REGULAR_OPEN_MINUTE)}:00"
-    next_trading_day_close = f"{next_trading_day.isoformat()}T{_format_minute_clock(_NYSE_REGULAR_CLOSE_MINUTE)}:00"
+    next_trading_day_close = f"{next_trading_day.isoformat()}T{_format_minute_clock(next_regular_close_minute)}:00"
 
-    return {
+    state: dict[str, object] = {
         "market": "us_equity",
         "is_trading_day": is_trading_day,
         "is_early_close": is_early_close,
@@ -189,10 +255,16 @@ def nyse_market_session_state(
         "premarket_open": _format_minute_clock(_NYSE_PREMARKET_OPEN_MINUTE),
         "regular_open": _format_minute_clock(_NYSE_REGULAR_OPEN_MINUTE),
         "regular_close": _format_minute_clock(regular_close_minute),
-        "postmarket_close": _format_minute_clock(_NYSE_POSTMARKET_CLOSE_MINUTE),
+        "postmarket_close": _format_minute_clock(postmarket_close_minute),
         "next_session_open": next_trading_day_open,
         "next_session_close": next_trading_day_close,
     }
+    if include_overnight:
+        phase, venues = _exchange_overnight_schedule(trading_date, session, total_minutes)
+        state["exchange_overnight_phase"] = phase
+        state["exchange_overnight_venues"] = venues
+        state["next_status_change_at"] = _next_nyse_status_change_at(anchor)
+    return state
 
 
 def nyse_recent_trading_days(
@@ -226,7 +298,7 @@ def nyse_recent_trading_days(
 def latest_completed_nyse_trading_day(
         reference: pd.Timestamp | str | None = None,
         *,
-        market_close_hour: int = 16,
+        market_close_hour: int | None = None,
 ) -> pd.Timestamp:
     anchor = pd.Timestamp.now(tz="UTC") if reference is None else pd.Timestamp(reference)
     if anchor.tzinfo is None:
@@ -236,7 +308,10 @@ def latest_completed_nyse_trading_day(
 
     reference_new_york = anchor.tz_convert("America/New_York")
     candidate = reference_new_york.date()
-    if reference_new_york.hour < market_close_hour:
+    close_minute, _ = _nyse_close_minutes(is_nyse_early_close(candidate))
+    if market_close_hour is not None:
+        close_minute = market_close_hour * 60
+    if (reference_new_york.hour * 60) + reference_new_york.minute < close_minute:
         candidate -= timedelta(days=1)
 
     while not is_nyse_trading_day(candidate):

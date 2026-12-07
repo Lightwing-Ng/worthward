@@ -1,4 +1,4 @@
-/* Code version: v0.30.0 */
+/* Code version: v0.31.0 */
 (() => {
 	const bootstrap = window.WORTHWARD_BOOTSTRAP = window.WORTHWARD_BOOTSTRAP || {};
 	const state = window.WORTHWARD_APP;
@@ -2241,7 +2241,10 @@
 		liveRequestSerial += 1;
 		liveRequestController?.abort();
 		liveRequestController = null;
-		if (!isPriceComparison()) return;
+		if (!isPriceComparison()) {
+			marketSession.reset();
+			return;
+		}
 		renderPriceSubplots();
 		void marketSession.refresh();
 		teardownPriceSubplotOrdering = initializePriceSubplotOrdering();
@@ -2272,6 +2275,7 @@
 	bootstrap.buildPriceMarketSessionEvents = buildMarketSessionEvents;
 	window.addEventListener("beforeunload", () => {
 		if (refreshTimer) window.clearInterval(refreshTimer);
+		marketSession.reset();
 		resetChipsRetry();
 		chipsRequestController?.abort();
 		settleChipRevealMotion();

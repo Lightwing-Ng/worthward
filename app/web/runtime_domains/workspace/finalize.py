@@ -1,6 +1,6 @@
 """Finalize workspace values after market-data evaluation.
 
-Code version: v0.1.1
+Code version: v0.2.0
 """
 
 from __future__ import annotations
@@ -49,7 +49,7 @@ def finalize_workspace_values(
                 values["error"] or values["notice"]
             )
         values["settings_service_rows"] = ctx.build_network_service_rows(
-            pending=values["settings_section"] != "network",
+            pending=True,
             service_labels=values["labels"],
             translate_fn=values["translate_ui"],
         )

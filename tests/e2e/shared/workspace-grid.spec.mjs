@@ -1,9 +1,10 @@
-/* Code version: v1.0.18 */
+/* Code version: v1.0.19 */
 import {expect, test} from '@playwright/test';
 
 const workspaceRoutes = [
     '/workspaces/prices',
-    '/workspaces/prices?metric=market-cap',
+    // Use the reported-share histories seeded for the isolated market store.
+    '/workspaces/prices?metric=market-cap&ticker=AAPL&ticker=NVDA&period=1y',
     '/workspaces/compare',
     '/workspaces/portfolio',
     '/workspaces/backtest',

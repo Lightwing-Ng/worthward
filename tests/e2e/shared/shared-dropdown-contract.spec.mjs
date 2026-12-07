@@ -1,4 +1,4 @@
-/* Code version: v0.3.1 */
+/* Code version: v0.3.2 */
 import {expect, test} from '@playwright/test';
 
 const assertNoVisibleNativeSelects = async (page) => {
@@ -147,7 +147,9 @@ test('publishes the canonical Shared select material, geometry, and chevron stat
     await trigger.click();
     await expect(trigger).toHaveAttribute('aria-expanded', 'true');
     await expect(dropdown).toBeVisible();
-    await page.waitForTimeout(200);
+    await dropdown.evaluate((element) => Promise.all(
+        element.getAnimations().map((animation) => animation.finished),
+    ));
 
     const open = await field.evaluate((element) => {
         const triggerElement = element.querySelector('[data-shared-select-trigger]');

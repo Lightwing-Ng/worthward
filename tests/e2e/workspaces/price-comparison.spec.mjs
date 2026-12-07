@@ -1,4 +1,4 @@
-/* Code version: v0.3.4 */
+/* Code version: v0.3.5 */
 import {expect, test} from '@playwright/test';
 
 test('breathes for open US market sessions in Prices, including overnight', async ({page}) => {
@@ -6,6 +6,7 @@ test('breathes for open US market sessions in Prices, including overnight', asyn
     await page.emulateMedia({reducedMotion: 'no-preference'});
 
     let session = 'overnight';
+    let exchangeOvernightPhase;
     let sessionUnavailable = false;
     await page.route('**/api/market-session/us-equity?*', async (route) => {
         await route.fulfill({
@@ -13,6 +14,7 @@ test('breathes for open US market sessions in Prices, including overnight', asyn
             json: {
                 success: !sessionUnavailable,
                 session,
+                exchange_overnight_phase: exchangeOvernightPhase,
                 is_realtime_allowed: session !== 'off',
             },
         });
@@ -42,6 +44,17 @@ test('breathes for open US market sessions in Prices, including overnight', asyn
     await expect.poll(() => ringAnimation(markerFor('NVDA'))).toBe('none');
     await page.emulateMedia({reducedMotion: 'no-preference'});
 
+    for (const [phase, label] of [
+        ['pre_exchange', 'US overnight ATS hours'],
+        ['exchange_session', 'US exchange overnight hours'],
+    ]) {
+        exchangeOvernightPhase = phase;
+        await page.clock.fastForward(60_000);
+        await expect(markerFor('NVDA')).toHaveAccessibleName(`NVDA: ${label}`);
+        await expect(markerFor('NVDA')).toHaveAttribute('title', `NVDA: ${label}`);
+    }
+    exchangeOvernightPhase = undefined;
+
     for (const activeSession of ['pre', 'intraday', 'post']) {
         session = activeSession;
         const nextSessionResponse = page.waitForResponse('**/api/market-session/us-equity?*');
@@ -68,6 +81,44 @@ test('breathes for open US market sessions in Prices, including overnight', asyn
     await page.goto('/workspaces/prices?metric=market-cap&ticker=AAPL&ticker=NVDA');
     await expect(page.getByRole('heading', {name: 'Market cap history', exact: true})).toBeVisible();
     await expect(page.locator(markerSelector)).toHaveCount(0);
+});
+
+test('refreshes the overnight marker at the exchange boundary and hides stale status while waiting', async ({page}) => {
+    const launch = Date.parse('2026-12-07T02:00:00Z');
+    await page.clock.install({time: new Date(launch - 10_000)});
+    await page.clock.pauseAt(new Date(launch - 4_000));
+    let boundaryRequested = false;
+    let releaseStatus;
+    const waitForRelease = new Promise((resolve) => { releaseStatus = resolve; });
+    await page.route('**/api/market-session/us-equity?*', async (route) => {
+        const requestTime = await page.evaluate(() => Date.now());
+        const endpoint = new URL(route.request().url());
+        endpoint.searchParams.set('as_of', new Date(requestTime).toISOString());
+        const response = await route.fetch({url: endpoint.href});
+        if (requestTime >= launch) {
+            boundaryRequested = true;
+            await waitForRelease;
+        }
+        await route.fulfill({response});
+    });
+
+    const marker = page.locator('[data-price-subplot][data-ticker="AAPL"] [data-price-market-session-marker]');
+    await page.goto('/workspaces/prices?ticker=AAPL&ticker=NVDA');
+    await page.clock.runFor(200);
+    await expect(marker).toHaveAccessibleName('AAPL: US overnight ATS hours');
+    const untilLaunch = launch - await page.evaluate(() => Date.now());
+    await page.clock.runFor(untilLaunch - 1);
+    await expect(marker).toHaveAccessibleName('AAPL: US overnight ATS hours');
+    expect(boundaryRequested).toBe(false);
+
+    await page.clock.runFor(501);
+    try {
+        await expect.poll(() => boundaryRequested).toBe(true);
+        await expect(marker).toBeHidden();
+    } finally {
+        releaseStatus();
+    }
+    await expect(marker).toHaveAccessibleName('AAPL: US exchange overnight hours');
 });
 
 for (const overlay of [

@@ -1,4 +1,4 @@
-{# Code version: v1.90.11
+{# Code version: v1.90.13
    Fixed: Loads ticker row visibility during expansion.
    Changed: Loads the Holdings detail toolbar collapse action.
    Changed: Align the HSBC sync preview status with the import steps.
@@ -812,5 +812,5 @@
 {% block page_scripts %}
     <script id="investment_portfolio_lot_assignments" type="application/json">{{ investment_portfolio_lot_assignments|default({})|tojson }}</script>
     <script src="{{ url_for('static', filename='assets/js/chart.js', v=version ~ '-chart-v0.14.1') }}"></script>
-    <script type="module" src="{{ url_for('static', filename='assets/js/investment.js', v=version ~ '-investment-v2.181.8') }}"></script>
+    <script type="module" src="{{ url_for('static', filename='assets/js/investment.js', v=version ~ '-investment-v2.181.10') }}"></script>
 {% endblock %}

@@ -1,7 +1,7 @@
 """
 Tests for compare page ticker control rendering.
 
-Code version: v0.16.4
+Code version: v0.16.5
 """
 
 from __future__ import annotations
@@ -40,6 +40,30 @@ def _write_intraday_stores(frames_by_ticker: dict[str, pd.DataFrame]) -> tempfil
 
 
 class ComparePageTests(unittest.TestCase):
+    def test_us_regular_session_uses_the_exchange_calendar(self) -> None:
+        from app.web.runtime import _build_runtime_context
+        from app.web.runtime_domains.comparison import build_comparison_context
+        from app.web.runtime_domains.foundation import build_foundation_context
+
+        context = _build_runtime_context()
+        context.update(build_foundation_context(context))
+        is_market_regular_session_active_for_ticker = build_comparison_context(context)[
+            "is_market_regular_session_active_for_ticker"
+        ]
+
+        self.assertTrue(
+            is_market_regular_session_active_for_ticker("AAPL", "2026-12-24T12:59:59-05:00")
+        )
+        self.assertFalse(
+            is_market_regular_session_active_for_ticker("AAPL", "2026-12-24T13:00:00-05:00")
+        )
+        self.assertFalse(
+            is_market_regular_session_active_for_ticker("AAPL", "2026-12-25T12:00:00-05:00")
+        )
+        self.assertTrue(
+            is_market_regular_session_active_for_ticker("AAPL", "2026-12-28T13:00:00-05:00")
+        )
+
     def test_prices_resolves_known_hk_codes_and_reports_provider_outages(self) -> None:
         route = "/workspaces/prices?ticker=QQQ&ticker=NVDA&ticker=0700.HK&ticker=9988"
         expected_tickers = ["QQQ", "NVDA", "700.HK", "9988.HK"]

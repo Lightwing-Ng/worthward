@@ -1,7 +1,7 @@
 """
 Tests for route stability across refactored web runtime branches.
 
-Code version: v0.27.10
+Code version: v0.27.11
 - Added: Recognized HSBC card PDFs receive card import guidance.
 - Added: HSBC cash paste prevalidation shows only new financial rows and balances.
 - Added: The IBKR Web-paste route preserves forex semantics and every native
@@ -1319,6 +1319,7 @@ Fees: 0.12
             patch("app.web.runtime.instantiate_strategy", return_value=FakeStrategy()),
             patch("app.web.runtime.run_single_ticker_backtest", return_value=backtest_result()),
             patch("app.web.runtime.record_strategy_usage"),
+            patch("app.web.runtime.run_network_self_check") as network_check,
         ):
             client = create_app().test_client()
             responses = {
@@ -1341,6 +1342,8 @@ Fees: 0.12
         network_body = responses["/settings/network"].get_data(as_text=True)
         self.assertIn('class="settings-service-name">Network self-check</p>', network_body)
         self.assertIn('data-network-refresh-button', network_body)
+        self.assertIn("is-pending-status suggestion-loading-spinner", network_body)
+        network_check.assert_not_called()
         portfolio_body = responses[
             "/workspaces/portfolio?ticker=QQQ&ticker=AAPL&weight=60&weight=40&period=3y&dividends=1"
         ].get_data(as_text=True)
@@ -1380,7 +1383,7 @@ Fees: 0.12
         with patch(
             "app.web.runtime.run_network_self_check",
             return_value={"rows": [], "transport_note": "Checks completed."},
-        ):
+        ) as network_check:
             responses = {
                 "/api/date-constraints?period=1y&interval=1d": client.get("/api/date-constraints?period=1y&interval=1d"),
                 "/api/trade-strategy-fields?strategy=buy-and-hold": client.get(
@@ -1393,6 +1396,7 @@ Fees: 0.12
                 "/api/market-store/presence?ticker=AAPL": client.get("/api/market-store/presence?ticker=AAPL"),
             }
 
+        network_check.assert_called_once()
         self.assertEqual(
             {path: response.status_code for path, response in responses.items()},
             {path: 200 for path in responses},

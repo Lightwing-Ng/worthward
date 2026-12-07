@@ -1,4 +1,4 @@
-{# Code version: v0.9.0 #}
+{# Code version: v0.10.0 #}
 {% extends "base.html" %}
 {% from "_macros.html" import render_chart_surface with context %}
 {% set sidebar_title = "Workspaces" %}
@@ -83,6 +83,8 @@
                                       data-price-market-session-marker
                                       data-active-label="{{ item.ticker }}: {{ translate_ui('US market session is open') }}"
                                       data-overnight-label="{{ item.ticker }}: {{ translate_ui('US overnight session is open') }}"
+                                      data-overnight-ats-label="{{ item.ticker }}: {{ translate_ui('US overnight ATS hours') }}"
+                                      data-overnight-exchange-label="{{ item.ticker }}: {{ translate_ui('US exchange overnight hours') }}"
                                       role="img" hidden></span>
                                 <div class="trade-chart-hover-date-label" data-price-hover-date-label aria-hidden="true" hidden>
                                     <span data-price-hover-date-line="primary"></span>

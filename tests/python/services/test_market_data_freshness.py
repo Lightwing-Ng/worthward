@@ -1,7 +1,7 @@
 """
 Tests for daily market data freshness safeguards.
 
-Code version: v0.22.3
+Code version: v0.22.4
 """
 
 from __future__ import annotations
@@ -1358,28 +1358,139 @@ class MarketDataFreshnessTests(unittest.TestCase):
             selected_broker="longbridge",
             longbridge_auth_mode="cli_oauth",
         )
+        cases = [
+            (
+                "winter evening open", "2026-12-07T01:00:00Z", "2026-12-07T01:00:00Z",
+                "2026-12-06 20:00", "2026-12-07",
+            ),
+            (
+                "winter last trade carried past midnight", "2026-12-07T05:01:00Z", "2026-12-07T01:59:00Z",
+                "2026-12-06 20:59", "2026-12-07",
+            ),
+            (
+                "summer trade during request", "2026-07-28T04:20:00Z", "2026-07-28T04:20:01Z",
+                "2026-07-28 00:20", "2026-07-28",
+            ),
+        ]
+        for label, requested_at, quote_at, expected_timestamp, expected_date in cases:
+            requested_time = pd.Timestamp(requested_at)
+            received_time = requested_time + pd.Timedelta(seconds=2)
+            with (
+                self.subTest(label),
+                patch.object(pd.Timestamp, "now", side_effect=[requested_time, received_time]),
+                patch("app.services.market.market_data.load_broker_settings", return_value=settings),
+                patch(
+                    "app.services.market.market_data.run_longbridge_cli_json",
+                    return_value=[{
+                        "symbol": "DRAM.US",
+                        "last": "52.43",
+                        "overnight": {"last": "49.40", "timestamp": quote_at},
+                    }],
+                ),
+            ):
+                quotes = fetch_longbridge_realtime_quotes(["DRAM"])
+
+                self.assertEqual(quotes[0]["price"], 49.40)
+                self.assertEqual(quotes[0]["timestamp"], expected_timestamp)
+                self.assertEqual(quotes[0]["session"], "overnight")
+                self.assertEqual(quotes[0]["session_date"], expected_date)
+
+    def test_longbridge_realtime_quotes_reject_unusable_overnight_timestamps(self) -> None:
+        settings = BrokerSettings(
+            selected_broker="longbridge",
+            longbridge_auth_mode="cli_oauth",
+        )
+        requested_time = pd.Timestamp("2026-12-07T08:59:58Z")
+        received_time = pd.Timestamp("2026-12-07T08:59:59Z")
+        cases = [
+            ("missing", None),
+            ("empty", ""),
+            ("malformed", "invalid"),
+            ("timezone-less", "2026-12-07T08:59:56"),
+            ("array", ["2026-12-07T08:59:59Z"]),
+            ("previous overnight session", "2026-12-04T08:59:00Z"),
+            ("before the overnight open", "2026-12-07T00:59:59Z"),
+            ("next session at the overnight close", "2026-12-07T09:00:00Z"),
+        ]
+        for label, quote_at in cases:
+            with (
+                self.subTest(label),
+                patch.object(pd.Timestamp, "now", side_effect=[requested_time, received_time]),
+                patch("app.services.market.market_data.load_broker_settings", return_value=settings),
+                patch(
+                    "app.services.market.market_data.run_longbridge_cli_json",
+                    return_value=[{
+                        "symbol": "DRAM.US",
+                        "overnight": {"last": "49.40", "timestamp": quote_at},
+                    }],
+                ),
+            ):
+                self.assertEqual(fetch_longbridge_realtime_quotes(["DRAM"]), [])
+
+    def test_longbridge_realtime_quotes_reject_date_only_at_summer_overnight_open(self) -> None:
+        settings = BrokerSettings(selected_broker="longbridge", longbridge_auth_mode="cli_oauth")
+        reference = pd.Timestamp("2026-07-14T00:01:00Z")
         with (
+            patch.object(pd.Timestamp, "now", return_value=reference),
             patch("app.services.market.market_data.load_broker_settings", return_value=settings),
-            patch(
-                "app.services.market.market_data.nyse_market_session_state",
-                return_value={"session": "overnight", "session_date": "2026-07-28"},
-            ) as session_mock,
             patch(
                 "app.services.market.market_data.run_longbridge_cli_json",
                 return_value=[{
                     "symbol": "DRAM.US",
-                    "last": "52.43",
-                    "overnight": {"last": "49.40", "timestamp": "2026-07-28T03:19:06Z"},
+                    "overnight": {"last": "49.40", "timestamp": "2026-07-14"},
                 }],
             ),
         ):
-            quotes = fetch_longbridge_realtime_quotes(["DRAM"])
+            self.assertEqual(fetch_longbridge_realtime_quotes(["DRAM"]), [])
 
-        self.assertEqual(quotes[0]["price"], 49.40)
-        self.assertEqual(quotes[0]["timestamp"], "2026-07-27 23:19")
-        self.assertEqual(quotes[0]["session"], "overnight")
-        self.assertEqual(quotes[0]["session_date"], "2026-07-28")
-        session_mock.assert_called_once_with(include_overnight=True)
+    def test_longbridge_crossing_into_premarket_selects_fresh_premarket_snapshot(self) -> None:
+        settings = BrokerSettings(selected_broker="longbridge", longbridge_auth_mode="cli_oauth")
+        requested = pd.Timestamp("2026-12-07T08:59:58Z")
+        received = pd.Timestamp("2026-12-07T09:00:03Z")
+        for timestamp, expected in [
+            ("2026-12-07T09:00:01Z", 50.01),
+            ("2026-12-04T09:00:01Z", None),
+        ]:
+            with (
+                self.subTest(timestamp=timestamp),
+                patch.object(pd.Timestamp, "now", side_effect=[requested, received]),
+                patch("app.services.market.market_data.load_broker_settings", return_value=settings),
+                patch(
+                    "app.services.market.market_data.run_longbridge_cli_json",
+                    return_value=[{
+                        "symbol": "DRAM.US",
+                        "overnight": {"last": "49.40", "timestamp": "2026-12-07T08:59:57Z"},
+                        "pre_market": {"last": "50.01", "timestamp": timestamp},
+                    }],
+                ),
+            ):
+                quotes = fetch_longbridge_realtime_quotes(["DRAM"])
+
+            if expected is None:
+                self.assertEqual(quotes, [])
+            else:
+                self.assertEqual(quotes[0]["price"], expected)
+                self.assertEqual(quotes[0]["session"], "pre")
+
+    def test_longbridge_realtime_quotes_reject_overnight_timestamp_after_receipt(self) -> None:
+        settings = BrokerSettings(
+            selected_broker="longbridge",
+            longbridge_auth_mode="cli_oauth",
+        )
+        requested_time = pd.Timestamp("2026-12-07T08:59:56Z")
+        received_time = pd.Timestamp("2026-12-07T08:59:58Z")
+        with (
+            patch.object(pd.Timestamp, "now", side_effect=[requested_time, received_time]),
+            patch("app.services.market.market_data.load_broker_settings", return_value=settings),
+            patch(
+                "app.services.market.market_data.run_longbridge_cli_json",
+                return_value=[{
+                    "symbol": "DRAM.US",
+                    "overnight": {"last": "49.40", "timestamp": "2026-12-07T08:59:59Z"},
+                }],
+            ),
+        ):
+            self.assertEqual(fetch_longbridge_realtime_quotes(["DRAM"]), [])
 
     def test_longbridge_realtime_quotes_fail_closed_for_transport_errors(self) -> None:
         settings = BrokerSettings(
@@ -1426,8 +1537,8 @@ class MarketDataFreshnessTests(unittest.TestCase):
                 "2026-07-02 16:30",
             ),
             (
-                "Early close before ordinary regular close",
-                "2026-11-27T18:45:00Z",
+                "Early close after the abbreviated post-market ends",
+                "2026-11-27T22:01:00Z",
                 "2026-11-27T18:30:00Z",
                 "2026-11-27 13:30",
             ),
@@ -1509,12 +1620,13 @@ class MarketDataFreshnessTests(unittest.TestCase):
             ):
                 self.assertEqual(fetch_longbridge_realtime_quotes(["DRAM"]), [])
 
-    def test_longbridge_closed_quotes_reject_future_timestamp_within_completed_day(self) -> None:
+    def test_longbridge_early_close_post_market_rejects_future_timestamp(self) -> None:
         settings = BrokerSettings(
             selected_broker="longbridge",
             longbridge_auth_mode="cli_oauth",
         )
         with (
+            patch.object(pd.Timestamp, "now", return_value=pd.Timestamp("2026-11-27T18:45:00Z")),
             patch("app.services.market.market_data.load_broker_settings", return_value=settings),
             patch(
                 "app.services.market.market_data.nyse_market_session_state",
@@ -1618,6 +1730,32 @@ class MarketDataFreshnessTests(unittest.TestCase):
         self.assertEqual(quotes[0]["price"], 54.39)
         self.assertEqual(quotes[0]["source"], "longbridge")
         context_mock.assert_called_once_with(settings)
+
+    def test_longbridge_sdk_accepts_aware_overnight_quote_after_midnight(self) -> None:
+        settings = BrokerSettings(
+            selected_broker="longbridge",
+            longbridge_auth_mode="legacy_apikey",
+            longbridge_app_key="key",
+            longbridge_app_secret="secret",
+            longbridge_access_token="token",
+        )
+        reference = pd.Timestamp("2026-12-07T05:02:00Z")
+        quote_context = SimpleNamespace(quote=lambda symbols: [SimpleNamespace(
+            symbol="DRAM.US",
+            overnight_quote=SimpleNamespace(
+                last_done="49.40",
+                timestamp=pd.Timestamp("2026-12-07T00:01:00-05:00").to_pydatetime(),
+            ),
+        )])
+        with (
+            patch.object(pd.Timestamp, "now", return_value=reference),
+            patch("app.services.market.market_data.load_broker_settings", return_value=settings),
+            patch("app.services.market.market_data.get_longbridge_quote_context", return_value=quote_context),
+        ):
+            quote, = fetch_longbridge_realtime_quotes(["DRAM"])
+
+        self.assertEqual((quote["session"], quote["session_date"]), ("overnight", "2026-12-07"))
+        self.assertEqual(quote["timestamp"], "2026-12-07 00:01")
 
     def test_realtime_quote_endpoint_does_not_cache_partial_batches(self) -> None:
         qqq_quote = {"ticker": "QQQ", "price": 100.0, "source": "yfinance"}
@@ -1957,8 +2095,10 @@ class MarketDataFreshnessTests(unittest.TestCase):
     def test_realtime_quote_endpoint_reuses_a_complete_batch_for_one_minute(self) -> None:
         qqq_quote = {"ticker": "QQQ", "price": 100.0, "source": "yfinance"}
         aapl_quote = {"ticker": "AAPL", "price": 200.0, "source": "yfinance"}
+        clock = pd.Timestamp("2026-12-07T08:59:55Z")
 
         with (
+            patch.object(pd.Timestamp, "now", side_effect=lambda tz=None: clock),
             patch("app.web.runtime.fetch_longbridge_realtime_quotes", return_value=[]) as longbridge_mock,
             patch(
                 "app.web.runtime.fetch_yfinance_realtime_quotes",
@@ -1967,10 +2107,13 @@ class MarketDataFreshnessTests(unittest.TestCase):
         ):
             client = create_app().test_client()
             first = client.get("/api/investment/realtime-quotes?ticker=QQQ&ticker=AAPL")
+            clock += pd.Timedelta(seconds=3)
             second = client.get("/api/investment/realtime-quotes?ticker=QQQ&ticker=AAPL")
 
         self.assertEqual(first.get_json()["quotes"], [qqq_quote, aapl_quote])
         self.assertEqual(second.get_json()["quotes"], [qqq_quote, aapl_quote])
+        self.assertEqual(first.get_json()["fetched_at"], "2026-12-07 08:59:55+0000")
+        self.assertEqual(second.get_json()["fetched_at"], first.get_json()["fetched_at"])
         longbridge_mock.assert_called_once()
         yfinance_mock.assert_called_once_with(["QQQ", "AAPL"])
 

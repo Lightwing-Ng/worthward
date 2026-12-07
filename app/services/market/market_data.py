@@ -1,8 +1,10 @@
 """
 Market data retrieval services.
 
-Code version: v0.27.1
+Code version: v0.28.0
 
+- Fixed: Longbridge selects the session at receipt, validates timed quotes, and follows early closes.
+- Fixed: Overnight Longbridge quotes must carry a timestamp in the active trading session.
 - Fixed: Closed-session holdings retain the latest completed trading day's
   timestamped Longbridge post-market quote.
 - Fixed: Inferred split normalization adjusts historical Volume onto the same current-share basis as OHLC prices.
@@ -13,11 +15,12 @@ Code version: v0.27.1
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import date, datetime
 import io
 import logging
 import math
 import contextlib
+import re
 from time import monotonic, sleep
 from pathlib import Path
 from threading import Lock
@@ -30,6 +33,7 @@ from app.core.preferences.broker import (
     load_broker_settings,
     uses_longbridge_cli_oauth,
 )
+from app.core.markets.calendar import nyse_session_at_local_minute
 from app.core.markets.identity import (
     infer_ticker_market,
     market_timezone_for_ticker,
@@ -67,7 +71,6 @@ from app.infrastructure.storage import (
     write_market_frame_atomic,
 )
 from app.services.market.date_constraints import (
-    is_nyse_early_close,
     latest_completed_nyse_trading_day,
     nyse_market_session_state,
 )
@@ -710,27 +713,10 @@ def classify_us_equity_session(timestamp: pd.Timestamp | datetime | str) -> str:
         return "off"
     localized = parsed_timestamp
     if localized.tzinfo is not None:
-        localized = localized.tz_convert(NEW_YORK_TIMEZONE).tz_localize(None)
-    weekday = int(localized.weekday())
-    total_minutes = (int(localized.hour) * 60) + int(localized.minute)
-    regular_open = (9 * 60) + 30
-    regular_close = 16 * 60
-    premarket_open = 4 * 60
-    postmarket_close = 20 * 60
-    if (
-            (total_minutes >= postmarket_close and weekday in {0, 1, 2, 3, 6})
-            or (total_minutes < premarket_open and weekday in {0, 1, 2, 3, 4})
-    ):
-        return "overnight"
-    if weekday >= 5:
-        return "off"
-    if regular_open <= total_minutes < regular_close:
-        return "intraday"
-    if premarket_open <= total_minutes < regular_open:
-        return "pre"
-    if regular_close <= total_minutes < postmarket_close:
-        return "post"
-    return "off"
+        localized = localized.tz_convert(NEW_YORK_TIMEZONE)
+    return nyse_session_at_local_minute(
+        localized.date(), (localized.hour * 60) + localized.minute, include_overnight=True,
+    )
 
 
 def fetch_yfinance_realtime_quote(ticker: str) -> dict[str, object]:
@@ -787,7 +773,7 @@ def fetch_yfinance_realtime_quote(ticker: str) -> dict[str, object]:
     }
 
 
-def _us_compare_trading_date(value: object) -> object:
+def _us_equity_trading_date(value: object) -> date:
     parsed = pd.Timestamp(value)
     if parsed.tzinfo is None:
         localized = parsed.tz_localize(NEW_YORK_TIMEZONE)
@@ -808,7 +794,7 @@ def _history_contains_us_compare_trading_date(
     if pd.isna(parsed_target) or history.empty or "Date" not in history.columns:
         return False
     target_date = parsed_target.date()
-    return bool(history["Date"].map(_us_compare_trading_date).eq(target_date).any())
+    return bool(history["Date"].map(_us_equity_trading_date).eq(target_date).any())
 
 
 def _fetch_yfinance_compare_one_day_extended_history(
@@ -990,6 +976,22 @@ def _longbridge_realtime_quote_value(row: object, session: str) -> tuple[object,
     )
 
 
+_LONGBRIDGE_QUOTE_TIMESTAMP = re.compile(
+    r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})"
+)
+
+
+def _parse_longbridge_timed_quote(value: object) -> pd.Timestamp | None:
+    """Read an RFC 3339 timestamp from the CLI or an aware datetime from the SDK."""
+    if isinstance(value, str):
+        if not _LONGBRIDGE_QUOTE_TIMESTAMP.fullmatch(value):
+            return None
+    elif not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+        return None
+    timestamp = pd.to_datetime(value, errors="coerce", utc=True)
+    return None if pd.isna(timestamp) else timestamp
+
+
 def fetch_longbridge_realtime_quotes(tickers: list[str]) -> list[dict[str, object]]:
     """Fetch active US quotes or the latest completed session's post-market mark."""
     normalized_tickers = list(dict.fromkeys(
@@ -1002,28 +1004,13 @@ def fetch_longbridge_realtime_quotes(tickers: list[str]) -> list[dict[str, objec
     if not has_longbridge_market_data_source(settings):
         return []
 
-    session_state = nyse_market_session_state(include_overnight=True)
-    session = str(session_state.get("session") or "off")
-    session_date = str(session_state.get("session_date") or "").strip()
-    if session not in {"off", "overnight", "pre", "intraday", "post"}:
-        return []
     us_tickers = [ticker for ticker in normalized_tickers if infer_ticker_market(ticker) == "US"]
     if not us_tickers:
         return []
-
-    closed_reference = None
-    if session == "off":
-        closed_reference = pd.to_datetime(
-            session_state.get("as_of"), errors="coerce", utc=True
-        )
-        if pd.isna(closed_reference):
-            return []
-        reference_date = closed_reference.tz_convert(NEW_YORK_TIMEZONE).date()
-        session_date = latest_completed_nyse_trading_day(
-            closed_reference,
-            market_close_hour=13 if is_nyse_early_close(reference_date) else 16,
-        ).strftime("%Y-%m-%d")
-        session = "post"
+    requested_state = nyse_market_session_state(include_overnight=True)
+    requested_session = str(requested_state.get("session") or "off")
+    if requested_session not in {"off", "overnight", "pre", "intraday", "post"}:
+        return []
 
     symbols_by_ticker = {ticker: normalize_longbridge_symbol(ticker) for ticker in us_tickers}
     try:
@@ -1040,6 +1027,25 @@ def fetch_longbridge_realtime_quotes(tickers: list[str]) -> list[dict[str, objec
         return []
     if not isinstance(payload, (list, tuple)):
         return []
+
+    received_at = pd.Timestamp.now(tz="UTC")
+    session_state = nyse_market_session_state(received_at, include_overnight=True)
+    session = str(session_state.get("session") or "off")
+    session_date = str(session_state.get("session_date") or "").strip()
+    if session not in {"off", "overnight", "pre", "intraday", "post"}:
+        return []
+
+    closed_reference = None
+    if session == "off":
+        closed_reference = pd.to_datetime(
+            session_state.get("as_of"), errors="coerce", utc=True
+        )
+        if pd.isna(closed_reference):
+            return []
+        session_date = latest_completed_nyse_trading_day(closed_reference).strftime("%Y-%m-%d")
+        session = "post"
+    require_timed_quote = session != "intraday" or requested_session != session
+    latest_allowed_timestamp = closed_reference if closed_reference is not None else received_at
 
     ticker_by_symbol = {symbol.upper(): ticker for ticker, symbol in symbols_by_ticker.items()}
     results: list[dict[str, object]] = []
@@ -1059,27 +1065,23 @@ def fetch_longbridge_realtime_quotes(tickers: list[str]) -> list[dict[str, objec
             continue
         display_timestamp = ""
         quote_session_date = session_date
-        timestamp = pd.NaT
-        if closed_reference is not None and not isinstance(raw_timestamp, (str, datetime)):
-            continue
-        if raw_timestamp is not None and str(raw_timestamp).strip():
-            timestamp = pd.to_datetime(raw_timestamp, errors="coerce", utc=True)
-            if not pd.isna(timestamp):
-                new_york_timestamp = timestamp.tz_convert(NEW_YORK_TIMEZONE)
-                display_timestamp = new_york_timestamp.strftime("%Y-%m-%d %H:%M")
-                if session != "overnight":
-                    quote_session_date = new_york_timestamp.strftime("%Y-%m-%d")
-        if closed_reference is not None:
-            if pd.isna(timestamp) or timestamp > closed_reference:
+        if require_timed_quote:
+            timestamp = _parse_longbridge_timed_quote(raw_timestamp)
+            if timestamp is None or timestamp > latest_allowed_timestamp:
                 continue
+            local_timestamp = timestamp.tz_convert(NEW_YORK_TIMEZONE)
+            if classify_us_equity_session(local_timestamp) != session:
+                continue
+            quote_session_date = _us_equity_trading_date(local_timestamp).isoformat()
             if quote_session_date != session_date:
                 continue
-            quote_minutes = new_york_timestamp.hour * 60 + new_york_timestamp.minute
-            close_minutes = (
-                13 if is_nyse_early_close(new_york_timestamp.date()) else 16
-            ) * 60
-            if not close_minutes <= quote_minutes < 20 * 60:
-                continue
+            display_timestamp = local_timestamp.strftime("%Y-%m-%d %H:%M")
+        elif raw_timestamp is not None and str(raw_timestamp).strip():
+            timestamp = pd.to_datetime(raw_timestamp, errors="coerce", utc=True)
+            if not pd.isna(timestamp):
+                local_timestamp = timestamp.tz_convert(NEW_YORK_TIMEZONE)
+                display_timestamp = local_timestamp.strftime("%Y-%m-%d %H:%M")
+                quote_session_date = local_timestamp.strftime("%Y-%m-%d")
         results.append({
             "ticker": ticker,
             "price": price,
