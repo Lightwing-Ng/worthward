@@ -1,6 +1,6 @@
 # Worthward
 
-Documentation version: `v3.48.2`
+Documentation version: `v3.48.3`
 
 `Worthward` is a local-first Flask web app for comparing supported-market stock tickers and historical market caps, building weighted portfolios, simulating dollar-cost averaging, running single- and multi-ticker strategy backtests, and inspecting locally imported investment records from a server-rendered workspace backed by on-disk caches. Optional Longbridge connectivity powers protected live-trading workflows, while IBKR remains file-import-only.
 
@@ -668,10 +668,10 @@ unrecognized promotions retain their original treatment.
 
 In Investment import, select HSBC, then Copy/paste. Paste one complete English
 credit-card account page into the first account-page field. The same panel
-automatically previews purchases, repayments, RewardCash offsets, and pending
-authorizations in a compact six-column table. Review the entries before
-selecting Import now; saved entries are read back after that explicit import. The credit-card parser accepts HKD webpage text;
-the browser input does not accept credit-card PDF or CSV files.
+automatically previews purchases, repayments, RewardCash offsets, explicitly
+labeled rebates, and pending authorizations. Select Import now to save the
+reviewed entries and read them back from the card ledger. Use the local
+reconciliation command below for credit-card PDF and CSV files.
 
 For local statement reconciliation, run
 `python3 scripts/reconcile_hsbc_credit_card.py /path/to/card-files` to preview
@@ -693,23 +693,25 @@ the error explains how to refresh Import and preview the card page in the
 first Copy/paste field without interpreting card liability as investment cash.
 
 Credit-card records live in `settings_store/credit_cards.sqlite3`, separate from
-the investment ledger. Purchases increase card liability; repayments and
-RewardCash offsets reduce it. Pending authorizations stay outside posted totals.
-The bank's displayed balance, current amount due, minimum payment, due date,
-and RewardCash balance remain separate source facts; a visible transaction
-window is not a complete statement and cannot reconstruct its opening balance.
+the investment ledger. Posted purchases increase card liability. Posted
+repayments, RewardCash offsets, and explicitly labeled rebates reduce it.
+Pending authorizations stay outside posted totals. The bank's displayed
+balance, current amount due, minimum payment, due date, and RewardCash balance
+remain separate source facts. A visible transaction window cannot establish
+the statement's opening balance.
 Statement imports retain their dated signed balances and RewardCash summaries
 without replacing the selected webpage snapshot. Original file bytes and
 their hashes remain available for verification. Overlapping file and webpage
 rows share one transaction, retain each source identity, and can promote an
 exact same-date pending purchase to posted.
 
-Holdings `Rewards` includes posted RewardCash redemption offsets alongside
-coupon rebates, cash rewards, and KOL rewards. Metrics includes the same card
-amount in `Rewards`, separately from `KOL rewards`, with its native HKD amount
-in the breakdown. Each card activity is converted at its own date's exchange
-rate and contributes once to realized and cumulative P&L. Historical P&L
-includes only RewardCash dated on or before the selected point. Statement
+Holdings `Rewards` includes posted RewardCash redemption offsets and verified
+posted card rebates alongside coupon rebates, cash rewards, and KOL rewards.
+Metrics includes the same card amount in `Rewards`, separately from
+`KOL rewards`, with its native HKD amount in the breakdown. Each card activity
+is converted at its own date's exchange rate and contributes once to realized
+and cumulative P&L. Historical P&L includes card reward activity dated on or
+before the selected point. Statement
 earned and closing balances remain separate facts, not additional redemptions.
 Missing card evidence or required FX makes affected rewards and P&L totals
 unavailable rather than zero. All and HSBC scopes include the card amount;
@@ -718,15 +720,16 @@ equity, positions, or the asset-value curve.
 
 Repeated and overlapping captures are merged by account, card, transaction
 identity, and occurrence. A later posted record replaces a same-date pending
-authorization with the same identity once. Possible matches posted within
-1–7 days after a pending authorization and other ambiguities block import for
-review instead of guessing. An authorization without a confirmed posting stays
-pending; its absence never establishes cancellation. Raw
-source text is retained locally with its SHA-256 digest; browser responses show
-only masked account identity. Preview performs no writes. A successful card
-import reads locally cached dated FX without waiting for a remote exchange-rate
-refresh, then immediately refreshes Holdings, Metrics, and Overview P&L from
-existing investment data. Missing cached FX preserves the saved card entries
+authorization with the same identity once. An otherwise matching posted row
+requires review when its transaction date is one to seven days after the
+pending row's transaction date. HSBC's separately displayed `Post date` is
+retained when available. A pending authorization remains in the ledger when
+it disappears from a later capture. Raw source text is retained locally with
+its SHA-256 digest. Browser responses show only masked account identity.
+Preview performs no writes. A successful card import reads locally cached
+dated FX without waiting for a remote exchange-rate refresh, then refreshes
+Holdings, Metrics, and Overview P&L from existing investment data.
+Missing cached FX preserves the saved card entries
 and native rewards without inventing a converted total.
 
 ### HSBC statement import

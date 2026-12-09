@@ -1,6 +1,6 @@
 # Architecture guide
 
-Documentation version: `v1.150.11`
+Documentation version: `v1.150.12`
 
 ## Canonical SQLite persistence
 
@@ -64,23 +64,24 @@ The parser accepts complete English HKD credit-card account pages. It retains
 the source text and SHA-256 digest, uses the full normalized account number's
 digest for account scope, and exposes only the last four digits in browser
 responses. Duplicated account-number accessibility text is normalized before
-identity construction. Purchases, repayments, and RewardCash offsets remain
-distinct. Pending authorizations have no posted liability delta. Confirmed
-repayments and RewardCash offsets reduce card liability; only posted RewardCash
-offsets enter the separate rewards-income aggregation described below.
-Unknown descriptions or incomplete rows fail closed when copied text
-does not preserve a reliable amount direction.
+identity construction. Purchases, repayments, RewardCash offsets, and
+explicitly labeled rebates retain distinct kinds. Pending authorizations have
+no posted liability delta. Posted repayments, RewardCash offsets, and rebates
+reduce card liability. Recording the funding-account debit requires evidence
+from that account. Unknown descriptions or incomplete rows fail closed when
+copied text does not preserve a reliable amount direction.
 
-Transaction identity includes account, card, date, normalized description,
-kind, currency, amount, and occurrence. Status does not change same-date
-identity. Pending-to-posted reconciliation consumes an exact same-date identity
-once and never demotes a posted record on an older replay. A potential match
-whose posted date is one through seven days after the pending date requires
-review even when it is unique; no broker identifier proves that the records
-describe one purchase. This check also covers pending and posted records
-within one initial capture. Missing pending rows do not imply cancellations. Snapshots
-preserve the bank's balance, amount due, minimum payment, due date, and rewards
-as independent fields. Capture order is not a bank-issued balance as-of time,
+Transaction identity includes account, card, transaction date, normalized
+description, kind, currency, amount, and occurrence. Status does not change
+same-date identity. Pending-to-posted reconciliation consumes an exact
+same-date identity once and never demotes a posted record on an older replay.
+If an otherwise matching posted row shows a transaction date one to seven
+days after the pending row's transaction date, the import requires review. This check also
+covers pending and posted records within one initial capture. The separately
+displayed HSBC `Post date` is retained as evidence when available. The ledger
+retains pending rows that disappear from later captures. Snapshots preserve the
+bank's balance, amount due, minimum payment, due date, and rewards as independent
+fields. Capture order is not a bank-issued balance as-of time,
 and the last visible transaction date must not be assigned to the balance.
 Reads reparse hash-verified source text and compare account ownership, capture
 snapshots, transaction identities, and amounts with the stored structures.
@@ -115,16 +116,17 @@ fail closed.
 The investment transactions GET adds a fresh, privacy-safe
 `credit_card_rewards` disclosure after reading its investment cache. This
 object remains outside the persisted investment cache and investment
-transaction collection. Only posted RewardCash redemption offsets are included;
-statement earned and closing balances do not create additional income rows.
-Its FX history is nested in the disclosure and merged into a local conversion
-timeline without changing the investment transaction FX timeline. Every card
-row uses its own activity date's FX and deduplicates by its retained identity.
+transaction collection. It includes posted RewardCash redemption offsets and
+verified posted rebates. Statements retain earned and closing balances as
+balance evidence. FX history is nested in the disclosure and merged into a
+local conversion timeline without changing the investment transaction FX
+timeline. Every card row uses its own activity date's FX and deduplicates by
+its retained identity.
 
 Holdings `Rewards` combines investment-ledger coupon, cash, and KOL rewards
 with the card amount. HSBC and All Metrics include the card amount in `Rewards`
-while retaining KOL as a separate metric; other broker scopes exclude card
-RewardCash. The card contribution enters current realized and cumulative P&L
+while retaining KOL as a separate metric. Other broker scopes exclude card
+rewards. The card contribution enters current realized and cumulative P&L
 once, without changing the original investment benefit fields. Historical
 P&L passes an explicit `asOfDate` and includes only card rows on or before
 that date. Later redemptions cannot alter an earlier point. Missing card or
