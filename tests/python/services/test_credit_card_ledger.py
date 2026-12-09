@@ -1,6 +1,7 @@
 """Isolated HSBC credit-card persistence and reconciliation contracts.
 
-Code version: v1.1.3
+Code version: v1.1.4
+- Added: Mixed card-page preview and replay coverage against SQLite.
 - Added: Named Mastercard rebate parsing and replay coverage.
 - Added: Preview coverage for changed rows and transactions requiring review.
 - Added: Foreign pending-currency isolation and expanded-detail provenance coverage.
@@ -466,6 +467,77 @@ def test_actual_parser_preview_commit_and_readback(tmp_path: Path) -> None:
     assert len(ledger.read_credit_card_ledger(path)["transactions"]) == 11
     assert "4111-1111-1111-1111" not in json.dumps(result)
     assert len(ledger.load_credit_card_ledger(path)["sources"]) == 1
+
+
+def test_mixed_card_page_previews_only_new_rows_and_replays_without_writes(
+    tmp_path: Path,
+) -> None:
+    from tests.factories.hsbc_credit_card import hsbc_credit_card_text
+
+    path = tmp_path / "credit_cards.sqlite3"
+    rebate = (
+        "12 Oct 2026\nSAMPLE CARDHOLDER\nCard ending in 1111\n"
+        "RETURN: SAMPLE MARKET REBATE Rebate CN\n\n 7.35 HKD"
+    )
+    ledger.commit_hsbc_credit_card_import(
+        hsbc_credit_card_text(transactions=rebate), path
+    )
+    text = hsbc_credit_card_text(
+        transactions=(
+            "13 Oct 2026\nSAMPLE CARDHOLDER\nCard ending in 1111\n"
+            "APPLEPAY SAMPLE TRAVEL HK\n\n 24.75 HKD\n\n Pending\n"
+            "13 Oct 2026\nSAMPLE CARDHOLDER\nCard ending in 1111\n"
+            "SALES: SAMPLE TRAVEL HK\n\n 1,521.90 HKD\n\n Pending\n"
+            "13 Oct 2026\nSAMPLE CARDHOLDER\nCard ending in 1111\n"
+            "PAYMENT - THANK YOU\n\n 2,420.70 HKD\n" + rebate
+        )
+    )
+    text = text.replace("4,850.50", "2,420.70")
+    text = text.replace(
+        "Total minimum payment amount:\n\n0.00",
+        "Total minimum payment amount:\n\n120.00",
+    )
+
+    before = path.read_bytes()
+    preview = ledger.preview_hsbc_credit_card_import(text, path)
+    assert preview["ready"] is True
+    assert preview["summary"]["added_count"] == 3
+    assert preview["summary"]["duplicate_count"] == 1
+    totals = preview["capture_summary"]
+    assert totals["pending_totals_by_currency"] == {"HKD": "1546.65"}
+    assert totals["posted_purchase_count"] == 0
+    assert preview["snapshot"] == {
+        "account_balance": "2420.70",
+        "current_amount_due": "0.00",
+        "minimum_payment": "120.00",
+        "payment_due_date": "2026-11-06",
+        "rewardcash_balance": "0.00",
+    }
+    assert {
+        row["amount"]: (row["kind"], row["status"], row["liability_delta"])
+        for row in preview["preview_transactions"]
+    } == {
+        "24.75": ("purchase", "pending", None),
+        "1521.90": ("purchase", "pending", None),
+        "2420.70": ("repayment", "posted", "-2420.70"),
+    }
+    assert path.read_bytes() == before
+
+    assert ledger.commit_hsbc_credit_card_import(text, path)["committed"] is True
+    saved_bytes = path.read_bytes()
+    saved = ledger.read_credit_card_ledger(path)
+    assert saved["accounts"][0]["snapshot"] == preview["snapshot"]
+    assert {row["id"]: row for row in saved["transactions"]} == {
+        row["id"]: row for row in preview["merged_transactions"]
+    }
+    saved_rebate = next(row for row in saved["transactions"] if row["kind"] == "rebate")
+    assert saved_rebate["liability_delta"] == "-7.35"
+    replay = ledger.preview_hsbc_credit_card_import(text, path)
+    assert replay["source_already_imported"] is True
+    assert replay["summary"]["added_count"] == 0
+    assert replay["summary"]["duplicate_count"] == 4
+    assert replay["preview_transactions"] == []
+    assert path.read_bytes() == saved_bytes
 
 
 @pytest.mark.parametrize("include_hkd", [False, True])
