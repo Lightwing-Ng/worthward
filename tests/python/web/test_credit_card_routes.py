@@ -1,6 +1,7 @@
 """Verify the credit-card HTTP boundary with independent temporary ledgers.
 
-Code version: v1.1.1
+Code version: v1.1.2
+- Added: Verify card imports preserve a matching debit in the investment SQLite ledger.
 - Added: Expanded sales and native-currency pending evidence round trips safely.
 - Added: Card commits cannot wait for remote FX and retain dated cache semantics.
 - Fixed: Legacy mode rejection directs users to the unified account-page field.
@@ -15,24 +16,39 @@ from flask import Flask
 import pandas as pd
 import pytest
 
+from app import create_app
+from app.infrastructure import investment_sqlite
+from app.web import runtime
+from app.web.request_security import INVESTMENT_CSRF_HEADER, INVESTMENT_CSRF_SESSION_KEY
 from app.web.runtime_domains.investment import credit_cards
-from app.web.request_security import INVESTMENT_CSRF_SESSION_KEY
 from tests.factories.hsbc_credit_card import (
     hsbc_credit_card_expanded_text,
     hsbc_credit_card_text,
 )
 
 
+@pytest.fixture(autouse=True)
+def preserve_live_investment_ledgers():
+    settings_dir = Path(__file__).resolve().parents[3] / "settings_store"
+
+    def fingerprints():
+        return {
+            path.name: hashlib.sha256(path.read_bytes()).digest()
+            if path.exists()
+            else None
+            for path in (
+                settings_dir / "investment.sqlite3",
+                settings_dir / "investment.parquet",
+            )
+        }
+
+    before = fingerprints()
+    yield
+    assert fingerprints() == before
+
+
 @pytest.fixture
 def card_client(tmp_path):
-    production = (
-        Path(__file__).resolve().parents[3] / "settings_store/investment.parquet"
-    )
-    before = (
-        hashlib.sha256(production.read_bytes()).digest()
-        if production.exists()
-        else None
-    )
     app = Flask(__name__)
     app.config.update(TESTING=True, SECRET_KEY="isolated-card-route-test")
     ledger = tmp_path / "cards" / "credit_cards.json"
@@ -45,13 +61,7 @@ def card_client(tmp_path):
     with client.session_transaction() as session:
         session[INVESTMENT_CSRF_SESSION_KEY] = token
     headers = {"Origin": "http://localhost", "X-CSRF-Token": token}
-    yield client, headers, ledger
-    after = (
-        hashlib.sha256(production.read_bytes()).digest()
-        if production.exists()
-        else None
-    )
-    assert after == before
+    return client, headers, ledger
 
 
 def test_credit_card_preview_is_read_only_and_classifies_without_exposing_source(
@@ -103,6 +113,71 @@ def test_credit_card_import_round_trip_and_repeat_keep_investment_separate(card_
     assert "SAMPLE CARDHOLDER" not in saved.text
     assert "source_text" not in saved.text
     assert not (ledger.parent / "investment.parquet").exists()
+
+
+def test_card_repayment_import_preserves_existing_sqlite_funding_debit(
+    tmp_path, monkeypatch
+):
+    card_path = tmp_path / "credit_cards.sqlite3"
+    investment_path = tmp_path / "investment.sqlite3"
+    cache_path = tmp_path / "investment_cache" / "transactions_payload.json"
+    monkeypatch.setattr(runtime, "INVESTMENT_STORE_PATH", investment_path)
+    monkeypatch.setattr(runtime, "INVESTMENT_TRANSACTIONS_CACHE_PATH", cache_path)
+    monkeypatch.setattr(credit_cards, "CREDIT_CARD_STORE_PATH", card_path)
+    bank_record = {
+        "broker": "hsbc",
+        "account": "SAMPLE HKD SAVINGS",
+        "date": "2026-10-20",
+        "type": "withdrawal",
+        "currency": "HKD",
+        "net_amount_raw": "-640.25",
+        "description": "SAMPLE CREDIT CARD PAYMENT 1111",
+        "source": "hsbc_multi_currency_cash_account_text",
+    }
+    bank_payload = {"transactions": [bank_record]}
+    investment_sqlite.save_payload(investment_path, bank_payload)
+    bank_bytes = investment_path.read_bytes()
+
+    client = create_app().test_client()
+    session_token = client.get("/api/investment/session-token").get_json()
+    headers = {
+        "Origin": "http://localhost",
+        INVESTMENT_CSRF_HEADER: session_token["investment_csrf_token"],
+    }
+    text = hsbc_credit_card_text(
+        transactions=(
+            "20 Oct 2026\nCard ending in 1111\nPAYMENT - THANK YOU\n640.25 HKD"
+        )
+    )
+    preview = client.post(
+        "/api/credit-cards/hsbc/preview", json={"text": text}, headers=headers
+    )
+    assert preview.status_code == 200
+    preview_result = preview.get_json()
+    assert preview_result["ready"] is True
+    assert not card_path.exists()
+    assert investment_path.read_bytes() == bank_bytes
+    committed = client.post(
+        "/api/credit-cards/hsbc/import",
+        json={"text": text, "source_sha256": preview_result["source_sha256"]},
+        headers=headers,
+    )
+    assert committed.status_code == 200
+    result = committed.get_json()
+    assert result["committed"] is True
+    assert result["credit_card_rewards"]["status"] == "complete"
+    assert result["credit_card_rewards"]["transactions"] == []
+    saved = client.get("/api/credit-cards/hsbc")
+    assert saved.status_code == 200
+    (repayment,) = saved.get_json()["transactions"]
+    assert (repayment["kind"], repayment["status"]) == ("repayment", "posted")
+    assert repayment["transaction_date"] == bank_record["date"]
+    assert repayment["currency"] == bank_record["currency"]
+    assert repayment["liability_delta"] == bank_record["net_amount_raw"]
+    assert card_path.exists()
+    assert investment_path.read_bytes() == bank_bytes
+    assert investment_sqlite.load_payload(investment_path) == bank_payload
+    assert not cache_path.exists()
 
 
 def test_expanded_sales_and_pending_cny_preview_import_and_readback(card_client):
