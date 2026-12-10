@@ -1,4 +1,4 @@
-/* Code version: v0.4.0 */
+/* Code version: v0.4.1 */
 (() => {
     const bootstrap = window.WORTHWARD_BOOTSTRAP = window.WORTHWARD_BOOTSTRAP || {};
     const dcaThemeState = bootstrap.dcaThemeState = bootstrap.dcaThemeState || {};
@@ -38,7 +38,14 @@
             dcaThemeState.mediaCleanup = null;
         }
         const media = window.matchMedia("(prefers-color-scheme: dark)");
-        const handler = () => window.requestAnimationFrame(callback);
+        let frame = 0;
+        const handler = () => {
+            if (frame) return;
+            frame = window.requestAnimationFrame(() => {
+                frame = 0;
+                callback();
+            });
+        };
         const cleanups = [];
         if (typeof media.addEventListener === "function") {
             media.addEventListener("change", handler);
@@ -49,7 +56,10 @@
         }
         window.addEventListener("worthward:theme-mode-change", handler);
         cleanups.push(() => window.removeEventListener("worthward:theme-mode-change", handler));
-        dcaThemeState.mediaCleanup = () => cleanups.forEach((cleanup) => cleanup());
+        dcaThemeState.mediaCleanup = () => {
+            if (frame) window.cancelAnimationFrame(frame);
+            cleanups.forEach((cleanup) => cleanup());
+        };
         return dcaThemeState.mediaCleanup;
     };
 
@@ -121,15 +131,15 @@
     const initDcaWorkspace = () => {
         const state = window.WORTHWARD_APP;
         const isUnifiedBacktestDca = state?.currentView === "backtest" && state.selectedStrategyId === "dca";
-        if (typeof bootstrap.dcaTradeDetailsCleanup === "function") {
-            bootstrap.dcaTradeDetailsCleanup();
-            bootstrap.dcaTradeDetailsCleanup = null;
-        }
+        bootstrap.dcaTradeDetailsCleanup?.();
+        bootstrap.dcaTableAlignmentCleanup?.();
+        bootstrap.dcaChartCleanup?.();
+        dcaThemeState.mediaCleanup?.();
+        bootstrap.dcaTradeDetailsCleanup = null;
+        bootstrap.dcaTableAlignmentCleanup = null;
+        bootstrap.dcaChartCleanup = null;
+        dcaThemeState.mediaCleanup = null;
         if (!state || (!isUnifiedBacktestDca && state.currentView !== "dca") || !window.Chart || !state.dcaResult) return;
-        if (typeof bootstrap.dcaTableAlignmentCleanup === "function") {
-            bootstrap.dcaTableAlignmentCleanup();
-            bootstrap.dcaTableAlignmentCleanup = null;
-        }
 
         const priceCanvas = document.getElementById("tradePriceChart");
         const equityCanvas = document.getElementById("tradeEquityChart");
@@ -141,6 +151,10 @@
         if (existingEquityChart) existingEquityChart.destroy();
 
         const resolvedTheme = readThemeTokens();
+        const readGuideColor = () => getComputedStyle(document.body)
+            .getPropertyValue("--theme-muted-soft").trim() || resolvedTheme.muted;
+        let guideColor = readGuideColor();
+        let axisFontFamily = getComputedStyle(document.body).fontFamily;
         const {dcaResult} = state;
         const labels = Array.isArray(dcaResult.chart?.dates) ? dcaResult.chart.dates : [];
         const rawDates = Array.isArray(dcaResult.chart?.raw_dates) ? dcaResult.chart.raw_dates : [];
@@ -189,10 +203,16 @@
         const svgMarkerTip = {x: 9.9707, y: 0.00976562};
         const svgMarkerPath = new Path2D("M19.9414 19.1406C19.9414 18.6914 19.7461 18.3398 19.5117 17.8516L11.4844 1.26953C11.0254 0.332031 10.5859 0.00976562 9.9707 0.00976562C9.36523 0.00976562 8.92578 0.332031 8.45703 1.26953L0.439453 17.8516C0.195312 18.3496 0 18.7012 0 19.1504C0 20 0.634766 20.5176 1.64062 20.5176L18.3105 20.5078C19.3066 20.5078 19.9414 19.9902 19.9414 19.1406Z");
 
-        const formatMoney = (value, digits = 2) => new Intl.NumberFormat("en-US", {
-            minimumFractionDigits: digits,
-            maximumFractionDigits: digits,
-        }).format(value);
+        const moneyFormatters = new Map();
+        const formatMoney = (value, digits = 2) => {
+            if (!moneyFormatters.has(digits)) {
+                moneyFormatters.set(digits, new Intl.NumberFormat("en-US", {
+                    minimumFractionDigits: digits,
+                    maximumFractionDigits: digits,
+                }));
+            }
+            return moneyFormatters.get(digits).format(value);
+        };
         const formatStockPriceAxisValue = (value) => {
             if (typeof chartAxis.formatStockPriceAxisValue === "function") {
                 return chartAxis.formatStockPriceAxisValue(value);
@@ -256,7 +276,7 @@
                 const lineHeight = 10;
                 ctx.save();
                 ctx.fillStyle = resolvedTheme.muted;
-                ctx.font = `400 12px ${getComputedStyle(document.body).fontFamily}`;
+                ctx.font = `400 12px ${axisFontFamily}`;
                 ctx.textBaseline = "top";
                 const nextLayoutKey = [
                     chart.width,
@@ -332,8 +352,7 @@
                     return;
                 }
                 ctx.save();
-                ctx.strokeStyle = getComputedStyle(document.body)
-                    .getPropertyValue("--theme-muted-soft").trim() || resolvedTheme.muted;
+                ctx.strokeStyle = guideColor;
                 ctx.lineWidth = 1;
                 ctx.beginPath();
                 ctx.moveTo(chartArea.left, y);
@@ -438,6 +457,9 @@
         `;
         tradeChartStack.querySelector(".chart-tooltip")?.remove();
         tradeChartStack.appendChild(tooltip);
+        const tooltipDate = tooltip.querySelector(".chart-tooltip-date");
+        const tooltipValues = [...tooltip.querySelectorAll(".chart-tooltip-value")];
+        const tooltipDots = tooltip.querySelectorAll(".chart-tooltip-dot");
 
         const priceYScale = buildPixelPaddedYScale(priceCanvas, [close], chartYPaddingPx);
         const equityYScale = buildPixelPaddedYScale(equityCanvas, [equity, allInEquity], chartYPaddingPx);
@@ -507,25 +529,18 @@
             return point && Number.isFinite(point.x) && Number.isFinite(point.y) ? point : null;
         };
 
-        const getRelativePointPosition = (canvas, stackRect, point) => {
-            const canvasRect = canvas.getBoundingClientRect();
+        const getRelativePointPosition = (canvasRect, stackRect, point) => {
             return {
                 x: canvasRect.left - stackRect.left + point.x,
                 y: canvasRect.top - stackRect.top + point.y,
             };
         };
 
-        const updateHoverLineFrame = () => {
-            if (!priceChart.chartArea) return null;
-            const showTradeDetails = isTradeDetailsEnabled();
-            if (showTradeDetails && !equityChart.chartArea) return null;
-            const priceCanvasRect = priceCanvas.getBoundingClientRect();
-            const stackRect = tradeChartStack.getBoundingClientRect();
-            const top = priceCanvasRect.top - stackRect.top + priceChart.chartArea.top;
-            const bottomCanvas = showTradeDetails ? equityCanvas : priceCanvas;
+        const updateHoverLineFrame = (stackRect, priceRect, bottomRect, showTradeDetails) => {
+            if (!priceChart.chartArea || (showTradeDetails && !equityChart.chartArea)) return null;
             const bottomChart = showTradeDetails ? equityChart : priceChart;
-            const bottomCanvasRect = bottomCanvas.getBoundingClientRect();
-            const bottom = bottomCanvasRect.top - stackRect.top + bottomChart.chartArea.bottom;
+            const top = priceRect.top - stackRect.top + priceChart.chartArea.top;
+            const bottom = bottomRect.top - stackRect.top + bottomChart.chartArea.bottom;
             return {top, bottom};
         };
 
@@ -551,17 +566,26 @@
                 }
                 return;
             }
+            const showTradeDetails = isTradeDetailsEnabled();
             const stackRect = tradeChartStack.getBoundingClientRect();
-            const sourcePoint = getDatasetPoint(sourceChart, index, sourceChart === equityChart ? 0 : 0);
+            const priceRect = priceCanvas.getBoundingClientRect();
+            const equityRect = showTradeDetails || sourceCanvas === equityCanvas
+                ? equityCanvas.getBoundingClientRect() : null;
+            const sourcePoint = getDatasetPoint(sourceChart, index);
             const pricePoint = getDatasetPoint(priceChart, index, 0);
             const canonicalPoint = pricePoint || sourcePoint;
             if (!sourcePoint || !canonicalPoint) {
                 syncHoverState(null, sourceCanvas, sourceChart);
                 return;
             }
-            const hoverLinePosition = getRelativePointPosition(priceCanvas, stackRect, canonicalPoint);
-            const tooltipAnchor = getRelativePointPosition(sourceCanvas, stackRect, sourcePoint);
-            const frame = updateHoverLineFrame();
+            const hoverLinePosition = getRelativePointPosition(priceRect, stackRect, canonicalPoint);
+            const tooltipAnchor = getRelativePointPosition(
+                sourceCanvas === priceCanvas ? priceRect : equityRect, stackRect, sourcePoint,
+            );
+            const frame = updateHoverLineFrame(
+                stackRect, priceRect, showTradeDetails ? equityRect : priceRect, showTradeDetails,
+            );
+            const stackWidth = tradeChartStack.clientWidth;
             if (frame) {
                 hoverLine.style.top = `${frame.top}px`;
                 hoverLine.style.height = `${Math.max(0, frame.bottom - frame.top)}px`;
@@ -572,40 +596,39 @@
                 lines: frame ? axisLabelLines[index] : null,
                 x: hoverLinePosition.x,
                 top: frame?.bottom ?? NaN,
-                width: tradeChartStack.clientWidth,
+                width: stackWidth,
             });
             if (activeHoverIndex !== index) {
                 activeHoverIndex = index;
                 priceChart.draw();
-                if (isTradeDetailsEnabled()) equityChart.draw();
+                if (showTradeDetails) equityChart.draw();
             }
 
             const equityValue = Number(equity[index] || 0);
             const allInValue = Number(allInEquity[index] || 0);
             const vsAllIn = equityValue - allInValue;
             const netReturn = plannedCapital > 0 ? ((equityValue / plannedCapital) - 1) * 100 : 0;
-            tooltip.querySelector(".chart-tooltip-date").textContent = parseRawDate(rawDates[index]) || labels[index];
-            tooltip.querySelector('[data-role="close"]').textContent = formatMoney(Number(close[index] || 0), 4);
-            tooltip.querySelector('[data-role="return"]').textContent = formatReturn(netReturn);
-            tooltip.querySelector('[data-role="equity"]').textContent = formatMoney(equityValue);
-            tooltip.querySelector('[data-role="all-in"]').textContent = Number.isFinite(allInValue) && allInValue > 0 ? formatMoney(allInValue) : "--";
-            const vsAllInValue = tooltip.querySelector('[data-role="vs-all-in"]');
+            tooltipDate.textContent = parseRawDate(rawDates[index]) || labels[index];
+            tooltipValues[0].textContent = formatMoney(Number(close[index] || 0), 4);
+            tooltipValues[1].textContent = formatReturn(netReturn);
+            tooltipValues[2].textContent = formatMoney(equityValue);
+            tooltipValues[3].textContent = Number.isFinite(allInValue) && allInValue > 0 ? formatMoney(allInValue) : "--";
+            const vsAllInValue = tooltipValues[4];
             vsAllInValue.textContent = Number.isFinite(allInValue) && allInValue > 0
                 ? `${vsAllIn >= 0 ? "+" : "-"}${formatMoney(Math.abs(vsAllIn))}`
                 : "--";
             vsAllInValue.style.color = vsAllIn >= 0 ? resolvedTheme.accentPositive : resolvedTheme.accentSecondary;
-            const dots = tooltip.querySelectorAll(".chart-tooltip-dot");
-            if (dots[0]) dots[0].style.backgroundColor = resolvedTheme.accentPrimary;
-            if (dots[1]) dots[1].style.backgroundColor = netReturn >= 0 ? resolvedTheme.accentPositive : resolvedTheme.accentSecondary;
-            if (dots[2]) dots[2].style.backgroundColor = resolvedTheme.accentPositive;
-            if (dots[3]) dots[3].style.backgroundColor = resolvedTheme.muted;
-            if (dots[4]) dots[4].style.backgroundColor = vsAllIn >= 0 ? resolvedTheme.accentPositive : resolvedTheme.accentSecondary;
+            tooltipDots[0].style.backgroundColor = resolvedTheme.accentPrimary;
+            tooltipDots[1].style.backgroundColor = netReturn >= 0 ? resolvedTheme.accentPositive : resolvedTheme.accentSecondary;
+            tooltipDots[2].style.backgroundColor = resolvedTheme.accentPositive;
+            tooltipDots[3].style.backgroundColor = resolvedTheme.muted;
+            tooltipDots[4].style.backgroundColor = vsAllIn >= 0 ? resolvedTheme.accentPositive : resolvedTheme.accentSecondary;
             const tooltipWidth = tooltip.offsetWidth || 220;
+            const tooltipHeight = tooltip.offsetHeight || 156;
             const rightSpace = stackRect.width - hoverLinePosition.x;
             const left = rightSpace >= tooltipWidth + 20
                 ? hoverLinePosition.x + 14
                 : Math.max(12, hoverLinePosition.x - tooltipWidth - 14);
-            const tooltipHeight = tooltip.offsetHeight || 156;
             const padding = 12;
             let top = tooltipAnchor.y - (tooltipHeight / 2);
             if (top < padding) top = padding;
@@ -635,28 +658,56 @@
             return nearestIndex;
         };
 
+        const hoverController = new AbortController();
+        let hoverFrame = 0;
+        let pendingHover = null;
+        let tableRetryFrame = 0;
+        let readyFrame = 0;
+        const cancelPendingHover = () => {
+            if (hoverFrame) window.cancelAnimationFrame(hoverFrame);
+            hoverFrame = 0;
+            pendingHover = null;
+        };
         const attachHover = (canvas, chart) => {
+            const options = {signal: hoverController.signal};
             canvas.addEventListener("mousemove", (event) => {
-                const nearestIndex = resolveNearestIndex(chart, event);
-                if (nearestIndex === null) {
-                    syncHoverState(null, canvas, chart);
-                    return;
-                }
-                syncHoverState(nearestIndex, canvas, chart);
-            });
+                pendingHover = {chart, canvas, clientX: event.clientX};
+                if (hoverFrame) return;
+                hoverFrame = window.requestAnimationFrame(() => {
+                    const pointer = pendingHover;
+                    hoverFrame = 0;
+                    pendingHover = null;
+                    if (pointer) {
+                        syncHoverState(resolveNearestIndex(pointer.chart, pointer), pointer.canvas, pointer.chart);
+                    }
+                });
+            }, options);
             canvas.addEventListener("mouseleave", () => {
+                cancelPendingHover();
                 syncHoverState(null, canvas, chart);
-            });
+            }, options);
+        };
+        bootstrap.dcaChartCleanup = () => {
+            hoverController.abort();
+            cancelPendingHover();
+            if (tableRetryFrame) window.cancelAnimationFrame(tableRetryFrame);
+            if (readyFrame) window.cancelAnimationFrame(readyFrame);
+            hoverDateLabel.remove();
+            hoverLine.remove();
+            tooltip.remove();
+            if (priceChart.canvas) priceChart.destroy();
+            if (equityChart.canvas) equityChart.destroy();
         };
 
         const renderContributionTable = () => {
+            tableRetryFrame = 0;
             const table = document.getElementById("tradeTransactionsTable");
             const tbody = table?.querySelector("tbody");
             const nav = document.getElementById("tradeTransactionsPagination");
             const paginationApi = window.WORTHWARD_LOCAL_STORE_PAGINATION;
             if (!tbody || !nav) return;
             if (!paginationApi) {
-                window.requestAnimationFrame(renderContributionTable);
+                tableRetryFrame = window.requestAnimationFrame(renderContributionTable);
                 return;
             }
             const pageSize = paginationApi.LOCAL_STORE_PAGINATION_TRANSACTION_PAGE_SIZE
@@ -694,8 +745,8 @@
                     row.dataset.chartIndex = String(chartIndex);
                     row.innerHTML = `
                         <td class="trade-transactions-index">${index + 1}</td>
-                        <td class="trade-transactions-date">${trade.date || ""}</td>
-                        <td class="trade-transactions-side">${trade.side || "Buy"}</td>
+                        <td class="trade-transactions-date">${escapeHtml(trade.date || "")}</td>
+                        <td class="trade-transactions-side">${escapeHtml(trade.side || "Buy")}</td>
                         <td class="trade-transactions-number price">${renderNumericCell(numericTradeValue(trade, "price"), 2)}</td>
                         <td class="trade-transactions-number quantity">${renderNumericCell(quantity, 4)}</td>
                         <td class="trade-transactions-number realized-pnl">${renderNumericCell(realizedPnl)}</td>
@@ -735,6 +786,8 @@
         bindColorSchemeRefresh(() => {
             const nextTheme = readThemeTokens();
             Object.assign(resolvedTheme, nextTheme);
+            guideColor = readGuideColor();
+            axisFontFamily = getComputedStyle(document.body).fontFamily;
             priceChart.data.datasets[0].borderColor = nextTheme.accentPrimary;
             equityChart.data.datasets[0].borderColor = nextTheme.accentPositive;
             equityChart.data.datasets[1].borderColor = nextTheme.muted;
@@ -774,8 +827,9 @@
                 bootstrap.workspaceShare?.dispatchReady?.(resolveShareView());
             }
         };
-        window.requestAnimationFrame(() => {
-            window.requestAnimationFrame(() => {
+        readyFrame = window.requestAnimationFrame(() => {
+            readyFrame = window.requestAnimationFrame(() => {
+                readyFrame = 0;
                 markDcaChartReady(priceCanvas);
                 markDcaChartReady(equityCanvas);
             });

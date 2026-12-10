@@ -1,4 +1,4 @@
-/* Code version: v3.35.0 */
+/* Code version: v3.35.1 */
 .app-shell {
 	--sidebar-layout-transition-duration: var(--motion-duration-spatial);
 	--sidebar-layout-transition-easing: var(--motion-emphasized);
@@ -520,16 +520,16 @@ h1 { max-width: none; line-height: 1.18; text-wrap: balance; min-height: 48px; d
 .workspace.panel::before { display: none; }
 .panel.sidebar { border: var(--sidebar-shell-border); background: var(--sidebar-shell-background); box-shadow: var(--sidebar-shell-shadow); backdrop-filter: var(--sidebar-shell-blur); -webkit-backdrop-filter: var(--sidebar-shell-blur); overflow-y: auto; overflow-x: visible; }
 .panel.sidebar::before { display: none; }
-body:has(.sidebar-dock-item-settings.is-active) .panel.sidebar {
+body.is-settings-view .panel.sidebar {
 	display: flex;
 	flex-direction: column;
 	padding-bottom: 0;
 	overflow: hidden;
 }
-body:has(.sidebar-dock-item-settings.is-active) .panel.sidebar > .hero {
+body.is-settings-view .panel.sidebar > .hero {
 	flex: 0 0 auto;
 }
-body:has(.sidebar-dock-item-settings.is-active) .panel.sidebar > .settings-nav {
+body.is-settings-view .panel.sidebar > .settings-nav {
 	--settings-nav-item-block-size: 36px;
 	--settings-nav-item-padding-block: 4px;
 	flex: 1 1 auto;

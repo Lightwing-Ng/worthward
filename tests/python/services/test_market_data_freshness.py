@@ -1,7 +1,7 @@
 """
 Tests for daily market data freshness safeguards.
 
-Code version: v0.22.4
+Code version: v0.22.5
 """
 
 from __future__ import annotations
@@ -624,16 +624,29 @@ class MarketDataFreshnessTests(unittest.TestCase):
         self._with_isolated_store(dataset, assert_status, interval="1m")
 
     def test_classify_daily_store_status_marks_complete_history_as_fresh(self) -> None:
-        with patch("app.infrastructure.broker_market_data.is_daily_store_complete", return_value=True):
-            status = classify_daily_store_status("DRAM")
+        target_date = pd.Timestamp("2026-10-13")
+        bounds = (pd.Timestamp("2020-01-01"), target_date)
+        with (
+            patch("app.infrastructure.broker_market_data.latest_completed_nyse_trading_day", return_value=target_date),
+            patch("app.infrastructure.broker_market_data.read_market_store_date_bounds") as read_bounds,
+        ):
+            status = classify_daily_store_status("DRAM", date_bounds=bounds)
+            self.assertEqual(classify_daily_store_status("DRAM", date_bounds=None), "missing")
 
         self.assertEqual(status, "fresh")
+        read_bounds.assert_not_called()
 
     def test_classify_one_minute_store_status_marks_complete_history_as_fresh(self) -> None:
-        with patch("app.infrastructure.broker_market_data.is_one_minute_store_complete", return_value=True):
+        target_date = pd.Timestamp("2026-10-13")
+        bounds = (pd.Timestamp("2026-01-01"), target_date)
+        with (
+            patch("app.infrastructure.broker_market_data.latest_completed_nyse_trading_day", return_value=target_date),
+            patch("app.infrastructure.broker_market_data.read_market_store_date_bounds", return_value=bounds) as read_bounds,
+        ):
             status = classify_one_minute_store_status("DRAM")
 
         self.assertEqual(status, "fresh")
+        read_bounds.assert_called_once()
 
     def test_refresh_history_store_skips_write_when_remote_has_no_newer_trading_day(self) -> None:
         existing_dataset = pd.DataFrame(

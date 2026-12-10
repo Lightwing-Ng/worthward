@@ -1,6 +1,6 @@
 """Runtime network certificate discovery tests.
 
-Code version: v1.1.2
+Code version: v1.1.3
 """
 
 from __future__ import annotations
@@ -27,6 +27,22 @@ def test_network_diagnostic_sanitizer_has_one_redaction_contract() -> None:
         "GET https://REDACTED@example.com/path?token=REDACTED&key=REDACTED failed"
     )
     assert runtime_network.sanitize_network_diagnostic(raw, max_length=12) == sanitized[:12]
+
+
+def test_session_reconfiguration_keeps_borrowed_session_usable(monkeypatch) -> None:
+    borrowed_session = Mock()
+    replacement_session = Mock()
+    opener = Mock()
+    monkeypatch.setattr(runtime_network, "_YFINANCE_SESSION", borrowed_session)
+    monkeypatch.setattr(runtime_network, "_SCOPED_NETWORK_OPENER", None)
+    monkeypatch.setattr(runtime_network, "_YFINANCE_ENTERPRISE_CA_PATH", None)
+    monkeypatch.setattr(runtime_network, "resolve_yahoo_enterprise_ca_path", lambda *_: None)
+    monkeypatch.setattr(runtime_network, "_build_scoped_network_opener", lambda *_: opener)
+    monkeypatch.setattr(runtime_network.curl_requests, "Session", lambda **_: replacement_session)
+
+    assert runtime_network.configure_yfinance_for_proxy() is replacement_session
+    assert runtime_network.get_yfinance_session() is replacement_session
+    borrowed_session.close.assert_not_called()
 
 
 def _reset_macos_ca_detection(monkeypatch, bundle_directory: Path) -> None:
@@ -80,6 +96,7 @@ def test_detects_and_resolves_macos_system_ca(
             ],
             check=True,
             capture_output=True,
+            timeout=15,
         ),
         call(
             [
@@ -91,6 +108,7 @@ def test_detects_and_resolves_macos_system_ca(
             ],
             check=True,
             capture_output=True,
+            timeout=15,
         ),
     ]
 

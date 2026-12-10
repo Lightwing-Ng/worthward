@@ -1,7 +1,7 @@
 /**
  * Transaction presentation, lot-scope, and replay-order utilities.
  *
- * Code version: v1.5.0
+ * Code version: v1.5.1
  * - Added: HSBC cash-reward ordering keeps the original credit or reversal sign.
  * - Fixed: HSBC replay ordering shares the complete direct-cash evidence
  *   boundary and cannot be influenced by malformed producer metadata.
@@ -19,6 +19,16 @@
  * - Fixed: Same-time tax-lot ordering groups rows by broker account before
  *   comparing account-local sequences, keeping the comparator transitive.
  */
+
+const AMOUNT_FORMATTER = new Intl.NumberFormat('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+});
+const WHOLE_POSITION_FORMATTER = new Intl.NumberFormat('en-US', {maximumFractionDigits: 0});
+const FRACTIONAL_POSITION_FORMATTER = new Intl.NumberFormat('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 4,
+});
 
 export function createInvestmentTransactionPresentationUtils(runtime) {
     const INVESTMENT_MONEY_MARKET_DESCRIPTION_ALIASES = runtime.INVESTMENT_MONEY_MARKET_DESCRIPTION_ALIASES;
@@ -661,10 +671,7 @@ export function createInvestmentTransactionPresentationUtils(runtime) {
     function formatHoldingsMoney(value, { dashWhenZero = false } = {}) {
         if (value === null || value === undefined || Number.isNaN(value)) return '-';
         if (dashWhenZero && Math.abs(value) < 1e-9) return '-';
-        return new Intl.NumberFormat('en-US', {
-            minimumFractionDigits: 2,
-            maximumFractionDigits: 2,
-        }).format(value);
+        return AMOUNT_FORMATTER.format(value);
     }
 
     function formatSignedHoldingsMoney(value) {
@@ -676,10 +683,7 @@ export function createInvestmentTransactionPresentationUtils(runtime) {
 
     function formatHoldingsPercent(value) {
         if (value === null || value === undefined || Number.isNaN(value)) return '-';
-        return `${new Intl.NumberFormat('en-US', {
-            minimumFractionDigits: 2,
-            maximumFractionDigits: 2,
-        }).format(value)}%`;
+        return `${AMOUNT_FORMATTER.format(value)}%`;
     }
 
     function formatHoldingsUsd(value, { dashWhenNull = false } = {}) {
@@ -695,10 +699,7 @@ export function createInvestmentTransactionPresentationUtils(runtime) {
             return '-';
         }
         const hasFraction = Math.abs(quantity - Math.round(quantity)) > 1e-9;
-        return new Intl.NumberFormat('en-US', {
-            minimumFractionDigits: hasFraction ? 2 : 0,
-            maximumFractionDigits: hasFraction ? 4 : 0,
-        }).format(quantity);
+        return (hasFraction ? FRACTIONAL_POSITION_FORMATTER : WHOLE_POSITION_FORMATTER).format(quantity);
     }
 
     function escapeHtml(value) {

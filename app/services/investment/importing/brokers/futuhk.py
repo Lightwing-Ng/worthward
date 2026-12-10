@@ -1,11 +1,12 @@
 """Investment import domain: futuhk.
 
-Code version: v0.2.1
+Code version: v0.2.2
 - Fixed: Reuse explicit distribution symbols for legacy Futu cash records.
 """
 
 from __future__ import annotations
 
+from app.infrastructure.statement_pdf_text import extract_statement_pdf_text
 from app.services.investment.importing.support import (
     Any,
     DEFAULT_CONVENTION_TIME,
@@ -20,7 +21,6 @@ from app.services.investment.importing.support import (
     FUTUHK_SYMBOL_PREFIX_PATTERN,
     FUTUHK_TRADE_CONTEXT_NOISE_PATTERNS,
     FUTUHK_TRADE_ROW_PATTERN,
-    LOGGER,
     SCHEMA_VERSION,
     ZERO,
     _build_normalized_view,
@@ -34,8 +34,6 @@ from app.services.investment.importing.support import (
     map_ordered,
     normalize_ticker,
     re,
-    subprocess,
-    tempfile,
 )
 
 import app.services.investment.importing.basics as _ii_basics
@@ -84,29 +82,7 @@ def _stamp_futuhk_internal_transfer_metadata(record: dict[str, Any]) -> bool:
 
 
 def _extract_futuhk_pdf_text(pdf_bytes: bytes) -> str:
-    if not pdf_bytes:
-        raise ValueError("The uploaded Futu (HK) statement PDF is empty.")
-    with tempfile.NamedTemporaryFile(suffix=".pdf") as temp_file:
-        temp_file.write(pdf_bytes)
-        temp_file.flush()
-        completed = subprocess.run(
-            ["pdftotext", "-layout", temp_file.name, "-"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-    if completed.returncode != 0:
-        stderr = (
-            completed.stderr.strip() or completed.stdout.strip() or "pdftotext failed."
-        )
-        LOGGER.warning(
-            "pdftotext failed while extracting a Futu (HK) statement PDF: %s", stderr
-        )
-        raise ValueError(
-            "Could not extract text from the Futu (HK) statement PDF. "
-            "Make sure poppler/pdftotext is installed and that the PDF is valid."
-        )
-    return completed.stdout
+    return extract_statement_pdf_text(pdf_bytes, "Futu (HK)")
 
 
 def _futuhk_statement_date_to_iso(value: str) -> str:

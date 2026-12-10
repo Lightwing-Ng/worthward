@@ -1,7 +1,7 @@
 /**
  * Shared chart axis helpers used by workspace and trade charts.
  *
- * Code version: v1.10.0
+ * Code version: v1.10.1
  * - Added: One pixel-space date-axis layout owner keeps edge labels flush,
  *   centers interior labels, maximizes even spacing without collisions, and
  *   can retain optional special dates.
@@ -500,16 +500,35 @@
             element.classList.remove("is-visible");
             return;
         }
-        const spans = element.querySelectorAll("span");
-        for (let index = 0; index < 2; index += 1) {
-            const line = spans[index];
-            if (!line) continue;
-            const text = lines[index] || "";
-            if (line.textContent !== text) line.textContent = text;
-            if (index === 1) line.hidden = !text;
+        const wasHidden = Boolean(element.hidden);
+        const spans = element._hoverDateSpans || (element._hoverDateSpans = element.querySelectorAll("span"));
+        const line0 = lines[0] || "";
+        const line1 = lines[1] || "";
+        const textKey = `${line0}\n${line1}`;
+        const textChanged = element._hoverDateTextKey !== textKey;
+        if (textChanged) {
+            element._hoverDateTextKey = textKey;
+            if (spans[0] && spans[0].textContent !== line0) spans[0].textContent = line0;
+            if (spans[1]) {
+                if (spans[1].textContent !== line1) spans[1].textContent = line1;
+                const shouldHideSecond = !line1;
+                if (spans[1].hidden !== shouldHideSecond) spans[1].hidden = shouldHideSecond;
+            }
         }
-        element.hidden = false;
-        const halfWidth = (element.offsetWidth || 42) / 2;
+        if (wasHidden) element.hidden = false;
+        const lengthKey = `${line0.length}:${line1.length}`;
+        const layoutKey = `${width}|${globalScope.document?.fonts?.status || ""}`;
+        if (element._hoverDateLayoutKey !== layoutKey) {
+            element._hoverDateLayoutKey = layoutKey;
+            element._hoverDateHalfWidthByLength = new Map();
+        }
+        const widthCache = element._hoverDateHalfWidthByLength;
+        let halfWidth = widthCache.get(lengthKey);
+        if (halfWidth === undefined) {
+            const measuredWidth = element.offsetWidth;
+            halfWidth = (measuredWidth || 42) / 2;
+            if (measuredWidth > 0) widthCache.set(lengthKey, halfWidth);
+        }
         const clampedX = width > 0
             ? Math.max(halfWidth, Math.min(width - halfWidth, x))
             : x;
@@ -568,17 +587,21 @@
      * and UTC at one instant. Daylight-saving transitions are resolved by the
      * platform's own zone data rather than a stored offset table.
      */
+    const timezoneOffsetFormatters = new Map();
     const getTimezoneOffsetMinutes = (timezone, utcMs) => {
         try {
-            const parts = new Intl.DateTimeFormat("en-US", {
-                timeZone: timezone,
-                year: "numeric",
-                month: "2-digit",
-                day: "2-digit",
-                hour: "2-digit",
-                minute: "2-digit",
-                hourCycle: "h23",
-            }).formatToParts(new Date(utcMs));
+            if (!timezoneOffsetFormatters.has(timezone)) {
+                timezoneOffsetFormatters.set(timezone, new Intl.DateTimeFormat("en-US", {
+                    timeZone: timezone,
+                    year: "numeric",
+                    month: "2-digit",
+                    day: "2-digit",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                    hourCycle: "h23",
+                }));
+            }
+            const parts = timezoneOffsetFormatters.get(timezone).formatToParts(new Date(utcMs));
             const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
             const localAsUtcMs = Date.UTC(
                 Number(values.year),
@@ -658,7 +681,7 @@
         syncChartFontDefaults,
         installChartFontDefaults,
         DEFAULT_MARKET_TIME_CONFIG,
-        CHART_AXIS_UTILS_VERSION: "v1.10.0",
+        CHART_AXIS_UTILS_VERSION: "v1.10.1",
     });
 
     globalScope.WORTHWARD_CHART_AXIS = api;

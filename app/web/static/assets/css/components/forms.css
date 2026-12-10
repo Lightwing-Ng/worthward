@@ -1,4 +1,4 @@
-/* Code version: v0.28.0 */
+/* Code version: v0.28.1 */
 .trade-controls,
 .ticker-form-controls,
 .ticker-controls {
@@ -1178,7 +1178,6 @@ input[type="number"],
 .trade-strategy-params-field {
 	gap: 8px;
 	transform-origin: 50% 0%;
-	will-change: transform, opacity, filter;
 }
 .trade-strategy-params-field.is-switching,
 .trade-strategy-params-popover.is-switching {
@@ -1209,8 +1208,8 @@ input[type="number"],
 	100% { transform: translateY(0) scale(1); }
 }
 @keyframes strategyParamsAccelerate {
-	0% { opacity: 0.72; transform: translateY(8px) scale(0.985); filter: blur(6px); }
-	100% { opacity: 1; transform: translateY(0) scale(1); filter: blur(0); }
+	0% { opacity: 0.72; transform: translateY(8px) scale(0.985); }
+	100% { opacity: 1; transform: translateY(0) scale(1); }
 }
 .trade-strategy-params-field .trade-strategy-param {
 	transition: transform 220ms var(--motion-emphasized), opacity 220ms var(--motion-standard);
@@ -1719,7 +1718,7 @@ input[type="number"],
 .range-mode-option[aria-disabled="true"] > span { opacity: 0.55; pointer-events: none; }
 .segmented-control-option:has(input:focus-visible) > span,
 .range-mode-option:has(input:focus-visible) > span {
-	outline: 3px solid color-mix(in srgb, var(--theme-primary) 78%, transparent);
+	outline: 3px solid color-mix(in srgb, var(--theme-accent-primary) 78%, transparent);
 	outline-offset: 2px;
 }
 .segmented-control--tabs > .segmented-control-option {
@@ -1749,7 +1748,7 @@ input[type="number"],
 	letter-spacing: 0;
 }
 .segmented-control--tabs > .segmented-control-option:focus-visible > span {
-	outline: 3px solid color-mix(in srgb, var(--theme-primary) 78%, transparent);
+	outline: 3px solid color-mix(in srgb, var(--theme-accent-primary) 78%, transparent);
 	outline-offset: 2px;
 }
 .comparison-metric-validation {
@@ -1935,7 +1934,6 @@ input[type="number"],
 label { display: block; margin-bottom: 8px; font-size: var(--font-ui-lg); color: var(--text); font-weight: var(--font-weight-regular); }
 .date-end-label { margin-top: 10px; }
 input, select { width: 100%; border-radius: var(--radius-control); border: 0; background: transparent; color: var(--text); font-size: var(--font-form-control); padding: 5px 10px; position: relative; }
-button { width: 100%; border-radius: var(--radius-control); border: 0; background: var(--panel-strong); color: var(--text); font-size: var(--font-form-control); padding: 5px 10px; position: relative; }
 input[type="date"], select { appearance: none; -webkit-appearance: none; border-radius: var(--radius-control); background: transparent; box-shadow: none; }
 input[type="date"]::-webkit-calendar-picker-indicator { padding: 0; border-radius: 8px; background: transparent; opacity: 0.72; }
 input[type="date"]::-webkit-date-and-time-value { text-align: left; }
@@ -2051,7 +2049,21 @@ input[type="date"]::-webkit-datetime-edit-fields-wrapper { padding: 0; }
 .date-picker-day.is-selected.is-peer-boundary { color: var(--accent-contrast); }
 .date-picker-day.is-today { box-shadow: inset 0 0 0 1px var(--accent-border-medium); }
 input.is-invalid { color: var(--theme-error-strong); }
-button { background: linear-gradient(135deg, var(--accent) 0%, var(--accent-secondary) 100%); color: var(--accent-contrast); font-weight: var(--font-weight-bold); cursor: pointer; box-shadow: none; transition: transform 180ms var(--motion-press), background 180ms var(--motion-standard); min-height: 36px; border-radius: var(--radius-pill); }
+button {
+    position: relative;
+    width: 100%;
+    min-height: 36px;
+    padding: 5px 10px;
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: linear-gradient(135deg, var(--accent) 0%, var(--accent-secondary) 100%);
+    color: var(--accent-contrast);
+    font-size: var(--font-form-control);
+    font-weight: var(--font-weight-bold);
+    cursor: pointer;
+    box-shadow: none;
+    transition: transform 180ms var(--motion-press), background 180ms var(--motion-standard);
+}
 button:hover { transform: translateY(-1px); box-shadow: none; }
 .sidebar-action-button {
 	width: fit-content;

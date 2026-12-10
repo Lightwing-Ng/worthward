@@ -1,7 +1,7 @@
 """
 Tests for route stability across refactored web runtime branches.
 
-Code version: v0.27.11
+Code version: v0.27.12
 - Added: Recognized HSBC card PDFs receive card import guidance.
 - Added: HSBC cash paste prevalidation shows only new financial rows and balances.
 - Added: The IBKR Web-paste route preserves forex semantics and every native
@@ -1418,11 +1418,10 @@ Fees: 0.12
             with (
                 patch("app.web.runtime.list_local_tickers", return_value=[ticker]),
                 patch("app.web.runtime.history_store_path_for", return_value=history_path),
-                patch("app.web.runtime.has_profile_record", return_value=True),
                 patch("app.web.runtime.has_logo_asset", return_value=True),
                 patch(
-                    "app.web.runtime.load_profile_record",
-                    return_value={"company_name": "Roundhill Memory ETF"},
+                    "app.web.runtime.load_profile_records_map",
+                    return_value={ticker: {"company_name": "Roundhill Memory ETF"}},
                 ),
                 patch(
                     "app.web.runtime.resolve_stored_logo_url",
@@ -1450,9 +1449,11 @@ Fees: 0.12
             with (
                 patch("app.web.runtime.list_local_tickers", return_value=tickers),
                 patch("app.web.runtime.history_store_path_for", return_value=history_path),
-                patch("app.web.runtime.has_profile_record", return_value=True),
                 patch("app.web.runtime.has_logo_asset", return_value=True),
-                patch("app.web.runtime.load_profile_record", return_value={"company_name": "Test Company"}),
+                patch(
+                    "app.web.runtime.load_profile_records_map",
+                    return_value={ticker: {"company_name": "Test Company"} for ticker in tickers},
+                ),
                 patch("app.web.runtime.resolve_stored_logo_url", return_value="/market-store/logos/test.png"),
                 patch("app.web.runtime.classify_daily_store_status", return_value="fresh"),
                 patch("app.web.runtime.classify_one_minute_store_status", return_value="fresh"),
@@ -1496,9 +1497,11 @@ Fees: 0.12
             with (
                 patch("app.web.runtime.list_local_tickers", return_value=tickers),
                 patch("app.web.runtime.history_store_path_for", return_value=history_path),
-                patch("app.web.runtime.has_profile_record", return_value=True),
                 patch("app.web.runtime.has_logo_asset", return_value=True),
-                patch("app.web.runtime.load_profile_record", return_value={"company_name": "Test Company"}),
+                patch(
+                    "app.web.runtime.load_profile_records_map",
+                    return_value={ticker: {"company_name": "Test Company"} for ticker in tickers},
+                ),
                 patch("app.web.runtime.resolve_stored_logo_url", return_value="/market-store/logos/test.png"),
                 patch("app.web.runtime.classify_daily_store_status", return_value="fresh"),
                 patch("app.web.runtime.classify_one_minute_store_status", return_value="fresh"),

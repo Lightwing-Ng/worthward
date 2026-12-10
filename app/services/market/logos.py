@@ -1,19 +1,19 @@
 """
 Logo and quote profile services.
 
-Code version: v0.11.0
+Code version: v0.11.1
 """
 
 from __future__ import annotations
 
-import contextlib
 from datetime import datetime, timezone
-import io
+from http.client import HTTPException
 import logging
+import os
+from pathlib import Path
 import re
-from threading import Lock
-from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode, urlparse
+from tempfile import NamedTemporaryFile
+from urllib.parse import quote, urlencode, urlparse
 from urllib.request import Request
 
 from curl_cffi.curl import CurlError
@@ -43,6 +43,7 @@ from app.infrastructure.runtime_network import (
     open_scoped_network_url as urlopen,
     sanitize_network_diagnostic,
 )
+from app.infrastructure.yfinance_diagnostics import capture_yfinance_diagnostics
 from app.models.schemas import QuoteProfile
 from app.infrastructure.storage import (
     PROFILE_SCOPE_LOCAL,
@@ -58,6 +59,7 @@ from app.infrastructure.storage import (
     list_local_tickers,
     resolve_known_ticker_company_name,
     load_profile_record,
+    load_profile_records_map,
     load_latest_search_cache_item_for_symbol,
     load_search_cache_items,
     LOGOS_STORE_DIR,
@@ -71,6 +73,8 @@ from app.infrastructure.storage import (
 
 VALID_QUOTE_TYPES = {"EQUITY", "ETF"}
 YFINANCE_SEARCH_TIMEOUT_SECONDS = 6
+LOGO_DOWNLOAD_TIMEOUT_SECONDS = 6
+MAX_REMOTE_LOGO_BYTES = 1024 * 1024
 US_EXCHANGES = {"NMS", "NGM", "NCM", "NYQ", "ASE", "PCX", "BTS", "CXI"}
 SUPPORTED_MARKET_SUFFIXES = {
     "AS", "AX", "BA", "BE", "BK", "BO", "BR", "CA", "CN", "CO", "DE", "DU", "F", "HA",
@@ -81,7 +85,6 @@ SUPPORTED_MARKET_SUFFIXES = {
 }
 SUPPORTED_MARKET_EXCHANGES = US_EXCHANGES | {"HKG", "LSE"}
 LOGGER = logging.getLogger(__name__)
-YFINANCE_LOOKUP_LOCK = Lock()
 TICKER_WEBSITE_OVERRIDES = {
     "QQQ": "https://www.invesco.com",
     "XQQI": "https://neosfunds.com/xqqi/",
@@ -119,11 +122,8 @@ STORED_LOGO_ALIASES = {
 
 
 def _run_yfinance_silently(callback):
-    stderr_buffer = io.StringIO()
-    stdout_buffer = io.StringIO()
-    with YFINANCE_LOOKUP_LOCK:
-        with contextlib.redirect_stderr(stderr_buffer), contextlib.redirect_stdout(stdout_buffer):
-            return callback()
+    with capture_yfinance_diagnostics(quiet_logs=True):
+        return callback()
 
 
 def _yfinance_failure_diagnostic(value: object) -> str:
@@ -508,26 +508,34 @@ def build_logo_provider_ticker_candidates(ticker: str) -> list[str]:
     return candidates
 
 
+def _download_logo(url: str, content_types: set[str]) -> bytes | None:
+    request_obj = Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    try:
+        with urlopen(request_obj, timeout=LOGO_DOWNLOAD_TIMEOUT_SECONDS) as response:
+            if response.headers.get_content_type() not in content_types:
+                return None
+            payload = response.read(MAX_REMOTE_LOGO_BYTES + 1)
+    except (HTTPException, OSError, RuntimeError, ValueError):
+        return None
+    return payload if payload and len(payload) <= MAX_REMOTE_LOGO_BYTES else None
+
+
 def fetch_remote_logo_bytes(ticker: str, domain: str | None = None) -> bytes | None:
     providers = [
-        f"https://eodhd.com/img/logos/US/{provider_ticker}.png"
+        f"https://eodhd.com/img/logos/US/{quote(provider_ticker, safe='')}.png"
         for provider_ticker in build_logo_provider_ticker_candidates(ticker)
     ]
     if domain:
         providers.extend([
             f"https://www.google.com/s2/favicons?{urlencode({'sz': 128, 'domain_url': domain})}",
-            f"https://icon.horse/icon/{domain}",
+            f"https://icon.horse/icon/{quote(domain, safe='')}",
         ])
     for remote_url in providers:
-        request_obj = Request(remote_url, headers={"User-Agent": "Mozilla/5.0"})
-        try:
-            with urlopen(request_obj, timeout=20) as response:
-                content_type = response.headers.get_content_type()
-                if content_type not in {"image/png", "image/x-icon", "image/vnd.microsoft.icon"}:
-                    continue
-                return response.read()
-        except (HTTPError, URLError, TimeoutError, ValueError, Exception):
-            continue
+        payload = _download_logo(
+            remote_url, {"image/png", "image/x-icon", "image/vnd.microsoft.icon"}
+        )
+        if payload is not None:
+            return payload
     return None
 
 
@@ -535,16 +543,22 @@ def fetch_curated_logo_svg_bytes(ticker: str) -> bytes | None:
     source_url = CURATED_LOGO_SVG_URLS.get(normalize_ticker_input(ticker))
     if not source_url:
         return None
-    request_obj = Request(source_url, headers={"User-Agent": "Mozilla/5.0"})
+    payload = _download_logo(
+        source_url, {"image/svg+xml", "application/octet-stream", "text/plain"}
+    )
+    return payload if payload and b"<svg" in payload[:512] else None
+
+
+def _write_logo_atomically(path: Path, payload: bytes) -> None:
+    temporary_path = None
     try:
-        with urlopen(request_obj, timeout=20) as response:
-            content_type = response.headers.get_content_type()
-            if content_type not in {"image/svg+xml", "application/octet-stream", "text/plain"}:
-                return None
-            payload = response.read()
-    except (HTTPError, URLError, TimeoutError, ValueError, Exception):
-        return None
-    return payload if b"<svg" in payload[:512] else None
+        with NamedTemporaryFile(dir=path.parent, prefix=".logo-", delete=False) as stream:
+            temporary_path = Path(stream.name)
+            stream.write(payload)
+        os.replace(temporary_path, path)
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
 
 
 def refresh_logo_store(
@@ -561,7 +575,7 @@ def refresh_logo_store(
     curated_logo_bytes = fetch_curated_logo_svg_bytes(ticker)
     if curated_logo_bytes is not None:
         curated_path = LOGOS_STORE_DIR / f"{normalize_ticker_input(ticker)}.svg"
-        curated_path.write_bytes(curated_logo_bytes)
+        _write_logo_atomically(curated_path, curated_logo_bytes)
         return
 
     if not has_remote_market_access() and not has_remote_logo_access():
@@ -571,7 +585,7 @@ def refresh_logo_store(
     logo_bytes = fetch_remote_logo_bytes(ticker, domain)
     if logo_bytes is not None:
         png_path = LOGOS_STORE_DIR / f"{normalize_ticker_input(ticker)}.png"
-        png_path.write_bytes(logo_bytes)
+        _write_logo_atomically(png_path, logo_bytes)
 
 
 def fetch_and_store_logo(
@@ -728,7 +742,14 @@ def _build_recent_suggestion(symbol: str) -> dict[str, str]:
     }
 
 
-def _build_local_suggestion(symbol: str, *, query: str, seen: set[str]) -> dict[str, str] | None:
+def _build_local_suggestion(
+        symbol: str,
+        *,
+        query: str,
+        seen: set[str],
+        profiles: dict,
+        has_history: bool = False,
+) -> dict[str, str] | None:
     normalized_symbol = normalize_ticker_input(symbol)
     if not normalized_symbol:
         return None
@@ -736,14 +757,15 @@ def _build_local_suggestion(symbol: str, *, query: str, seen: set[str]) -> dict[
     if canonical_symbol in seen:
         return None
     known_company_name = resolve_known_ticker_company_name(normalized_symbol)
+    profile_record = profiles.get(normalized_symbol)
     if not (
-            history_store_path_for(normalized_symbol).exists()
-            or has_profile_record(normalized_symbol)
+            has_history
+            or history_store_path_for(normalized_symbol).exists()
+            or profile_record is not None
             or has_logo_asset(normalized_symbol)
             or known_company_name
     ):
         return None
-    profile_record = load_profile_record(normalized_symbol)
     display_symbol = display_search_symbol(normalized_symbol)
     record_company_name = str((profile_record or {}).get("company_name") or "").strip()
     company_name = (
@@ -773,8 +795,9 @@ def _build_local_suggestion(symbol: str, *, query: str, seen: set[str]) -> dict[
 def build_local_alias_search_items(query: str) -> list[dict[str, str]]:
     items: list[dict[str, str]] = []
     seen: set[str] = set()
+    profiles = load_profile_records_map()
     for symbol in ticker_search_aliases(query):
-        item = _build_local_suggestion(symbol, query=query, seen=seen)
+        item = _build_local_suggestion(symbol, query=query, seen=seen, profiles=profiles)
         if item is not None:
             items.append(item)
     return sorted(items, key=lambda search_item: search_result_sort_key(search_item, query))
@@ -783,10 +806,13 @@ def build_local_alias_search_items(query: str) -> list[dict[str, str]]:
 def build_local_search_items(query: str) -> list[dict[str, str]]:
     items: list[dict[str, str]] = []
     seen: set[str] = set()
+    profiles = load_profile_records_map()
     for symbol in list_local_tickers():
         if normalize_ticker_input(symbol) in seen or not history_store_path_for(symbol).exists():
             continue
-        item = _build_local_suggestion(symbol, query=query, seen=seen)
+        item = _build_local_suggestion(
+            symbol, query=query, seen=seen, profiles=profiles, has_history=True
+        )
         if item is None:
             continue
         items.append(item)

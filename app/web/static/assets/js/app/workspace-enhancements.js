@@ -1,4 +1,4 @@
-/* Code version: v1.0.0 */
+/* Code version: v1.0.1 */
 (() => {
     const create = (context) => {
         const {
@@ -31,8 +31,23 @@
         const initMobilePageBottomPadding = (...args) => context.initMobilePageBottomPadding(...args);
         const rememberCurrentViewUrl = (...args) => context.rememberCurrentViewUrl(...args);
         let activeWorkspaceSummaryMorphCleanup = null;
+        const cleanupWorkspaceSummaryMorph = () => {
+            activeWorkspaceSummaryMorphCleanup?.();
+            activeWorkspaceSummaryMorphCleanup = null;
+        };
+
         let activeWorkspaceModeLayoutCleanup = null;
+        const cleanupWorkspaceModeLayout = () => {
+            activeWorkspaceModeLayoutCleanup?.();
+            activeWorkspaceModeLayoutCleanup = null;
+        };
+
         let activeScrollableTableHeaderCleanup = null;
+        const cleanupScrollableTableHeader = () => {
+            activeScrollableTableHeaderCleanup?.();
+            activeScrollableTableHeaderCleanup = null;
+        };
+
 
         const getTickerFields = () => $$(".ticker-field");
         const getTickerInputs = () => getTickerFields().map((field) => field.querySelector("[data-ticker-input]")).filter(Boolean);
@@ -171,10 +186,7 @@
         };
 
         const attachWorkspaceSummaryMorph = () => {
-            if (typeof activeWorkspaceSummaryMorphCleanup === "function") {
-                activeWorkspaceSummaryMorphCleanup();
-                activeWorkspaceSummaryMorphCleanup = null;
-            }
+            cleanupWorkspaceSummaryMorph();
             const summaryShells = Array.from(document.querySelectorAll(".workspace-mobile-summary-shell[data-mobile-summary-fixed]"));
             const sidebar = document.getElementById("app_sidebar");
             if (!summaryShells.length || !(sidebar instanceof HTMLElement)) return;
@@ -185,6 +197,8 @@
                 .map((shell) => shell.querySelector(":scope > .workspace-summary-card"))
                 .filter((card) => card instanceof HTMLElement);
             if (!summaryCards.length) return;
+            // The computed style object tracks changes to the responsive sidebar.
+            const sidebarStyles = window.getComputedStyle(sidebar);
 
             const clearMorph = () => {
                 summaryCards.forEach((card) => {
@@ -202,14 +216,13 @@
                     return;
                 }
                 const sidebarRect = sidebar.getBoundingClientRect();
-                const sidebarStyles = window.getComputedStyle(sidebar);
                 const targetLeft = Number.parseFloat(sidebarStyles.left || "") || sidebarRect.left;
                 const targetTop = Number.parseFloat(sidebarStyles.top || "") || sidebarRect.top;
                 const targetBottom = Number.parseFloat(sidebarStyles.bottom || "") || 0;
                 const targetWidth = sidebarRect.width > 0 ? sidebarRect.width : Math.max(1, window.innerWidth - (targetLeft * 2));
                 const targetHeight = Math.max(1, window.innerHeight - targetTop - targetBottom);
-                summaryCards.forEach((card) => {
-                    const summaryRect = card.getBoundingClientRect();
+                const summaryGeometry = summaryCards.map((card) => [card, card.getBoundingClientRect()]);
+                summaryGeometry.forEach(([card, summaryRect]) => {
                     if (!(summaryRect.width > 0) || !(summaryRect.height > 0)) {
                         card.style.removeProperty("--workspace-summary-morph-translate-x");
                         card.style.removeProperty("--workspace-summary-morph-translate-y");
@@ -217,10 +230,10 @@
                         card.style.removeProperty("--workspace-summary-morph-scale-y");
                         return;
                     }
-                    card.style.setProperty("--workspace-summary-morph-translate-x", `${targetLeft - summaryRect.left}px`);
-                    card.style.setProperty("--workspace-summary-morph-translate-y", `${targetTop - summaryRect.top}px`);
-                    card.style.setProperty("--workspace-summary-morph-scale-x", `${targetWidth / summaryRect.width}`);
-                    card.style.setProperty("--workspace-summary-morph-scale-y", `${targetHeight / summaryRect.height}`);
+                    setInlineStyleIfChanged(card, "--workspace-summary-morph-translate-x", `${targetLeft - summaryRect.left}px`);
+                    setInlineStyleIfChanged(card, "--workspace-summary-morph-translate-y", `${targetTop - summaryRect.top}px`);
+                    setInlineStyleIfChanged(card, "--workspace-summary-morph-scale-x", `${targetWidth / summaryRect.width}`);
+                    setInlineStyleIfChanged(card, "--workspace-summary-morph-scale-y", `${targetHeight / summaryRect.height}`);
                 });
             };
 
@@ -260,10 +273,7 @@
         };
 
         const attachWorkspaceModeLayout = () => {
-            if (typeof activeWorkspaceModeLayoutCleanup === "function") {
-                activeWorkspaceModeLayoutCleanup();
-                activeWorkspaceModeLayoutCleanup = null;
-            }
+            cleanupWorkspaceModeLayout();
             const sidebar = document.getElementById("app_sidebar");
             const layout = document.querySelector(".workspace-mode-layout");
             const resultsStack = document.querySelector(".workspace-mode-results-stack");
@@ -334,10 +344,7 @@
         };
 
         const attachScrollableDataTableHeaderMeasurements = () => {
-            if (typeof activeScrollableTableHeaderCleanup === "function") {
-                activeScrollableTableHeaderCleanup();
-                activeScrollableTableHeaderCleanup = null;
-            }
+            cleanupScrollableTableHeader();
             if (window.WORTHWARD_TABLES?.attachAll) {
                 activeScrollableTableHeaderCleanup = window.WORTHWARD_TABLES.attachAll(
                     document.getElementById("workspace_panel") || document,
@@ -410,9 +417,7 @@
                     widths,
                 };
             };
-            const syncOverlayColumnWidths = (overlayHeader, bodyTable, trailingTrackWidth) => {
-                if (!(overlayHeader instanceof HTMLTableElement) || !(bodyTable instanceof HTMLTableElement)) return;
-                const bodyColumnMetrics = getBodyColumnMetrics(bodyTable);
+            const syncOverlayColumnWidths = (overlayHeader, bodyColumnMetrics, trailingTrackWidth) => {
                 const columnWidths = bodyColumnMetrics?.widths || [];
                 if (!columnWidths.length) return;
                 Array.from(overlayHeader.children).forEach((child) => {
@@ -424,53 +429,49 @@
                 columnWidths[lastIndex] = Math.max(1, columnWidths[lastIndex] + trailingTrackWidth);
                 Array.from(overlayHeader.rows).forEach((row) => {
                     Array.from(row.cells).forEach((cell, index) => {
-                        if (index >= columnWidths.length) return;
-                        cell.style.width = `${columnWidths[index] || 1}px`;
+                        if (index < columnWidths.length) {
+                            setInlineStyleIfChanged(cell, "width", `${columnWidths[index] || 1}px`);
+                        }
                     });
                 });
             };
-            const syncShell = (shell) => {
+            const measureShell = (shell) => {
                 observeShell(shell);
                 const overlayHeader = getOverlayHeader(shell);
-                if (!(overlayHeader instanceof HTMLElement)) {
+                if (!(overlayHeader instanceof HTMLElement)) return {shell};
+
+                observeHeader(overlayHeader);
+                const headerHeight = overlayHeader.getBoundingClientRect().height;
+                const scrollContainer = getScrollContainer(shell);
+                if (!(scrollContainer instanceof HTMLElement)) return {shell, overlayHeader, headerHeight};
+
+                observeScrollContainer(scrollContainer);
+                const bodyTable = getBodyTable(scrollContainer);
+                const bodyColumnMetrics = getBodyColumnMetrics(bodyTable);
+                if (bodyTable instanceof HTMLTableElement) observeBodyTable(bodyTable);
+                const trailingTrackWidth = bodyColumnMetrics?.lastCellRight > 0
+                    ? Math.max(0, shell.getBoundingClientRect().right - bodyColumnMetrics.lastCellRight)
+                    : Math.max(0, scrollContainer.offsetWidth - scrollContainer.clientWidth);
+                return {shell, overlayHeader, headerHeight, bodyColumnMetrics, trailingTrackWidth};
+            };
+            const syncShell = ({shell, overlayHeader, headerHeight, bodyColumnMetrics, trailingTrackWidth}) => {
+                if (!overlayHeader) {
                     shell.style.removeProperty(headerHeightProperty);
                     shell.style.removeProperty(scrollbarWidthProperty);
                     shell.style.removeProperty(overlayBorderCompensationProperty);
                     return;
                 }
-                observeHeader(overlayHeader);
-                const scrollContainer = getScrollContainer(shell);
-                const bodyTable = getBodyTable(scrollContainer);
-                if (scrollContainer instanceof HTMLElement) {
-                    observeScrollContainer(scrollContainer);
-                    const scrollbarWidth = Math.max(0, scrollContainer.offsetWidth - scrollContainer.clientWidth);
-                    let trailingTrackWidth = scrollbarWidth;
-                    if (bodyTable instanceof HTMLTableElement) {
-                        const bodyColumnMetrics = getBodyColumnMetrics(bodyTable);
-                        if (bodyColumnMetrics && bodyColumnMetrics.lastCellRight > 0) {
-                            trailingTrackWidth = Math.max(
-                                0,
-                                shell.getBoundingClientRect().right - bodyColumnMetrics.lastCellRight
-                            );
-                        }
-                    }
-                    shell.style.setProperty(scrollbarWidthProperty, `${trailingTrackWidth}px`);
-                    shell.style.setProperty(
-                        overlayBorderCompensationProperty,
-                        `${trailingTrackWidth > 0 ? 1 : 0}px`
-                    );
-                    if (bodyTable instanceof HTMLTableElement) {
-                        observeBodyTable(bodyTable);
-                        syncOverlayColumnWidths(overlayHeader, bodyTable, trailingTrackWidth);
-                    }
+                if (trailingTrackWidth !== undefined) {
+                    setInlineStyleIfChanged(shell, scrollbarWidthProperty, `${trailingTrackWidth}px`);
+                    setInlineStyleIfChanged(shell, overlayBorderCompensationProperty, trailingTrackWidth > 0 ? "1px" : "0px");
+                    syncOverlayColumnWidths(overlayHeader, bodyColumnMetrics, trailingTrackWidth);
                 }
-                const headerHeight = overlayHeader.getBoundingClientRect().height;
                 if (headerHeight > 0) {
-                    shell.style.setProperty(headerHeightProperty, `${roundUpToDevicePixel(headerHeight)}px`);
+                    setInlineStyleIfChanged(shell, headerHeightProperty, `${roundUpToDevicePixel(headerHeight)}px`);
                 }
             };
             const syncAll = () => {
-                getCurrentShells().forEach(syncShell);
+                getCurrentShells().map(measureShell).forEach(syncShell);
             };
             const scheduleSync = () => {
                 if (frameId) window.cancelAnimationFrame(frameId);
@@ -536,12 +537,14 @@
                 clearOptimisticNavigationSkeleton,
                 fetchJsonCached,
                 progressiveResourceCache,
+                syncTickerInputDecoration: (input) => context.syncTickerInputDecoration?.(input),
             });
         };
 
         window.addEventListener("worthward:settings-bootstrap-ready", initializeSettingsWorkspace);
 
         const initializeWorkspaceEnhancements = () => {
+            document.body.classList.toggle("is-settings-view", state.currentView === "settings");
             initMobilePageBottomPadding();
             attachNoticeHandlers();
             attachTradeDetailTabs();
@@ -565,9 +568,9 @@
 
 
         return Object.freeze({
-            activeScrollableTableHeaderCleanup,
-            activeWorkspaceModeLayoutCleanup,
-            activeWorkspaceSummaryMorphCleanup,
+            cleanupScrollableTableHeader,
+            cleanupWorkspaceModeLayout,
+            cleanupWorkspaceSummaryMorph,
             areAllFilledTickersUs,
             attachNoticeHandlers,
             attachScrollableDataTableHeaderMeasurements,

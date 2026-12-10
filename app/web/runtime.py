@@ -1,6 +1,6 @@
 """Shared web-runtime facade and explicit route-handler schema.
 
-Code version: v1.10.0
+Code version: v1.10.1
 - Added: Private Portfolio lot assignments for the Investment workspace.
 - Added: Saved broker realized P&L display preference for Investment.
 - Added: Independent HSBC credit-card handlers in the explicit runtime schema.
@@ -299,6 +299,7 @@ from app.infrastructure.storage import (
     list_historical_tickers,
     load_investment_store_payload,
     load_profile_record,
+    load_profile_records_map,
     market_ticker_store_aliases,
     market_store_file_lock,
     materialize_investment_source_artifacts,
@@ -748,6 +749,7 @@ _LATE_BOUND_RUNTIME_CALLABLES = frozenset(
         "load_longbridge_account_balances",
         "load_longbridge_stock_positions",
         "load_profile_record",
+        "load_profile_records_map",
         "nyse_market_session_state",
         "nyse_recent_trading_days",
         "parse_investment_payload",

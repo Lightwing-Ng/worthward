@@ -1,7 +1,7 @@
 """
 Market data retrieval services.
 
-Code version: v0.28.0
+Code version: v0.28.1
 
 - Fixed: Longbridge selects the session at receipt, validates timed quotes, and follows early closes.
 - Fixed: Overnight Longbridge quotes must carry a timestamp in the active trading session.
@@ -16,10 +16,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from datetime import date, datetime
-import io
 import logging
 import math
-import contextlib
 import re
 from time import monotonic, sleep
 from pathlib import Path
@@ -45,6 +43,7 @@ from app.infrastructure.runtime_network import (
     sanitize_network_diagnostic,
 )
 from app.infrastructure.longbridge_cli import get_longbridge_cli_auth_status, run_longbridge_cli_json
+from app.infrastructure.yfinance_diagnostics import capture_yfinance_diagnostics
 from app.infrastructure.yahoo_chart import download_yahoo_chart_daily_history, download_yahoo_chart_history
 from app.infrastructure.broker_market_data import (
     HONG_KONG_TIMEZONE,
@@ -77,7 +76,6 @@ from app.services.market.date_constraints import (
 
 DOWNLOAD_RETRY_ATTEMPTS = 3
 DOWNLOAD_RETRY_DELAYS_SECONDS = (0.0, 0.35, 0.8)
-YFINANCE_DOWNLOAD_LOCK = Lock()
 YFINANCE_RATE_LIMIT_LOCK = Lock()
 YFINANCE_RATE_LIMIT_BASE_COOLDOWN_SECONDS = 300.0
 YFINANCE_RATE_LIMIT_MAX_COOLDOWN_SECONDS = 1_800.0
@@ -107,7 +105,6 @@ COMPARE_OVERNIGHT_COMPANION_SYMBOLS = {
     "000660.KS": "SKHY",
 }
 LOGGER = logging.getLogger(__name__)
-YFINANCE_LOGGER = logging.getLogger("yfinance")
 class YfinanceDownloadError(ValueError):
     """Raised when Yahoo market history is unavailable, including terminal fallback failures."""
 
@@ -283,57 +280,46 @@ def _download_daily_history_with_yfinance(
         lookup_ticker = [yfinance_lookup_symbol(value) for value in ticker]
     else:
         lookup_ticker = yfinance_lookup_symbol(ticker)
-    with YFINANCE_DOWNLOAD_LOCK:
-        stderr_buffer = io.StringIO()
-        stdout_buffer = io.StringIO()
-        log_buffer = io.StringIO()
-        diagnostic_handler = logging.StreamHandler(log_buffer)
-        diagnostic_handler.setLevel(logging.ERROR)
-        YFINANCE_LOGGER.addHandler(diagnostic_handler)
+    with capture_yfinance_diagnostics() as diagnostics:
         try:
-            with contextlib.redirect_stderr(stderr_buffer), contextlib.redirect_stdout(stdout_buffer):
-                try:
-                    dataset = yf.download(
-                        tickers=lookup_ticker,
-                        start=start,
-                        end=end,
-                        period=period,
-                        interval=interval,
-                        actions=normalize_market_interval(interval) == "1d",
-                        auto_adjust=False,
-                        prepost=prepost,
-                        progress=False,
-                        multi_level_index=False,
-                        threads=False,
-                        timeout=12,
-                        session=get_yfinance_session(),
-                    )
-                except Exception as exc:
-                    detail = _yfinance_failure_detail(
-                        stderr_value=stderr_buffer.getvalue(),
-                        stdout_value=stdout_buffer.getvalue(),
-                        log_value=log_buffer.getvalue(),
-                        exception=exc,
-                    )
-                    error = YfinanceDownloadError(
-                        f"yfinance request for {lookup_ticker} failed: {detail}"
-                    )
-                    if _is_yfinance_rate_limit_error(error):
-                        cooldown_seconds = _activate_yfinance_rate_limit_cooldown()
-                        error = YfinanceDownloadError(
-                            f"{error} Yahoo requests are paused for at least "
-                            f"{math.ceil(cooldown_seconds)} seconds."
-                        )
-                    raise error from exc
-        finally:
-            YFINANCE_LOGGER.removeHandler(diagnostic_handler)
-            diagnostic_handler.close()
+            dataset = yf.download(
+                tickers=lookup_ticker,
+                start=start,
+                end=end,
+                period=period,
+                interval=interval,
+                actions=normalize_market_interval(interval) == "1d",
+                auto_adjust=False,
+                prepost=prepost,
+                progress=False,
+                multi_level_index=False,
+                threads=False,
+                timeout=12,
+                session=get_yfinance_session(),
+            )
+        except Exception as exc:
+            detail = _yfinance_failure_detail(
+                stderr_value=diagnostics.stderr.getvalue(),
+                stdout_value=diagnostics.stdout.getvalue(),
+                log_value=diagnostics.logs.getvalue(),
+                exception=exc,
+            )
+            error = YfinanceDownloadError(
+                f"yfinance request for {lookup_ticker} failed: {detail}"
+            )
+            if _is_yfinance_rate_limit_error(error):
+                cooldown_seconds = _activate_yfinance_rate_limit_cooldown()
+                error = YfinanceDownloadError(
+                    f"{error} Yahoo requests are paused for at least "
+                    f"{math.ceil(cooldown_seconds)} seconds."
+                )
+            raise error from exc
 
         if dataset is None or dataset.empty:
             detail = _yfinance_failure_detail(
-                stderr_value=stderr_buffer.getvalue(),
-                stdout_value=stdout_buffer.getvalue(),
-                log_value=log_buffer.getvalue(),
+                stderr_value=diagnostics.stderr.getvalue(),
+                stdout_value=diagnostics.stdout.getvalue(),
+                log_value=diagnostics.logs.getvalue(),
             )
             error = YfinanceDownloadError(
                 f"yfinance returned no data for {lookup_ticker}: {detail}"

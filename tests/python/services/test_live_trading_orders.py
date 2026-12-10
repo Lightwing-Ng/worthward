@@ -1,7 +1,7 @@
 """
 Tests for Longbridge live trading order flows.
 
-Code version: v0.3.4
+Code version: v0.3.5
 """
 
 from __future__ import annotations
@@ -17,7 +17,10 @@ from app.core.live_trading_security import authorize_live_trading_api_request
 from app.services.investment.live_trading import (
     LiveOrderResult,
     load_longbridge_account_balances,
+    load_longbridge_account_label,
     load_longbridge_stock_positions,
+    parse_submitted_price,
+    parse_submitted_quantity,
     submit_longbridge_limit_order,
 )
 
@@ -89,6 +92,23 @@ class LongbridgeLiveTradingServiceTests(unittest.TestCase):
             longbridge_app_secret="demo-app-secret",
             longbridge_access_token="demo-access-token",
         )
+
+    def test_positive_order_fields_reject_non_finite_values(self) -> None:
+        for parser in (parse_submitted_quantity, parse_submitted_price):
+            for value in ("Infinity", "-Infinity", "NaN", Decimal("sNaN"), float("inf")):
+                with self.subTest(parser=parser.__name__, value=value):
+                    with self.assertRaisesRegex(ValueError, "must be a valid positive number"):
+                        parser(value)
+            self.assertEqual(parser("12.50"), Decimal("12.50"))
+
+    def test_account_label_uses_cli_oauth_without_legacy_credentials(self) -> None:
+        settings = BrokerSettings(longbridge_auth_mode="cli_oauth")
+        with patch(
+            "app.services.investment.live_trading.run_longbridge_cli_json",
+            return_value=[{"currency": "HKD"}],
+        ) as request:
+            self.assertEqual(load_longbridge_account_label(settings), "Integrated A/C (HKD)")
+        request.assert_called_once_with(settings, ["assets", "--format", "json"], timeout_seconds=20)
 
     def test_submit_longbridge_limit_order_matches_buy_example_from_docs(self) -> None:
         with patch(

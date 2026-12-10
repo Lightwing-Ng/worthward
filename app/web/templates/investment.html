@@ -1,4 +1,4 @@
-{# Code version: v1.90.13
+{# Code version: v1.90.14
    Fixed: Loads ticker row visibility during expansion.
    Changed: Loads the Holdings detail toolbar collapse action.
    Changed: Align the HSBC sync preview status with the import steps.
@@ -77,7 +77,14 @@
                                     {"id": "investment_view_holdings", "value": "holdings", "label": "Holdings"},
                                     {"id": "investment_view_metrics", "value": "metrics", "label": "Metrics"},
                                 ],
-                                'id="investment_view_segmented" data-active="holdings" data-option-count="2" data-segmented-pill="measured" data-segmented-owner="adapter" data-segmented-overflow-mode="peek"',
+                                {
+                                    "id": "investment_view_segmented",
+                                    "data-active": "holdings",
+                                    "data-option-count": "2",
+                                    "data-segmented-pill": "measured",
+                                    "data-segmented-owner": "adapter",
+                                    "data-segmented-overflow-mode": "peek",
+                                },
                                 true,
                                 'investment-view-segmented-frame'
                             ) }}
@@ -506,7 +513,13 @@
                                             {"id": "hsbc_import_mode_paste", "value": "paste", "label": "Copy/paste"},
                                             {"id": "hsbc_import_mode_statement_pdf", "value": "statement_pdf", "label": "Statements"},
                                         ],
-                                        'id="investment_import_hsbc_mode" data-active="paste" data-option-count="2" data-segmented-pill="measured" aria-labelledby="investment_import_hsbc_mode_label"'
+                                        {
+                                            "id": "investment_import_hsbc_mode",
+                                            "data-active": "paste",
+                                            "data-option-count": "2",
+                                            "data-segmented-pill": "measured",
+                                            "aria-labelledby": "investment_import_hsbc_mode_label",
+                                        }
                                     ) }}
                                 </div>
                                 <div data-hsbc-import-mode-panel="paste">
@@ -812,5 +825,5 @@
 {% block page_scripts %}
     <script id="investment_portfolio_lot_assignments" type="application/json">{{ investment_portfolio_lot_assignments|default({})|tojson }}</script>
     <script src="{{ url_for('static', filename='assets/js/chart.js', v=version ~ '-chart-v0.14.1') }}"></script>
-    <script type="module" src="{{ url_for('static', filename='assets/js/investment.js', v=version ~ '-investment-v2.181.10') }}"></script>
+    <script type="module" src="{{ url_for('static', filename='assets/js/investment.js', v=version ~ '-investment-v2.181.11') }}"></script>
 {% endblock %}

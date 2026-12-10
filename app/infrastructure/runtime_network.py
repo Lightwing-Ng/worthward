@@ -1,12 +1,13 @@
 """
 Runtime network bootstrap helpers.
 
-Code version: v0.7.2
+Code version: v0.7.3
 """
 
 from __future__ import annotations
 
 import atexit
+import hashlib
 import logging
 import os
 from pathlib import Path
@@ -46,7 +47,7 @@ _YFINANCE_SESSION: curl_requests.Session | None = None
 _YFINANCE_ENTERPRISE_CA_PATH: Path | None = None
 _SCOPED_NETWORK_OPENER: OpenerDirector | None = None
 _CA_BUNDLE_DIRECTORY: Path | None = None
-_MACOS_SYSTEM_CA_LOCK = RLock()
+_CA_BUNDLE_LOCK = RLock()
 _MACOS_SYSTEM_CA_DETECTION_ATTEMPTED = False
 _MACOS_SYSTEM_CA_PEM: Path | None = None
 
@@ -77,13 +78,12 @@ def sanitize_network_diagnostic(
 
 def detect_macos_system_ca_pem() -> Path | None:
     """Export the macOS system keychains once for scoped Yahoo TLS trust."""
-    global _CA_BUNDLE_DIRECTORY
     global _MACOS_SYSTEM_CA_DETECTION_ATTEMPTED, _MACOS_SYSTEM_CA_PEM
 
     if sys.platform != "darwin":
         return None
 
-    with _MACOS_SYSTEM_CA_LOCK:
+    with _CA_BUNDLE_LOCK:
         if _MACOS_SYSTEM_CA_DETECTION_ATTEMPTED:
             return _MACOS_SYSTEM_CA_PEM
         _MACOS_SYSTEM_CA_DETECTION_ATTEMPTED = True
@@ -99,18 +99,14 @@ def detect_macos_system_ca_pem() -> Path | None:
                     ["security", "find-certificate", "-a", "-p", keychain],
                     check=True,
                     capture_output=True,
+                    timeout=15,
                 )
                 pem_outputs.append(completed.stdout)
             combined_pem = b"".join(
                 output.rstrip(b"\n") + b"\n"
                 for output in pem_outputs
             )
-            if _CA_BUNDLE_DIRECTORY is None:
-                _CA_BUNDLE_DIRECTORY = Path(
-                    tempfile.mkdtemp(prefix="worthward-yahoo-ca-")
-                )
-            detected_path = _CA_BUNDLE_DIRECTORY / "macos-system-keychains.pem"
-            detected_path.write_bytes(combined_pem)
+            detected_path = _write_ca_bundle("macos-system-keychains.pem", combined_pem)
         except (OSError, subprocess.SubprocessError) as exc:
             logging.warning(
                 "Unable to auto-detect macOS system CA certificates: %s",
@@ -150,10 +146,29 @@ def resolve_yahoo_enterprise_ca_path(
     return path.resolve()
 
 
-def build_yahoo_ca_bundle(enterprise_ca_path: Path) -> Path:
-    """Combine certifi's public roots with the configured enterprise CA PEM."""
+def _write_ca_bundle(filename: str, payload: bytes) -> Path:
     global _CA_BUNDLE_DIRECTORY
 
+    with _CA_BUNDLE_LOCK:
+        if _CA_BUNDLE_DIRECTORY is None:
+            _CA_BUNDLE_DIRECTORY = Path(tempfile.mkdtemp(prefix="worthward-yahoo-ca-"))
+        destination = _CA_BUNDLE_DIRECTORY / filename
+        if destination.is_file():
+            return destination
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(dir=_CA_BUNDLE_DIRECTORY, delete=False) as handle:
+                temporary = Path(handle.name)
+                handle.write(payload)
+            os.replace(temporary, destination)
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
+        return destination
+
+
+def build_yahoo_ca_bundle(enterprise_ca_path: Path) -> Path:
+    """Combine certifi's public roots with the configured enterprise CA PEM."""
     try:
         enterprise_ca = enterprise_ca_path.read_bytes()
     except OSError as exc:
@@ -173,19 +188,21 @@ def build_yahoo_ca_bundle(enterprise_ca_path: Path) -> Path:
             f"Unable to read certifi CA bundle at {certifi_bundle}: {exc}."
         ) from exc
 
-    if _CA_BUNDLE_DIRECTORY is None:
-        _CA_BUNDLE_DIRECTORY = Path(tempfile.mkdtemp(prefix="worthward-yahoo-ca-"))
-    combined_bundle = _CA_BUNDLE_DIRECTORY / "certifi-plus-enterprise.pem"
     separator = b"" if public_ca.endswith(b"\n") else b"\n"
-    combined_bundle.write_bytes(public_ca + separator + enterprise_ca.lstrip())
-    return combined_bundle
+    combined = public_ca + separator + enterprise_ca.lstrip()
+    digest = hashlib.sha256(combined).hexdigest()
+    try:
+        return _write_ca_bundle(f"certifi-plus-enterprise-{digest}.pem", combined)
+    except OSError as exc:
+        raise YahooTLSConfigurationError("Unable to publish the Yahoo CA bundle.") from exc
 
 
 def _remove_ca_bundle_directory() -> None:
     global _CA_BUNDLE_DIRECTORY
-    if _CA_BUNDLE_DIRECTORY is not None:
-        shutil.rmtree(_CA_BUNDLE_DIRECTORY, ignore_errors=True)
-        _CA_BUNDLE_DIRECTORY = None
+    with _CA_BUNDLE_LOCK:
+        if _CA_BUNDLE_DIRECTORY is not None:
+            shutil.rmtree(_CA_BUNDLE_DIRECTORY, ignore_errors=True)
+            _CA_BUNDLE_DIRECTORY = None
 
 
 atexit.register(_remove_ca_bundle_directory)
@@ -216,18 +233,17 @@ def configure_yfinance_for_proxy(
     global _SCOPED_NETWORK_OPENER
     global _YFINANCE_ENTERPRISE_CA_PATH, _YFINANCE_SESSION
 
-    enterprise_ca_path = resolve_yahoo_enterprise_ca_path(configured_ca_pem)
-    verify: bool | str = True
-    if enterprise_ca_path is not None:
-        verify = str(build_yahoo_ca_bundle(enterprise_ca_path))
-
     with _SESSION_LOCK:
-        previous_session = _YFINANCE_SESSION
+        enterprise_ca_path = resolve_yahoo_enterprise_ca_path(configured_ca_pem)
+        verify: bool | str = True
+        if enterprise_ca_path is not None:
+            verify = str(build_yahoo_ca_bundle(enterprise_ca_path))
+        opener = _build_scoped_network_opener(verify)
+        # A caller may still hold the old session. Its curl handles are released
+        # when those references expire.
         _YFINANCE_SESSION = curl_requests.Session(verify=verify)
-        _SCOPED_NETWORK_OPENER = _build_scoped_network_opener(verify)
+        _SCOPED_NETWORK_OPENER = opener
         _YFINANCE_ENTERPRISE_CA_PATH = enterprise_ca_path
-        if previous_session is not None:
-            previous_session.close()
         return _YFINANCE_SESSION
 
 

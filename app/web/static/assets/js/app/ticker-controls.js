@@ -1,4 +1,4 @@
-/* Code version: v1.2.2 */
+/* Code version: v1.2.3 */
 (() => {
     const create = (context) => {
         const {
@@ -1883,7 +1883,7 @@
     							<span class="ticker-logo-placeholder"></span>
     							<img class="ticker-input-logo" alt="" hidden>
     						</span>
-    						<input id="ticker_${index}" name="ticker" data-ticker-input class="text-input-control" value="${value}" placeholder="e.g. NVDA" autocomplete="off" autocapitalize="characters" spellcheck="false" inputmode="latin" title="Use a valid ticker such as MSFT, GOOGL, NVDA, AMZN, MU, AMD, or META.">
+                            <input id="ticker_${index}" name="ticker" data-ticker-input class="text-input-control" placeholder="e.g. NVDA" autocomplete="off" autocapitalize="characters" spellcheck="false" inputmode="latin" title="Use a valid ticker such as MSFT, GOOGL, NVDA, AMZN, MU, AMD, or META.">
     						<button type="button" class="ticker-clear" aria-label="Clear ticker"><span class="icon icon-remove-muted" aria-hidden="true"></span></button>
     					</div>
     					<div class="field-tooltip field-tooltip-duplicate" hidden>This ticker is already used. Choose a different one.</div>
@@ -1893,7 +1893,7 @@
     				${isPortfolioView ? `
     				<div class="portfolio-weight-field">
     					<div class="portfolio-weight-row">
-    						<input id="weight_${index}" name="weight" class="portfolio-weight-input" type="number" inputmode="numeric" min="0" max="100" step="1" value="0" placeholder="${labels.portfolio_weight}" aria-label="${labels.portfolio_weight}">
+                            <input id="weight_${index}" name="weight" class="portfolio-weight-input" type="number" inputmode="numeric" min="0" max="100" step="1" value="0">
     						<span class="portfolio-weight-unit">%</span>
     						<div class="portfolio-share-stepper" role="group" aria-label="Shares">
     							<button type="button" class="portfolio-share-stepper-button" data-share-step="-1" aria-label="Decrease shares">-</button>
@@ -1902,13 +1902,22 @@
     						</div>
     					</div>
     					<div class="portfolio-weight-slider-shell" aria-hidden="true">
-    						<input class="portfolio-weight-slider" type="range" min="0" max="100" step="1" value="0" aria-label="${labels.portfolio_weight}">
+                            <input class="portfolio-weight-slider" type="range" min="0" max="100" step="1" value="0" tabindex="-1">
     					</div>
     					<div class="portfolio-weight-tooltip field-tooltip" hidden></div>
     				</div>` : ""}
     				<button type="button" class="ticker-remove" aria-label="Remove ticker"><span class="icon icon-remove-muted" aria-hidden="true"></span></button>
     			</div>
     		`;
+            const input = field.querySelector("[data-ticker-input]");
+            input.defaultValue = String(value ?? "");
+            if (isPortfolioView) {
+                const weightLabel = String(labels.portfolio_weight ?? "");
+                const weightInput = field.querySelector(".portfolio-weight-input");
+                weightInput.placeholder = weightLabel;
+                weightInput.setAttribute("aria-label", weightLabel);
+                field.querySelector(".portfolio-weight-slider").setAttribute("aria-label", weightLabel);
+            }
             container.appendChild(field);
             reindexTickerFields();
             if (isPortfolioView) {
@@ -1917,7 +1926,6 @@
             attachRemoveHandlers();
             attachTickerClearHandlers();
             attachPortfolioWeightHandlers();
-            const input = field.querySelector("[data-ticker-input]");
             setupAutocomplete(input);
             validateAllTickerInputs();
             syncPortfolioWeightDisabledState();

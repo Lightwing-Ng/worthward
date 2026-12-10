@@ -1,7 +1,7 @@
 /**
  * Funding and broker-benefit metric calculations.
  *
- * Code version: v1.7.4
+ * Code version: v1.7.5
  * - Fixed: Overview aligns date-only realized rewards with intraday valuation.
  * - Added: Overview can request transaction-level realized amounts with Holdings metrics.
  * - Fixed: Uses the current Investment data-utils cache version.
@@ -24,7 +24,7 @@
 import {
     isInvestmentRealizedPnlUnavailable,
     isInvestmentUnrealizedPnlUnavailable,
-} from '../data-utils.js?v=investment-data-utils-v1.127.4';
+} from '../data-utils.js?v=investment-data-utils-v1.127.5';
 
 const BROKER_REWARD_LABELS = {
     coupons: 'Coupons',
@@ -1095,18 +1095,21 @@ function formatInvestmentMetricTooltipRowLabel(entry) {
         return description || String(entry.txn?.description || '').replace(/\s+/g, ' ').trim() || 'Ledger row';
     }
 
+const investmentMetricLedgerMaps = new WeakMap();
+
+function getMetricLedgerEntryMap(transactions) {
+        if (!Array.isArray(transactions)) return new Map();
+        const cached = investmentMetricLedgerMaps.get(transactions);
+        if (cached) return cached;
+        const entries = runtime.sortInvestmentTransactionsForReplay(transactions)
+            .map((txn, index) => [index + 1, {date: String(txn?.date || ''), txn}]);
+        const entryMap = new Map(entries);
+        investmentMetricLedgerMaps.set(transactions, entryMap);
+        return entryMap;
+    }
+
 function renderMetricValueWithTooltip(metric, { keyPrefix = '' } = {}) {
-        const sortedLedgerEntries = Array.isArray(window.WORTHWARD_INVESTMENT_DATA?.transactions)
-            ? runtime.sortInvestmentTransactionsForReplay(
-                window.WORTHWARD_INVESTMENT_DATA.transactions,
-            )
-                .map((txn, index) => ({
-                    ledgerNo: index + 1,
-                    date: String(txn?.date || ''),
-                    txn,
-                }))
-            : [];
-        const ledgerEntryMap = new Map(sortedLedgerEntries.map((entry) => [entry.ledgerNo, entry]));
+        const ledgerEntryMap = getMetricLedgerEntryMap(window.WORTHWARD_INVESTMENT_DATA?.transactions);
         const formatTooltipLedgerDate = (rawDate) => {
             const dateParts = runtime.parseInvestmentDateParts(rawDate);
             if (!dateParts) return '';

@@ -1,16 +1,96 @@
 """Build the pages settings web-runtime context.
 
-Code version: v0.5.0
+Code version: v0.5.1
 """
 
 from __future__ import annotations
 
 from dataclasses import replace
+from io import BytesIO
+from xml.etree.ElementTree import ParseError
+from zipfile import BadZipFile, ZipFile
+
+from openpyxl import load_workbook
+from openpyxl.utils.exceptions import InvalidFileException
+
+from app.infrastructure.longbridge_cli import validate_longbridge_cli_home
+
+
+_LANGUAGE_XLSX_MAX_BYTES = 4 * 1024 * 1024
+_LANGUAGE_XLSX_MAX_EXPANDED_BYTES = 32 * 1024 * 1024
+_LANGUAGE_XLSX_MAX_ENTRIES = 512
+_LANGUAGE_XLSX_MAX_ROWS = 10_000
+
+
+def _validate_language_archive(stream: BytesIO) -> None:
+    if stream.getbuffer().nbytes > _LANGUAGE_XLSX_MAX_BYTES:
+        raise ValueError("The language spreadsheet exceeds the 4 MiB upload limit.")
+    try:
+        with ZipFile(stream) as archive:
+            entries = archive.infolist()
+            names = {entry.filename for entry in entries}
+            if len(entries) > _LANGUAGE_XLSX_MAX_ENTRIES or len(names) != len(entries):
+                raise ValueError("The language spreadsheet has an invalid archive entry list.")
+            if not {"[Content_Types].xml", "xl/workbook.xml"} <= names:
+                raise ValueError("The language spreadsheet is missing workbook components.")
+            if sum(entry.file_size for entry in entries) > _LANGUAGE_XLSX_MAX_EXPANDED_BYTES:
+                raise ValueError("The language spreadsheet exceeds the safe expanded size limit.")
+            for entry in entries:
+                name = entry.filename.replace("\\", "/")
+                if name.startswith("/") or ".." in name.split("/") or entry.flag_bits & 1:
+                    raise ValueError("The language spreadsheet has an unsafe archive entry.")
+                if entry.file_size > 1024 * 1024 and entry.file_size > 200 * max(
+                    entry.compress_size, 1
+                ):
+                    raise ValueError("The language spreadsheet has a suspicious compression ratio.")
+    except BadZipFile as exc:
+        raise ValueError("The language spreadsheet is not a readable XLSX file.") from exc
+    stream.seek(0)
+
+
+def _language_rows_from_xlsx_bytes(payload: bytes) -> list[dict[str, str]]:
+    with BytesIO(payload) as stream:
+        _validate_language_archive(stream)
+        try:
+            workbook = load_workbook(filename=stream, read_only=True, data_only=True, keep_links=False)
+            try:
+                worksheet = workbook.active
+                if worksheet is None or not hasattr(worksheet, "iter_rows"):
+                    raise ValueError("The language spreadsheet needs an active worksheet.")
+                worksheet.reset_dimensions()
+                headers = next(
+                    worksheet.iter_rows(min_row=1, max_row=1, max_col=4, values_only=True), ()
+                )
+                columns = {str(value or "").strip(): index for index, value in enumerate(headers)}
+                english_column = columns.get("English", 1)
+                traditional_column = columns.get("繁體中文（香港）", 2)
+                simplified_column = columns.get(
+                    "简体中文(中国大陆)", columns.get("简体中文（中国大陆）", 3)
+                )
+                rows: list[dict[str, str]] = []
+                values = worksheet.iter_rows(min_row=2, max_col=4, values_only=True)
+                for row_index, row in enumerate(values, start=1):
+                    if row_index > _LANGUAGE_XLSX_MAX_ROWS:
+                        raise ValueError("The language spreadsheet exceeds the 10,000-row limit.")
+                    english = str(row[english_column] or "").strip()
+                    if english:
+                        rows.append({
+                            "en": english,
+                            "zh_hant_hk": str(row[traditional_column] or "").strip(),
+                            "zh_hans_cn": str(row[simplified_column] or "").strip(),
+                        })
+            finally:
+                workbook.close()
+        except (BadZipFile, InvalidFileException, KeyError, ParseError) as exc:
+            raise ValueError("The language spreadsheet contains invalid workbook data.") from exc
+    if not rows:
+        raise ValueError(
+            "The uploaded spreadsheet does not contain any language mapping rows."
+        )
+    return rows
 
 
 def build_pages_settings_context(context: dict[str, object]) -> dict[str, object]:
-    BytesIO = context["BytesIO"]
-
     CODE_VERSION = context["CODE_VERSION"]
 
     HTML_LANG_BY_LANGUAGE = context["HTML_LANG_BY_LANGUAGE"]
@@ -112,8 +192,6 @@ def build_pages_settings_context(context: dict[str, object]) -> dict[str, object
     load_language_settings = context["load_language_settings"]
 
     load_smtp_settings = context["load_smtp_settings"]
-
-    load_workbook = context["load_workbook"]
 
     maintain_local_market_store = context["maintain_local_market_store"]
 
@@ -865,45 +943,6 @@ def build_pages_settings_context(context: dict[str, object]) -> dict[str, object
             )
         ]
 
-    def _language_rows_from_xlsx_bytes(payload: bytes) -> list[dict[str, str]]:
-        workbook = load_workbook(filename=BytesIO(payload), data_only=True)
-        worksheet = workbook.active
-        headers = [
-            str(worksheet.cell(row=1, column=column_index).value or "").strip()
-            for column_index in range(1, 5)
-        ]
-        header_to_column = {header: index + 1 for index, header in enumerate(headers)}
-        english_column = header_to_column.get("English", 2)
-        traditional_column = header_to_column.get("繁體中文（香港）", 3)
-        simplified_column = header_to_column.get("简体中文(中国大陆)")
-        if simplified_column is None:
-            simplified_column = header_to_column.get("简体中文（中国大陆）", 4)
-        rows: list[dict[str, str]] = []
-        for row_index in range(2, worksheet.max_row + 1):
-            english = str(
-                worksheet.cell(row=row_index, column=english_column).value or ""
-            ).strip()
-            if not english:
-                continue
-            rows.append(
-                {
-                    "en": english,
-                    "zh_hant_hk": str(
-                        worksheet.cell(row=row_index, column=traditional_column).value
-                        or ""
-                    ).strip(),
-                    "zh_hans_cn": str(
-                        worksheet.cell(row=row_index, column=simplified_column).value
-                        or ""
-                    ).strip(),
-                }
-            )
-        if not rows:
-            raise ValueError(
-                "The uploaded spreadsheet does not contain any language mapping rows."
-            )
-        return rows
-
     def general_settings_action():
         notices: list[str] = []
         wants_async_language_response = request.headers.get("X-Settings-Async") == "1"
@@ -920,7 +959,9 @@ def build_pages_settings_context(context: dict[str, object]) -> dict[str, object
                     language=request.form.get(
                         "language_code", load_language_settings().language
                     ),
-                    translations=_language_rows_from_xlsx_bytes(language_file.read()),
+                    translations=_language_rows_from_xlsx_bytes(
+                        language_file.read(_LANGUAGE_XLSX_MAX_BYTES + 1)
+                    ),
                     history_label="Spreadsheet upload",
                 )
                 notices.append(
@@ -1252,6 +1293,12 @@ def build_pages_settings_context(context: dict[str, object]) -> dict[str, object
             longbridge_cli_home=str(request.form.get("longbridge_cli_home", "")).strip()
             or current_settings.longbridge_cli_home,
         )
+        try:
+            validate_longbridge_cli_home(updated_settings)
+        except (ValueError, OSError) as exc:
+            return _redirect_with_settings_feedback(
+                "broker-access", error=str(exc) or "Choose a valid Longbridge CLI home directory."
+            )
         save_broker_settings(updated_settings)
         if action == "authorize":
             # A valid session needs no browser round trip: the CLI would finish
@@ -1555,16 +1602,15 @@ def build_pages_settings_context(context: dict[str, object]) -> dict[str, object
             )
 
     def market_store_logo(filename: str):
-        candidate = LOGOS_STORE_DIR / filename
-        if candidate.exists():
-            return send_from_directory(LOGOS_STORE_DIR, filename)
-        return "Not Found", 404
+        response = send_from_directory(LOGOS_STORE_DIR, filename)
+        if filename.lower().endswith(".svg"):
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox"
+            )
+        return response
 
     def favicon_icon():
-        candidate = LOGOS_STORE_DIR / "favicon.svg"
-        if candidate.exists():
-            return send_from_directory(LOGOS_STORE_DIR, "favicon.svg")
-        return "Not Found", 404
+        return market_store_logo("favicon.svg")
 
     return {
         "_language_rows_from_request_form": _language_rows_from_request_form,

@@ -1,7 +1,7 @@
 /**
  * Metrics rendering and import request lifecycle.
  *
- * Code version: v1.7.4
+ * Code version: v1.7.5
  * - Fixed: Realized and unrealized cards use their own availability and coverage.
  * - Fixed: Unavailable current broker equity cannot become a numeric zero.
  * - Fixed: Card progress and saved feedback synchronize the action note and field icon.
@@ -844,6 +844,7 @@ function closeInvestmentImportForm() {
         runtime.formContainer.style.opacity = '0';
         setInvestmentImportControlState({ isOpen: true, isClosing: true });
         // Ensure the page-level portalled broker menu is closed before the form hide transition.
+        document.body.classList.remove('investment-import-broker-open');
         const importBrokerField = runtime.formContainer.querySelector('[data-shared-select-field]');
         if (importBrokerField instanceof HTMLElement) {
             importBrokerField.classList.remove('is-open');

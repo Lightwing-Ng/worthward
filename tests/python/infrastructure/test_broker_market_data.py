@@ -1,7 +1,7 @@
 """
 Tests for broker-backed market data normalization.
 
-Code version: v0.14.2
+Code version: v0.14.3
 """
 
 from __future__ import annotations
@@ -41,6 +41,7 @@ from app.infrastructure.broker_market_data import (
     fetch_longbridge_daily_history,
     fetch_longbridge_one_minute_history,
     has_recent_one_minute_store,
+    is_daily_store_complete,
     is_one_minute_store_complete,
     is_one_minute_store_fresh,
     normalize_longbridge_symbol,
@@ -358,6 +359,20 @@ class BrokerMarketDataTests(unittest.TestCase):
                 self.assertFalse(has_recent_one_minute_store("QQQ"))
                 self.assertFalse(is_one_minute_store_fresh("QQQ"))
                 self.assertEqual(classify_one_minute_store_status("QQQ"), "missing")
+
+    def test_store_completeness_rejects_all_nat_dates(self) -> None:
+        with TemporaryDirectory() as tempdir:
+            path = Path(tempdir) / "QQQ.sqlite3"
+            self._assert_isolated_store_path(path)
+            write_market_frame_atomic(
+                path, pd.DataFrame({"Date": pd.to_datetime([None, None])}), index=False,
+            )
+            with (
+                patch.object(broker_market_data, "intraday_history_store_path_for", return_value=path),
+                patch.object(broker_market_data, "history_store_path_for", return_value=path),
+            ):
+                self.assertFalse(is_one_minute_store_complete("QQQ"))
+                self.assertFalse(is_daily_store_complete("QQQ"))
 
     def test_market_cap_snapshot_uses_cli_calc_index_fields(self) -> None:
         settings = BrokerSettings(

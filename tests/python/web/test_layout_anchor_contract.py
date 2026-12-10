@@ -1,6 +1,6 @@
 """Static contract tests for the shared spatial layout system.
 
-Code version: v0.26.2
+Code version: v0.26.3
 """
 
 from pathlib import Path
@@ -1237,7 +1237,7 @@ def test_bayesian_history_detail_preserves_hover_and_complete_geometry() -> None
         assert fragment in pending_app
     for fragment in (
         '"value": "probability", "label": "Price field"',
-        'data-option-count="',
+        '"data-option-count":',
     ):
         assert fragment in backtest_template
     assert "backtest-probability-detail-contract" not in backtest_template

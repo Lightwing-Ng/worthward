@@ -1,6 +1,6 @@
 """Build the comparison web-runtime context.
 
-Code version: v0.3.2
+Code version: v0.3.3
 """
 
 from __future__ import annotations
@@ -222,7 +222,6 @@ def build_comparison_context(context: dict[str, object]) -> dict[str, object]:
                         "show_trade_details",
                         "view",
                         "section",
-                        "view",
                         "tickers",
                         "weight",
                     }

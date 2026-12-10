@@ -1,7 +1,7 @@
 """
 Filesystem helpers for market store persistence.
 
-Code version: v0.21.3
+Code version: v0.21.4
 - Added: SQLite frame and structured-document persistence for local runtime data.
 - Added: Lossless SQLite investment snapshots with explicit verified Parquet migration.
 - Changed: Canonical ticker format validation now lives beside ticker normalization for reuse across services.
@@ -80,6 +80,8 @@ _MIGRATION_LOCK = threading.RLock()
 _TABLE_THREAD_LOCKS: dict[str, threading.RLock] = {}
 _TABLE_THREAD_LOCKS_GUARD = threading.Lock()
 _MARKET_STORE_LOCK_DEPTHS = threading.local()
+_PROFILE_RECORDS_LOCK = threading.Lock()
+_PROFILE_RECORDS_CACHE: tuple[tuple, dict[str, dict[str, Any]]] | None = None
 
 # Exact broker uploads are expected to be ordinary statements, not bulk archives.
 # The limits keep immutable source evidence useful without allowing one import to
@@ -571,7 +573,8 @@ def resolve_logo_store_path(ticker: str) -> Path | None:
 
 def _logo_content_matches_extension(path: Path) -> bool:
     try:
-        prefix = path.read_bytes()[:512]
+        with path.open("rb") as stream:
+            prefix = stream.read(512)
     except OSError:
         return False
     if path.suffix.lower() == ".png":
@@ -1474,6 +1477,8 @@ def _load_profiles_table() -> pd.DataFrame:
 
 
 def _save_profiles_table(table: pd.DataFrame) -> None:
+    global _PROFILE_RECORDS_CACHE
+
     normalized = table.copy()
     if not normalized.empty:
         normalized["ticker"] = normalized["ticker"].map(normalize_ticker)
@@ -1483,6 +1488,8 @@ def _save_profiles_table(table: pd.DataFrame) -> None:
         normalized = normalized.sort_values(["ticker", "updated_at"], ascending=[True, False])
         normalized = normalized.drop_duplicates(subset=["ticker"], keep="first")
     _write_parquet_table(PROFILES_PARQUET_PATH, normalized, _PROFILE_COLUMNS)
+    with _PROFILE_RECORDS_LOCK:
+        _PROFILE_RECORDS_CACHE = None
 
 
 def _profile_row_to_record(
@@ -1507,15 +1514,38 @@ def _profile_row_to_record(
     }
 
 
+def _cached_profile_records() -> dict[str, dict[str, Any]]:
+    global _PROFILE_RECORDS_CACHE
+
+    with _PROFILE_RECORDS_LOCK:
+        try:
+            stat = PROFILES_PARQUET_PATH.stat()
+            signature = (
+                PROFILES_PARQUET_PATH, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+            )
+        except OSError:
+            signature = None
+        if signature is not None and _PROFILE_RECORDS_CACHE:
+            stored_signature, stored_records = _PROFILE_RECORDS_CACHE
+            if signature == stored_signature:
+                return stored_records
+        records: dict[str, dict[str, Any]] = {}
+        for row in _load_profiles_table().to_dict("records"):
+            ticker = row["ticker"]
+            if isinstance(ticker, str) and ticker and ticker not in records:
+                records[ticker] = _profile_row_to_record(row, ticker)
+        _PROFILE_RECORDS_CACHE = (signature, records) if signature is not None else None
+        return records
+
+
+def load_profile_records_map() -> dict[str, dict[str, Any]]:
+    """Read one consistent profile snapshot for callers that render multiple symbols."""
+    return {ticker: record.copy() for ticker, record in _cached_profile_records().items()}
+
+
 def load_profile_record(ticker: str) -> dict[str, str] | None:
-    normalized_ticker = normalize_ticker(ticker)
-    table = _load_profiles_table()
-    if table.empty:
-        return None
-    matches = table.loc[table["ticker"] == normalized_ticker]
-    if matches.empty:
-        return None
-    return _profile_row_to_record(matches.iloc[0], normalized_ticker)
+    record = _cached_profile_records().get(normalize_ticker(ticker))
+    return record.copy() if record is not None else None
 
 
 def has_profile_record(ticker: str) -> bool:

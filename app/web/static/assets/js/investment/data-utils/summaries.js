@@ -1,7 +1,7 @@
 /**
  * Daily equity and ticker-summary composition utilities.
  *
- * Code version: v1.4.1
+ * Code version: v1.4.2
  * - Added: Overview can request independently verified transaction-level realized amounts.
  * - Changed: Realized reconciliation and current unrealized valuation have independent coverage.
  * - Added: Current broker/all-account snapshot scope is explicit.
@@ -12,6 +12,11 @@
  *   date includes that accrual as a separate NAV component.
  * - Added: Extracted from the Investment data-utilities composition root.
  */
+
+const AMOUNT_FORMATTER = new Intl.NumberFormat('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+});
 
 export function createInvestmentSummaryUtils(runtime) {
     const aggregateInvestmentScopedPositionStates = (...args) => runtime.aggregateInvestmentScopedPositionStates(...args);
@@ -1194,10 +1199,7 @@ export function createInvestmentSummaryUtils(runtime) {
     }
 
     function formatAmount(value) {
-        return new Intl.NumberFormat('en-US', {
-            minimumFractionDigits: 2,
-            maximumFractionDigits: 2,
-        }).format(value);
+        return AMOUNT_FORMATTER.format(value);
     }
 
     return {

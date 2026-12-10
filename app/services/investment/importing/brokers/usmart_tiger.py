@@ -1,15 +1,15 @@
 """Investment import domain: usmart tiger.
 
-Code version: v0.1.2
+Code version: v0.1.3
 """
 
 from __future__ import annotations
 
+from app.infrastructure.statement_pdf_text import extract_statement_pdf_text
 from app.services.investment.importing.support import (
     Any,
     DEFAULT_CONVENTION_TIME,
     Decimal,
-    LOGGER,
     SCHEMA_VERSION,
     TIGERTRADE_ACCOUNT_PATTERN,
     TIGERTRADE_FOREX_PATTERN,
@@ -32,8 +32,6 @@ from app.services.investment.importing.support import (
     json,
     normalize_ticker,
     re,
-    subprocess,
-    tempfile,
 )
 
 import app.services.investment.importing.basics as _ii_basics
@@ -54,40 +52,7 @@ from app.services.investment.importing import compat as _investment_import_compa
 
 
 def _extract_statement_pdf_text(pdf_bytes: bytes, broker_label: str) -> str:
-    if not pdf_bytes:
-        raise ValueError(f"The uploaded {broker_label} statement PDF is empty.")
-    with tempfile.NamedTemporaryFile(suffix=".pdf") as temp_file:
-        temp_file.write(pdf_bytes)
-        temp_file.flush()
-        try:
-            completed = subprocess.run(
-                ["pdftotext", "-layout", temp_file.name, "-"],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-        except FileNotFoundError as exc:
-            raise ValueError(
-                f"Could not extract text from the {broker_label} statement PDF because pdftotext is not installed."
-            ) from exc
-    if completed.returncode != 0:
-        detail = (
-            completed.stderr.strip() or completed.stdout.strip() or "pdftotext failed."
-        )
-        LOGGER.warning(
-            "pdftotext failed while extracting a %s statement PDF: %s",
-            broker_label,
-            detail,
-        )
-        raise ValueError(
-            f"Could not extract text from the {broker_label} statement PDF. "
-            "Make sure pdftotext is installed and that the PDF is valid."
-        )
-    if not completed.stdout.strip():
-        raise ValueError(
-            f"The uploaded {broker_label} statement PDF contains no extractable text."
-        )
-    return completed.stdout
+    return extract_statement_pdf_text(pdf_bytes, broker_label)
 
 
 def _statement_decimal(value: str) -> Decimal:

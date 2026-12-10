@@ -1,14 +1,14 @@
 /**
  * Investment transaction-table selection and page-state helpers.
  *
- * Code version: v1.0.4
+ * Code version: v1.0.5
  */
 
 import {
     LOCAL_STORE_PAGINATION_TRANSACTION_PAGE_SIZE,
-} from '../local-store-pagination.js?v=local-store-pagination-v1.2.7';
+} from '../local-store-pagination.js?v=local-store-pagination-v1.2.8';
 
-export const INVESTMENT_TRANSACTION_TABLE_MODULE_VERSION = 'v1.0.4';
+export const INVESTMENT_TRANSACTION_TABLE_MODULE_VERSION = 'v1.0.5';
 export const INVESTMENT_HISTORY_PAGE_SIZE = LOCAL_STORE_PAGINATION_TRANSACTION_PAGE_SIZE;
 
 export function isInvestmentHistoryDisplayHidden(transaction) {

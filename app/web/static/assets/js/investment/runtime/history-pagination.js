@@ -1,12 +1,22 @@
 /**
  * History pagination and row rendering.
  *
- * Code version: v1.1.0
+ * Code version: v1.1.1
  * - Added: Bind user-confirmed HSBC dividend selectors after pagination.
  * - Added: Extracted from the Investment workspace composition root.
  */
 
 export function createInvestmentHistoryPaginationRuntime(runtime) {
+const renderedHistoryMarkup = new WeakMap();
+
+function updateHistoryBody(tbody, markup, reuseUnchangedRows) {
+        if (reuseUnchangedRows && renderedHistoryMarkup.get(tbody) === markup) return false;
+        runtime.clearInvestmentHistoryHighlights();
+        tbody.innerHTML = markup;
+        renderedHistoryMarkup.set(tbody, markup);
+        return true;
+    }
+
 function bindInvestmentHistoryChartInteractions(historyContainer) {
         if (!historyContainer) return;
         const hoverContainer = historyContainer.closest('#history_table_wrap')
@@ -198,19 +208,23 @@ function bindInvestmentHistoryPagination() {
         });
     }
 
-function renderInvestmentHistoryTableRows(processedTransactions = [], chartPoints = [], { resetPage = false, scrollToTop = false } = {}) {
+function renderInvestmentHistoryTableRows(processedTransactions = [], chartPoints = [], {
+        resetPage = false,
+        scrollToTop = false,
+        reuseUnchangedRows = false,
+    } = {}) {
         const tbody = runtime.getInvestmentHistoryTableBody();
         if (!(tbody instanceof HTMLElement)) return;
-        runtime.clearInvestmentHistoryHighlights();
         const visibleTransactions = getInvestmentHistoryDisplayTransactions(processedTransactions, chartPoints);
         if (!visibleTransactions.length) {
             runtime.state.investmentHistoryVisibleTransactionsCache = [];
             runtime.state.investmentHistoryCurrentPage = 1;
-            tbody.innerHTML = `
+            const changed = updateHistoryBody(tbody, `
                 <tr data-table-empty-row>
                     <td colspan="11" class="investment-history-empty-cell">No transactions match the selected filters.</td>
                 </tr>
-            `;
+            `, reuseUnchangedRows);
+            if (!changed) return;
             renderInvestmentHistoryPagination(0);
             runtime.attachHistoryTableAlignmentSync(runtime.historyTable);
             runtime.syncInvestmentUrl({historyMode: 'replace'});
@@ -223,14 +237,17 @@ function renderInvestmentHistoryTableRows(processedTransactions = [], chartPoint
         );
         runtime.state.investmentHistoryVisibleTransactionsCache = pageState.visibleTransactions;
         runtime.state.investmentHistoryCurrentPage = pageState.currentPage;
-        tbody.innerHTML = pageState.pageTransactions
+        const markup = pageState.pageTransactions
             .map((txn) => runtime.renderInvestmentHistoryRowMarkup(txn))
             .join('');
+        const changed = updateHistoryBody(tbody, markup, reuseUnchangedRows);
         renderInvestmentHistoryPagination(runtime.state.investmentHistoryVisibleTransactionsCache.length);
-        bindInvestmentHistoryChartInteractions(tbody);
-        runtime.bindInvestmentHistoryTransferControls(tbody);
-        runtime.bindInvestmentDividendAttributionControls(tbody);
-        runtime.attachHistoryTableAlignmentSync(runtime.historyTable);
+        if (changed) {
+            bindInvestmentHistoryChartInteractions(tbody);
+            runtime.bindInvestmentHistoryTransferControls(tbody);
+            runtime.bindInvestmentDividendAttributionControls(tbody);
+            runtime.attachHistoryTableAlignmentSync(runtime.historyTable);
+        }
         if (scrollToTop) {
             resetInvestmentHistoryScrollPosition();
         }

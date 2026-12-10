@@ -1,4 +1,4 @@
-"""Strategy-neutral local probability-model training jobs. Code version: v1.3.0."""
+"""Strategy-neutral local probability-model training jobs. Code version: v1.3.1."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import secrets
 import signal
+import stat
 import subprocess
 import sys
 import time
@@ -229,33 +230,34 @@ class PriceFieldTrainingManager:
             return False
 
     def stop(self, run_id: str) -> dict:
-        path = self._path(run_id)
-        run = self.read_run(path)
-        if not run["active"]:
-            return run
-        request = read_json(path / "request.sqlite3")
-        pid = run["pid"]
-        if not self.process_matches(pid, path, request.get("run_token", "")):
-            return {**run, "active": False, "status": "stale"}
-        write_json(path / "stop-request.sqlite3", {"requested_at": datetime.now(timezone.utc).isoformat()})
-        try:
-            if os.name == "nt":
-                subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], check=True, capture_output=True, timeout=5)
-            else:
-                if os.getpgid(pid) != pid:
-                    raise RuntimeError("Training process-group ownership could not be verified.")
-                os.killpg(pid, signal.SIGTERM)
-                deadline = time.monotonic() + 2
-                while time.monotonic() < deadline and self.process_matches(pid, path, request["run_token"]):
-                    time.sleep(0.1)
-                if self.process_matches(pid, path, request["run_token"]) and os.getpgid(pid) == pid:
-                    os.killpg(pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        status = read_json(path / "status.sqlite3")
-        if status.get("status") != "completed":
-            write_json(path / "status.sqlite3", {**status, "status": "stopped", "updated_at": datetime.now(timezone.utc).isoformat()})
-        return self.read_run(path)
+        with _workspace_lock(self.workspace_root() / "workspace.lock"):
+            path = self._path(run_id)
+            run = self.read_run(path)
+            if not run["active"]:
+                return run
+            request = read_json(path / "request.sqlite3")
+            pid = run["pid"]
+            if not self.process_matches(pid, path, request.get("run_token", "")):
+                return {**run, "active": False, "status": "stale"}
+            write_json(path / "stop-request.sqlite3", {"requested_at": datetime.now(timezone.utc).isoformat()})
+            try:
+                if os.name == "nt":
+                    subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], check=True, capture_output=True, timeout=5)
+                else:
+                    if os.getpgid(pid) != pid:
+                        raise RuntimeError("Training process-group ownership could not be verified.")
+                    os.killpg(pid, signal.SIGTERM)
+                    deadline = time.monotonic() + 2
+                    while time.monotonic() < deadline and self.process_matches(pid, path, request["run_token"]):
+                        time.sleep(0.1)
+                    if self.process_matches(pid, path, request["run_token"]) and os.getpgid(pid) == pid:
+                        os.killpg(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            status = read_json(path / "status.sqlite3")
+            if status.get("status") != "completed":
+                write_json(path / "status.sqlite3", {**status, "status": "stopped", "updated_at": datetime.now(timezone.utc).isoformat()})
+            return self.read_run(path)
 
     def delete(self, run_id: str) -> dict:
         path = self._path(run_id)
@@ -305,9 +307,14 @@ class PriceFieldTrainingManager:
         progress = status.get("progress", {"percent": None})
         if completed:
             progress = {"percent": 100.0}
-        files = [{"name": name, "size_bytes": target.stat().st_size}
-                 for name in ("request.sqlite3", "snapshot.sqlite3", "result.sqlite3", "status.sqlite3", "run.log")
-                 if (target := path / name).is_file() and not target.is_symlink()]
+        files = []
+        for name in ("request.sqlite3", "snapshot.sqlite3", "result.sqlite3", "status.sqlite3", "run.log"):
+            try:
+                metadata = (path / name).stat(follow_symlinks=False)
+            except OSError:
+                continue
+            if stat.S_ISREG(metadata.st_mode):
+                files.append({"name": name, "size_bytes": metadata.st_size})
         return {"id": path.name, "strategy": request.get("strategy", ""), "ticker": request.get("ticker", ""),
                 "period": request.get("period", ""), "interval": request.get("interval", ""), "status": effective,
                 "active": effective in ACTIVE_STATUSES, "pid": pid, "started_at": request.get("started_at", ""),

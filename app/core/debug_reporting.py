@@ -1,7 +1,7 @@
 """
 Optional debug event reporting helpers.
 
-Code version: v0.2.0
+Code version: v0.2.1
 """
 
 from __future__ import annotations
@@ -206,7 +206,7 @@ def post_debug_event(
                 "data": _sanitize_debug_payload(data or {}),
             }
         ).encode("utf-8")
-        urlopen(
+        with urlopen(
             Request(
                 url,
                 data=payload,
@@ -214,6 +214,7 @@ def post_debug_event(
                 method="POST",
             ),
             timeout=timeout_seconds,
-        ).read()
+        ) as response:
+            response.read()
     except Exception:
         pass

@@ -1,4 +1,4 @@
-{# Code version: v0.13.0 #}
+{# Code version: v0.13.1 #}
 {% extends "base.html" %}
 {% from "_macros.html" import render_segmented_control, render_investment_share_actions, render_backtest_transaction_colgroup, render_backtest_transaction_header with context %}
 {% set sidebar_title = "Workspaces" %}
@@ -127,8 +127,11 @@
                             "value": "transactions",
                             "label": "Transactions",
                             "disabled": not show_trade_details,
-                            "label_attrs": 'data-backtest-history-transactions-option' ~ (' aria-disabled="true"' if not show_trade_details else ''),
-                            "input_attrs": 'data-backtest-history-transactions',
+                            "label_attrs": {
+                                "data-backtest-history-transactions-option": "",
+                                "aria-disabled": "true" if not show_trade_details else none,
+                            },
+                            "input_attrs": {"data-backtest-history-transactions": ""},
                         }
                     ] %}
                     <div class="investment-view-segmented-wrap backtest-history-view-segmented-wrap">
@@ -137,7 +140,14 @@
                             "backtest_history_view_tab",
                             "transactions" if show_trade_details else "metrics",
                             history_view_options,
-                            'id="backtest_history_view_segmented" data-backtest-history-view-segmented data-active="' ~ ('transactions' if show_trade_details else 'metrics') ~ '" data-option-count="' ~ ('3' if show_probability_field else '2') ~ '" data-segmented-pill="measured" data-segmented-overflow-mode="peek"',
+                            {
+                                "id": "backtest_history_view_segmented",
+                                "data-backtest-history-view-segmented": "",
+                                "data-active": "transactions" if show_trade_details else "metrics",
+                                "data-option-count": "3" if show_probability_field else "2",
+                                "data-segmented-pill": "measured",
+                                "data-segmented-overflow-mode": "peek",
+                            },
                             true,
                             'investment-view-segmented-frame backtest-history-view-segmented-frame'
                         ) }}
@@ -183,8 +193,8 @@
                              aria-controls="tradeTransactionsTable" data-pagination-scroll-target="backtest_history_table_scroll" hidden>
                             <!-- Pagination buttons will be injected by JS -->
                         </nav>
-                    </div>
                     {% endif %}
+                    </div>
                     {% else %}
                     <p class="trade-pane-placeholder">{{ labels.backtest_detail_placeholder }}</p>
                     {% endif %}

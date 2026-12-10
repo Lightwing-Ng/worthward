@@ -5,7 +5,7 @@ The guaranteed path is a small NumPy LSTM. Torch MPS/CUDA, MLX, and Core ML /
 Neural Engine are optional and are selected only after a real probe succeeds.
 Missing optional packages never fail module import.
 
-Code version: v1.5.0
+Code version: v1.5.1
 """
 
 from __future__ import annotations
@@ -764,7 +764,7 @@ def walk_forward_lstm_predictions(
         origin_seed = int(seed) + int(origin)
         work = TrainingWork(
             minimum / eligible_count,
-            (lambda: progress(origin, row_count)) if progress is not None else None,
+            (lambda origin=origin: progress(origin, row_count)) if progress is not None else None,
         ) if minimum > 0 else None
         work_options = {"work": work} if work is not None else {}
         timings: dict[str, float] = {}

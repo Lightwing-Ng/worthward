@@ -1,4 +1,4 @@
-{# Code version: v0.8.0 #}
+{# Code version: v0.8.1 #}
 {% from "_macros.html" import render_switch with context %}
 {% if strategy_form_fields %}
 <div class="trade-strategy-params-grid" data-trade-strategy-params-grid>
@@ -43,8 +43,8 @@
                 >
             </div>
             <div class="trade-strategy-stepper" aria-hidden="true">
-                <button type="button" class="trade-strategy-stepper-button" data-strategy-stepper="up" aria-label="Increase value">▲</button>
-                <button type="button" class="trade-strategy-stepper-button" data-strategy-stepper="down" aria-label="Decrease value">▼</button>
+                <button type="button" class="trade-strategy-stepper-button" data-strategy-stepper="up" tabindex="-1" aria-label="Increase value">▲</button>
+                <button type="button" class="trade-strategy-stepper-button" data-strategy-stepper="down" tabindex="-1" aria-label="Decrease value">▼</button>
             </div>
         </div>
         {% elif field.field_type == "switch" %}
@@ -52,7 +52,7 @@
             "strategy_param_" ~ field.key ~ "_switch",
             row_class="switch-row switch-row--plain trade-strategy-boolean-row",
             label_class="switch-label trade-strategy-param-label-trigger",
-            input_attrs=('data-strategy-param-switch' ~ (' title="' ~ field.help_text ~ '"' if field.help_text else '')),
+            input_attrs={"data-strategy-param-switch": "", "title": field.help_text or none},
             checked=field.switch_checked
         ) %}
                 <span data-strategy-param-label-text>{{ field.label }}</span>

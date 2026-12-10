@@ -1,4 +1,4 @@
-{# Code version: v1.10.0 #}
+{# Code version: v1.10.1 #}
 {% from "_macros.html" import render_style_token_table with context %}
 {% from "_macros.html" import render_segmented_control with context %}
     <section class="style-token-shell" data-style-token-shell>
@@ -111,7 +111,15 @@
                             {"id": "style_token_range_details", "value": "details", "label": translate_ui("Details"), "class_name": "range-mode-option"},
                             {"id": "style_token_range_metrics", "value": "metrics", "label": translate_ui("Metrics"), "class_name": "range-mode-option"},
                         ],
-                        'data-active="overview" data-option-count="3" data-segmented-pill="measured" data-segmented-active-index="0" style="--segmented-option-count: 3; --segmented-active-index: 0;" role="radiogroup" aria-label="' ~ translate_ui('Style token range mode') ~ '"'
+                        {
+                            "data-active": "overview",
+                            "data-option-count": "3",
+                            "data-segmented-pill": "measured",
+                            "data-segmented-active-index": "0",
+                            "style": "--segmented-option-count: 3; --segmented-active-index: 0;",
+                            "role": "radiogroup",
+                            "aria-label": translate_ui("Style token range mode"),
+                        }
                     ) }}
                     {% elif row.sample_kind == "switch" %}
                     <div class="field-checkbox field-switch style-token-switch-demo" data-style-token-switch-demo>
@@ -119,7 +127,7 @@
                             "style_token_switch_demo",
                             row.sample_title,
                             "style_token_switch_demo",
-                            input_attrs="data-style-token-switch-input"
+                            input_attrs={"data-style-token-switch-input": ""}
                         ) }}
                     </div>
                     {% elif row.sample_kind == "action-button" %}
@@ -148,7 +156,7 @@
                         translate_ui('Live marker'),
                         row_class="switch-row style-token-action-package-live-control",
                         label_class="style-token-action-package-live-label",
-                        input_attrs="data-style-token-action-package-live"
+                        input_attrs={"data-style-token-action-package-live": ""}
                     ) }}
                     {% elif row.sample_kind == "text-input-control" %}
                     <div class="style-token-settings-input-shell style-token-text-input-shell">
@@ -160,7 +168,7 @@
                     </div>
                     {% elif row.sample_kind == "ticker-input-control" %}
                     <div class="style-token-settings-input-shell style-token-ticker-input-shell">
-                        <form class="controls sidebar-form ticker-controls ticker-form-controls style-token-ticker-input-form" onsubmit="return false;">
+                        <form class="controls sidebar-form ticker-controls ticker-form-controls style-token-ticker-input-form" data-settings-prevent-submit>
                             <div class="field ticker-field" data-index="1">
                                 <div class="ticker-input-row">
                                     <div class="ticker-input-main">
@@ -168,7 +176,7 @@
                                         <div class="ticker-input-control">
                                             <span class="ticker-leading-slot" aria-hidden="true">
                                                 <span class="ticker-logo-placeholder"></span>
-                                                <img class="ticker-input-logo" src="/market-store/logos/{{ row.sample_value }}.svg" alt="" onerror="this.style.display='none'; this.previousElementSibling.style.display='flex'">
+                                                <img class="ticker-input-logo" src="/market-store/logos/{{ row.sample_value }}.svg" alt="" data-settings-logo-fallback>
                                             </span>
                                             <input id="style_token_ticker_input" class="text-input-control style-token-settings-input" name="ticker" data-ticker-input data-symbol="{{ row.sample_value }}" data-logo-url="/market-store/logos/{{ row.sample_value }}.svg" value="{{ row.sample_value }}" placeholder="{{ row.sample_placeholder }}" autocomplete="off" autocapitalize="characters" spellcheck="false" inputmode="latin">
                                             <button type="button" class="ticker-clear is-visible" aria-label="{{ translate_ui('Clear ticker') }}"><span class="icon icon-remove-muted" aria-hidden="true"></span></button>
@@ -214,7 +222,7 @@
                         {{ render_switch(
                             "style_token_loading_determinate",
                             translate_ui('Determinate progress'),
-                            input_attrs="data-loading-demo-determinate"
+                            input_attrs={"data-loading-demo-determinate": ""}
                         ) }}
                         <label for="style_token_loading_value">{{ translate_ui('Preview progress') }} <output data-loading-demo-output for="style_token_loading_value">0%</output></label>
                         <input id="style_token_loading_value" data-loading-demo-value type="range" min="0" max="100" step="1" value="0" disabled>
@@ -501,7 +509,7 @@
                     {% elif row.sample_kind == "trade-strategy-stepper" %}
                     <div class="style-token-stepper-shell">
                         <div class="style-token-stepper-preview">
-                            <input type="text" class="trade-strategy-number-input trade-strategy-number-input--integer style-token-stepper-input" value="10px" readonly>
+                            <input type="text" class="trade-strategy-number-input trade-strategy-number-input--integer style-token-stepper-input" value="10px" aria-label="{{ translate_ui('Stepper value') }}" readonly>
                             <div class="trade-strategy-stepper style-token-stepper-demo" aria-hidden="false">
                                 <button type="button" class="trade-strategy-stepper-button" aria-label="{{ translate_ui('Increase value') }}">▲</button>
                                 <button type="button" class="trade-strategy-stepper-button" aria-label="{{ translate_ui('Decrease value') }}">▼</button>

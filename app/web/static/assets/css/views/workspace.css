@@ -1,4 +1,4 @@
-/* Code version: v1.33.0 */
+/* Code version: v1.33.1 */
 /* Align modal titles with dismiss controls and body copy with topic icons. */
 /* Match the approved waiting notification's heading and supporting-copy hierarchy. */
 /* Reuse the canonical Frosted glass material for modal banner surfaces. */
@@ -1793,7 +1793,6 @@
     overflow: visible;
     transform: none;
     transform-origin: top center;
-    will-change: opacity;
 }
 
 .notice-floating-banner-global {
@@ -1963,12 +1962,10 @@
     0% {
         opacity: 0;
         transform: translate3d(-50%, -28px, 0) scale(0.96);
-        filter: saturate(0.92) blur(5px);
     }
     100% {
         opacity: 1;
         transform: translate3d(-50%, 0, 0) scale(1);
-        filter: saturate(1) blur(0);
     }
 }
 
@@ -1983,7 +1980,6 @@
     /* v1.1.1-L1: Avoid mobile compositor clipping on floating banner shadows. */
     .notice-floating-banner {
         filter: none;
-        will-change: opacity;
     }
 
     .notice-floating-banner-global {
@@ -2670,7 +2666,7 @@ footer {
     min-height: 0;
     display: block;
     border-bottom: 0;
-    border-radius: var(--radius-lg);
+    border-radius: var(--radius-panel);
     isolation: isolate;
     transform: translate3d(0, 0, 0);
 }
@@ -2882,7 +2878,7 @@ body.is-price-subplot-reordering {
     margin: 0;
     max-width: min(420px, 100%);
     padding: 4px 8px;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-soft);
     background: color-mix(in srgb, var(--theme-panel) 86%, transparent);
     color: var(--muted);
     font-size: var(--font-ui-xs);

@@ -1,7 +1,7 @@
 """
 Language preference persistence and translation helpers.
 
-Code version: v0.13.0
+Code version: v0.13.1
 """
 
 from __future__ import annotations
@@ -379,6 +379,7 @@ SETTINGS_TRANSLATION_ROWS = _build_translation_rows(
         ("Sell", "賣出", "卖出"),
         ("Increase value", "增加數值", "增加数值"),
         ("Decrease value", "減少數值", "减少数值"),
+        ("Stepper value", "步進數值", "步进数值"),
         ("Local market store pages", "本機市場資料庫頁面", "本地市场数据库页面"),
         ("Previous pages", "上一頁", "上一页"),
         ("Next pages", "下一頁", "下一页"),

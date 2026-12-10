@@ -1,6 +1,6 @@
 """Lossless SQLite persistence for structured documents and ordered event streams.
 
-Code version: v1.0.0
+Code version: v1.0.1
 """
 
 from __future__ import annotations
@@ -53,12 +53,15 @@ def _connect(path: Path, *, writable: bool = False) -> sqlite3.Connection:
         raise ValueError("A structured SQLite store cannot be a symbolic link.")
     mode = "rw" if writable else "ro"
     connection = sqlite3.connect(f"{path.resolve().as_uri()}?mode={mode}", uri=True, timeout=30)
-    connection.execute("PRAGMA trusted_schema=OFF")
-    if writable:
-        if connection.execute("PRAGMA journal_mode").fetchone()[0] != "delete":
-            connection.close()
-            raise ValueError("A structured SQLite store requires rollback-journal mode.")
-        connection.execute("PRAGMA synchronous=FULL")
+    try:
+        connection.execute("PRAGMA trusted_schema=OFF")
+        if writable:
+            if connection.execute("PRAGMA journal_mode").fetchone()[0] != "delete":
+                raise ValueError("A structured SQLite store requires rollback-journal mode.")
+            connection.execute("PRAGMA synchronous=FULL")
+    except BaseException:
+        connection.close()
+        raise
     return connection
 
 

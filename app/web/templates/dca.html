@@ -1,4 +1,4 @@
-{# Code version: v0.2.0 #}
+{# Code version: v0.2.1 #}
 {% extends "base.html" %}
 {% from "_macros.html" import render_segmented_control, render_investment_share_actions with context %}
 {% set sidebar_title = "Workspaces" %}
@@ -40,7 +40,7 @@
                                             {"id": "trade_detail_metrics", "value": "metrics", "label": labels.dca_metrics_tab},
                                             {"id": "trade_detail_transactions", "value": "transactions", "label": labels.dca_transactions_tab},
                                         ],
-                                        'data-trade-detail-shell data-active="metrics"'
+                                        {"data-trade-detail-shell": "", "data-active": "metrics"}
                                     ) }}
                                 </div>
                                 <div class="trade-detail-panel" data-trade-detail-panel="metrics">
@@ -177,5 +177,5 @@
 
 {% block page_scripts %}
     <script src="{{ url_for('static', filename='assets/js/chart.js', v=version ~ '-chart-v0.14.1') }}"></script>
-    <script src="{{ url_for('static', filename='assets/js/dca.js', v=version ~ '-dca-v0.4.0') }}"></script>
+    <script src="{{ url_for('static', filename='assets/js/dca.js', v=version ~ '-dca-v0.4.1') }}"></script>
 {% endblock %}

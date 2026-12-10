@@ -1,4 +1,4 @@
-/* Shared chart axis helper contracts. Code version: v1.5.2 */
+/* Shared chart axis helper contracts. Code version: v1.5.3 */
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -47,6 +47,39 @@ test('hover date badge clamps in the visible viewport before adding a scrolled c
     utils.updateHoverDateLabel(label);
     assert.equal(label.hidden, true);
     assert.equal(classes.has('is-visible'), false);
+});
+
+test('a zero-width hover date badge is measured again after layout and font changes', (t) => {
+    const originalDocument = globalThis.document;
+    const fonts = {status: 'loading'};
+    globalThis.document = {fonts};
+    t.after(() => {
+        if (originalDocument === undefined) delete globalThis.document;
+        else globalThis.document = originalDocument;
+    });
+    const styles = new Map();
+    const label = {
+        hidden: true,
+        offsetWidth: 0,
+        querySelectorAll: () => [{textContent: ''}],
+        classList: {add() {}, remove() {}},
+        style: {
+            getPropertyValue: (name) => styles.get(name),
+            setProperty: (name, value) => styles.set(name, value),
+        },
+    };
+    const position = (width = 100) => {
+        utils.updateHoverDateLabel(label, {lines: ['9 Dec'], x: 2, top: 0, width});
+        return styles.get('left');
+    };
+    assert.equal(position(), '21px');
+    label.offsetWidth = 60;
+    assert.equal(position(), '30px');
+    label.offsetWidth = 76;
+    fonts.status = 'loaded';
+    assert.equal(position(), '38px');
+    label.offsetWidth = 84;
+    assert.equal(position(160), '42px');
 });
 
 const TOKEN_SPECS = Object.freeze([

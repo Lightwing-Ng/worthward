@@ -1,13 +1,13 @@
 /**
  * Shared investment and workspace split-layout and resizer helpers.
  *
- * Code version: v1.7.2
+ * Code version: v1.7.3
  * - Fixed: Fit the selected Holdings row before its chart during passive layout.
  * - Fixed: Follow the measured chart bounds while dragging the Holdings divider.
  * - Fixed: Keep Stock-details effects visible until real workspace scrolling is required.
  */
 
-export const INVESTMENT_LAYOUT_MODULE_VERSION = 'v1.7.2';
+export const INVESTMENT_LAYOUT_MODULE_VERSION = 'v1.7.3';
 
 export function revealInvestmentHoldingRow(scroll, row, content, preferredShift = 0) {
     const viewportTop = scroll.getBoundingClientRect().top + scroll.clientTop;
@@ -599,6 +599,9 @@ export function bindInvestmentSectionResizer({
         }
         if (resizeFrame) windowRef.cancelAnimationFrame(resizeFrame);
         if (chartResizeFrame) windowRef.cancelAnimationFrame(chartResizeFrame);
+        if (inlineDetailFollowFrame) windowRef.cancelAnimationFrame(inlineDetailFollowFrame);
+        inlineDetailFollowFrame = 0;
+        windowRef.removeEventListener('pagehide', cleanup);
     };
     windowRef.addEventListener('pagehide', cleanup, {once: true});
     return cleanup;

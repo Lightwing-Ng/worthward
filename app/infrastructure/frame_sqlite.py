@@ -1,6 +1,6 @@
 """Typed, compressed, column-projected DataFrames in transactional SQLite stores.
 
-Code version: v1.0.2
+Code version: v1.0.3
 """
 
 from __future__ import annotations
@@ -58,12 +58,15 @@ def _connect(path: Path, *, writable: bool = False) -> sqlite3.Connection:
     _materialize_dataless_file(path)
     mode = "rw" if writable else "ro"
     connection = sqlite3.connect(path.resolve().as_uri() + f"?mode={mode}", uri=True, timeout=30)
-    connection.execute("PRAGMA trusted_schema=OFF")
-    if writable:
-        if connection.execute("PRAGMA journal_mode").fetchone()[0] != "delete":
-            connection.close()
-            raise RuntimeError("The SQLite frame store requires rollback-journal mode.")
-        connection.execute("PRAGMA synchronous=FULL")
+    try:
+        connection.execute("PRAGMA trusted_schema=OFF")
+        if writable:
+            if connection.execute("PRAGMA journal_mode").fetchone()[0] != "delete":
+                raise RuntimeError("The SQLite frame store requires rollback-journal mode.")
+            connection.execute("PRAGMA synchronous=FULL")
+    except BaseException:
+        connection.close()
+        raise
     return connection
 
 

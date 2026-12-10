@@ -1,4 +1,4 @@
-{# Code version: v0.11.0 #}
+{# Code version: v0.11.1 #}
 {% from "_collapse.html" import render_collapse %}
 {% from "_macros.html" import render_range_controls, render_segmented_control, render_switch with context %}
 {% set selected_strategy_label = namespace(value=labels.backtest_strategy) %}
@@ -52,17 +52,24 @@
                     "id": "backtest_interval_1d",
                     "value": "1d",
                     "label": "1d",
-                    "input_attrs": 'data-backtest-interval-input',
+                    "input_attrs": {"data-backtest-interval-input": ""},
                 },
                 {
                     "id": "backtest_interval_1m",
                     "value": "1m",
                     "label": "1m",
                     "disabled": "1m" not in supported_intervals,
-                    "input_attrs": 'data-backtest-interval-input',
+                    "input_attrs": {"data-backtest-interval-input": ""},
                 },
             ],
-            'id="backtest_interval_control" data-backtest-interval-shell data-segmented-pill="measured" data-active="' ~ requested_interval ~ '" data-option-count="2" style="--segmented-option-count: 2; --segmented-active-index: ' ~ (1 if requested_interval == "1m" else 0) ~ ';"'
+            {
+                "id": "backtest_interval_control",
+                "data-backtest-interval-shell": "",
+                "data-segmented-pill": "measured",
+                "data-active": requested_interval,
+                "data-option-count": "2",
+                "style": "--segmented-option-count: 2; --segmented-active-index: " ~ (1 if requested_interval == "1m" else 0) ~ ";",
+            }
         ) }}
     </div>
     {% endif %}
@@ -76,7 +83,7 @@
         </div>
         <div class="trade-capital-slider-shell" aria-hidden="true">
             <input id="trade_initial_capital_slider" class="trade-capital-slider" type="range" min="1000"
-                   max="1000000" step="100" value="{{ backtest_initial_capital|int }}">
+                   max="1000000" step="100" tabindex="-1" value="{{ backtest_initial_capital|int }}">
         </div>
     </div>
     {% endif %}
@@ -88,7 +95,7 @@
     </div>
     <div class="field-checkbox field-switch">
         <input type="hidden" name="stop_loss" value="0">
-        {{ render_switch("stop_loss", labels.backtest_stop_loss, "stop_loss", checked=stop_loss_enabled, row_class="switch-row switch-row--plain", input_attrs='title="' ~ labels.backtest_stop_loss_help ~ '"') }}
+        {{ render_switch("stop_loss", labels.backtest_stop_loss, "stop_loss", checked=stop_loss_enabled, row_class="switch-row switch-row--plain", input_attrs={"title": labels.backtest_stop_loss_help}) }}
     </div>
     <div class="field-checkbox field-switch" data-backtest-trade-details-field>
         <input type="hidden" name="show_trade_details" value="0">

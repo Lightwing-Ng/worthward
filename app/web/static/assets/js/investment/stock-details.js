@@ -1,7 +1,7 @@
 /**
  * Investment stock-details composition and chart runtime.
  *
- * Code version: v0.44.6
+ * Code version: v0.44.7
  * - Added: Use local lot assignments in Portfolio realized P&L.
  * - Added: Portfolio-level realized P&L alongside broker-attributed sell rows.
  * - Fixed: The live cost-lot snapshot reports the quote observation date.
@@ -36,7 +36,7 @@ import {
     aggregateInvestmentScopedPositionStates,
     isInvestmentRealizedPnlUnavailable,
     parseInvestmentOptionalNumber,
-} from './data-utils.js?v=investment-data-utils-v1.127.4';
+} from './data-utils.js?v=investment-data-utils-v1.127.5';
 import {
     INVESTMENT_TRADE_MARKER_GLOW_MAX_DISTANCE_PX,
     INVESTMENT_TRADE_MARKER_GLOW_MAX_NEIGHBORS,
@@ -89,9 +89,15 @@ import {
     createInvestmentStockDetailsChipChart,
 } from './stock-details-chip-chart.js?v=investment-stock-details-chip-chart-v1.5.3';
 
+import {
+    getOrCreateInvestmentChartTooltip,
+    hideInvestmentChartTooltip,
+    renderInvestmentChartTooltipRows,
+} from './chart-primitives.js?v=investment-chart-primitives-v1.0.0';
+
 const aggregateInvestmentStockDetailPositionStates = aggregateInvestmentScopedPositionStates;
 
-export const INVESTMENT_STOCK_DETAILS_MODULE_VERSION = 'v0.44.6';
+export const INVESTMENT_STOCK_DETAILS_MODULE_VERSION = 'v0.44.7';
 
 export function resolveInvestmentStockDetailsHistoricalUnrealizedPnl(snapshot, {
     ledgerDate,
@@ -399,6 +405,8 @@ export function createInvestmentStockDetailsUtils({
         normalizePriceHistoryPayload,
     });
     function destroyInvestmentStockDetailsPriceChart() {
+        incrementInvestmentStockDetailsPriceChartRequestSerial();
+        hideInvestmentChartTooltip('data-investment-stock-details-tooltip');
         clearInvestmentStockDetailsVisibleLayoutTimer();
         const chartInstance = getInvestmentStockDetailsPriceChartInstance();
         if (chartInstance) {
@@ -429,10 +437,12 @@ export function createInvestmentStockDetailsUtils({
                 window.clearTimeout(chartCanvas._layoutSyncTimer);
                 chartCanvas._layoutSyncTimer = 0;
             }
-            chartCanvas._scheduleLayoutSync = null;
-            chartCanvas._syncInvestmentStockDetailsRealtimePulse = null;
-            chartCanvas._syncInvestmentStockDetailsTheme = null;
-            chartCanvas._investmentStockDetailsChart = null;
+            if (chartCanvas) {
+                chartCanvas._scheduleLayoutSync = null;
+                chartCanvas._syncInvestmentStockDetailsRealtimePulse = null;
+                chartCanvas._syncInvestmentStockDetailsTheme = null;
+                chartCanvas._investmentStockDetailsChart = null;
+            }
             chartInstance.destroy();
             setInvestmentStockDetailsPriceChartInstance(null);
         }
@@ -448,7 +458,7 @@ export function createInvestmentStockDetailsUtils({
         }
 
         destroyInvestmentStockDetailsPriceChart();
-        const renderRequestId = incrementInvestmentStockDetailsPriceChartRequestSerial();
+        const renderRequestId = getInvestmentStockDetailsPriceChartRequestSerial();
         const normalizedTicker = getInvestmentCanonicalTicker(ticker);
         if (!normalizedTicker || !window.Chart) {
             chartHost.innerHTML = '<div class="investment-stock-details-price-chart-empty">Price history is unavailable for this ticker.</div>';
@@ -1461,21 +1471,11 @@ export function createInvestmentStockDetailsUtils({
                 realtimeMarkerElement.hidden = false;
             },
         };
-        const getOrCreateTooltip = () => {
-            let tooltip = document.querySelector('[data-investment-stock-details-tooltip="1"]');
-            if (tooltip) return tooltip;
-            tooltip = document.createElement('div');
-            tooltip.className = 'chart-tooltip';
-            tooltip.dataset.investmentStockDetailsTooltip = '1';
-            tooltip.style.position = 'fixed';
-            tooltip.innerHTML = '<p class="chart-tooltip-date"></p><div class="chart-tooltip-list"></div>';
-            document.body.appendChild(tooltip);
-            return tooltip;
-        };
+        let tooltipElement = null;
         let activeStockDetailsHoverDate = '';
         let activeStockDetailsTooltipPresentation = '';
         const externalTooltipHandler = ({ chart, tooltip }) => {
-            const tooltipEl = getOrCreateTooltip();
+            const tooltipEl = tooltipElement ||= getOrCreateInvestmentChartTooltip('data-investment-stock-details-tooltip');
             if (tooltip.opacity === 0) {
                 const wasTrackingPrice = activeStockDetailsTooltipPresentation !== '';
                 syncChipSnapshot();
@@ -1555,7 +1555,6 @@ export function createInvestmentStockDetailsUtils({
                         ? (numericValue >= 0 ? resolvedTheme.accentPositive : resolvedTheme.accentSecondary)
                         : resolvedTheme.muted,
                     valueClass: hasValue ? getSignedMetricClass(numericValue) : '',
-                    bulletHtml: '<span class="chart-tooltip-dot" aria-hidden="true"></span>',
                 };
             };
             const tooltipRows = [
@@ -1563,19 +1562,16 @@ export function createInvestmentStockDetailsUtils({
                     label: 'Position',
                     value: formatShareCount(shares),
                     color: resolvedTheme.accentPrimary,
-                    bulletHtml: '<span class="chart-tooltip-dot" aria-hidden="true"></span>',
                 },
                 {
                     label: 'Market value',
                     value: Number.isFinite(marketValue) ? formatMoney(marketValue) : '--',
                     color: resolvedTheme.accentSecondary,
-                    bulletHtml: '<span class="chart-tooltip-dot" aria-hidden="true"></span>',
                 },
                 {
                     label: getInvestmentStockDetailsAveragePriceLabel(),
                     value: Number.isFinite(averagePrice) ? formatMoney(averagePrice) : '--',
                     color: resolvedTheme.muted,
-                    bulletHtml: '<span class="chart-tooltip-dot" aria-hidden="true"></span>',
                 },
                 buildPnlRow('Unrealized P&L', unrealizedPnl, {
                     flat: shares !== null && Math.abs(shares) <= 1e-9,
@@ -1587,7 +1583,6 @@ export function createInvestmentStockDetailsUtils({
                     label: 'Buy shares',
                     value: formatShareCount(buyQuantity),
                     color: resolvedTheme.accentPositive,
-                    bulletHtml: '<span class="chart-tooltip-dot" aria-hidden="true"></span>',
                 });
             }
             if (Number.isFinite(sellQuantity) && sellQuantity > 0) {
@@ -1595,17 +1590,9 @@ export function createInvestmentStockDetailsUtils({
                     label: 'Sell shares',
                     value: formatShareCount(sellQuantity),
                     color: resolvedTheme.accentSecondary,
-                    bulletHtml: '<span class="chart-tooltip-dot" aria-hidden="true"></span>',
                 });
             }
-            listEl.innerHTML = tooltipRows.map((row) => `
-                <div class="chart-tooltip-row">
-                    ${row.bulletHtml.replace('class="chart-tooltip-dot"', `class="chart-tooltip-dot" style="background:${row.color}"`)}
-                    <span aria-hidden="true"></span>
-                    <span class="chart-tooltip-label">${row.label}</span>
-                    <span class="chart-tooltip-value${row.valueClass ? ` ${row.valueClass}` : ''}">${row.value}</span>
-                </div>
-            `).join('');
+            renderInvestmentChartTooltipRows(listEl, tooltipRows);
             const canvasRect = chart.canvas.getBoundingClientRect();
             const tooltipRect = tooltipEl.getBoundingClientRect();
             const padding = 12;
@@ -1639,7 +1626,7 @@ export function createInvestmentStockDetailsUtils({
 
         let didNotifyChartReady = false;
         const notifyChartReady = () => {
-            if (didNotifyChartReady) return;
+            if (didNotifyChartReady || renderRequestId !== getInvestmentStockDetailsPriceChartRequestSerial()) return;
             didNotifyChartReady = true;
             if (typeof syncInvestmentSharePreview === 'function') {
                 syncInvestmentSharePreview();
@@ -1916,6 +1903,17 @@ export function createInvestmentStockDetailsUtils({
                 }
                 syncStockDetailsHoverState(chart, null);
             }, { signal });
+            let scrollFrame = 0;
+            window.addEventListener('scroll', ({target}) => {
+                if ((target instanceof Element && !target.contains(chartCanvas)) || scrollFrame) return;
+                scrollFrame = window.requestAnimationFrame(() => {
+                    scrollFrame = 0;
+                    if (!signal.aborted) chartCanvas._stockDetailsChipChart?.redraw(chart);
+                });
+            }, {capture: true, signal});
+            signal.addEventListener('abort', () => {
+                if (scrollFrame) window.cancelAnimationFrame(scrollFrame);
+            }, {once: true});
         };
         attachStockDetailsHover(chartInstance);
         const attachStockDetailsResizeSync = (chart) => {

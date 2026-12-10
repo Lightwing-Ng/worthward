@@ -1,4 +1,4 @@
-{# Code version: v0.10.0 #}
+{# Code version: v0.10.1 #}
 
 {% macro render_notice_banner(
     title='',
@@ -85,17 +85,17 @@
 </article>
 {%- endmacro %}
 
-{% macro render_segmented_control(shell_class, name, active_value, options, shell_attrs='', overflow_frame=false, frame_class='') -%}
+{% macro render_segmented_control(shell_class, name, active_value, options, shell_attrs=none, overflow_frame=false, frame_class='') -%}
 {% if overflow_frame %}
 <div class="segmented-control-overflow-frame{% if frame_class %} {{ frame_class }}{% endif %}"
      data-segmented-overflow-frame
      data-overflow-start="0"
      data-overflow-end="0">
 {% endif %}
-<div class="segmented-control {{ shell_class }}"{% if shell_attrs %} {{ shell_attrs|safe }}{% endif %}>
+<div class="segmented-control {{ shell_class }}"{% if shell_attrs %}{{ shell_attrs|xmlattr }}{% endif %}>
     {% for option in options %}
-    <label class="segmented-control-option{% if option.class_name %} {{ option.class_name }}{% endif %}" for="{{ option.id }}"{% if option.hidden %} hidden{% endif %}{% if option.label_attrs %} {{ option.label_attrs|safe }}{% endif %}>
-        <input id="{{ option.id }}" name="{{ name }}" type="radio" value="{{ option.value }}" {% if option.value == active_value %}checked{% endif %}{% if option.disabled %} disabled{% endif %}{% if option.input_attrs %} {{ option.input_attrs|safe }}{% endif %}>
+    <label class="segmented-control-option{% if option.class_name %} {{ option.class_name }}{% endif %}" for="{{ option.id }}"{% if option.hidden %} hidden{% endif %}{% if option.label_attrs %}{{ option.label_attrs|xmlattr }}{% endif %}>
+        <input id="{{ option.id }}" name="{{ name }}" type="radio" value="{{ option.value }}" {% if option.value == active_value %}checked{% endif %}{% if option.disabled %} disabled{% endif %}{% if option.input_attrs %}{{ option.input_attrs|xmlattr }}{% endif %}>
         <span>{{ option.label }}</span>
     </label>
     {% endfor %}
@@ -105,11 +105,11 @@
 {% endif %}
 {%- endmacro %}
 
-{% macro render_switch(input_id, label='', input_name='', input_value='1', checked=false, row_class='switch-row', label_class='switch-label', input_attrs='', row_attrs='') -%}
-<label class="{{ row_class }}" for="{{ input_id }}"{% if row_attrs %} {{ row_attrs|safe }}{% endif %}>
+{% macro render_switch(input_id, label='', input_name='', input_value='1', checked=false, row_class='switch-row', label_class='switch-label', input_attrs=none, row_attrs=none) -%}
+<label class="{{ row_class }}" for="{{ input_id }}"{% if row_attrs %}{{ row_attrs|xmlattr }}{% endif %}>
     <span class="{{ label_class }}">{% if caller is defined %}{{ caller() }}{% else %}{{ label }}{% endif %}</span>
     <span class="ios-switch-shell">
-        <input id="{{ input_id }}"{% if input_name %} name="{{ input_name }}"{% endif %} type="checkbox" value="{{ input_value }}" {% if checked %}checked {% endif %}{% if input_attrs %}{{ input_attrs|safe }}{% endif %}>
+        <input id="{{ input_id }}"{% if input_name %} name="{{ input_name }}"{% endif %} type="checkbox" value="{{ input_value }}"{% if checked %} checked{% endif %}{% if input_attrs %}{{ input_attrs|xmlattr }}{% endif %}>
         <span class="ios-switch-slider" aria-hidden="true"></span>
     </span>
 </label>
@@ -173,7 +173,11 @@
             {"id": "range_period", "value": "period", "label": labels.range_mode_period},
             {"id": "range_exact", "value": "exact", "label": labels.range_mode_exact},
         ],
-        'data-active="' ~ (range_mode if range_mode == "exact" else "period") ~ '" data-option-count="2" style="--segmented-option-count: 2; --segmented-active-index: ' ~ (1 if range_mode == "exact" else 0) ~ ';"'
+        {
+            "data-active": range_mode if range_mode == "exact" else "period",
+            "data-option-count": "2",
+            "style": "--segmented-option-count: 2; --segmented-active-index: " ~ (1 if range_mode == "exact" else 0) ~ ";",
+        }
     ) }}
 </div>
 {% endif %}
@@ -220,7 +224,11 @@
             {"id": "range_period", "value": "period", "label": labels.range_mode_period},
             {"id": "range_exact", "value": "exact", "label": labels.range_mode_exact},
         ],
-        'data-active="' ~ (range_mode if range_mode == "exact" else "period") ~ '" data-option-count="2" style="--segmented-option-count: 2; --segmented-active-index: ' ~ (1 if range_mode == "exact" else 0) ~ ';"'
+        {
+            "data-active": range_mode if range_mode == "exact" else "period",
+            "data-option-count": "2",
+            "style": "--segmented-option-count: 2; --segmented-active-index: " ~ (1 if range_mode == "exact" else 0) ~ ";",
+        }
     ) }}
 </div>
 {% endif %}

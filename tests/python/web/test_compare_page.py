@@ -1,7 +1,7 @@
 """
 Tests for compare page ticker control rendering.
 
-Code version: v0.16.5
+Code version: v0.16.6
 """
 
 from __future__ import annotations
@@ -648,7 +648,7 @@ class ComparePageTests(unittest.TestCase):
         )
         self.assertRegex(
             market_cap_html,
-            r'id="show_chips" name="chips" type="checkbox" value="1" disabled data-chips-input',
+            r'id="show_chips" name="chips" type="checkbox" value="1" disabled="" data-chips-input=""',
         )
         self.assertNotRegex(
             market_cap_html,
@@ -1219,10 +1219,10 @@ class ComparePageTests(unittest.TestCase):
         self.assertIn("AAPL Holdings", html)
         self.assertIn('data-price-only-field', html)
         self.assertNotIn('data-price-only-field hidden', html)
-        self.assertIn('id="price_only" name="price_only" type="checkbox" value="1" ', html)
-        self.assertNotIn('id="price_only" name="price_only" type="checkbox" value="1"  disabled', html)
+        self.assertIn('id="price_only" name="price_only" type="checkbox" value="1"', html)
+        self.assertNotRegex(html, r'<input id="price_only"[^>]*\bdisabled\b')
         self.assertIn('data-dividend-reinvest-field', html)
-        self.assertNotIn('id="include_dividends" name="dividends" type="checkbox" value="1"  disabled', html)
+        self.assertNotRegex(html, r'<input id="include_dividends"[^>]*\bdisabled\b')
         self.assertIn('id="compare_summary_date_range"', html)
         self.assertIn('class="compare-summary-date-range"', html)
         self.assertNotIn("TTM yield", html)

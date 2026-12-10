@@ -1,12 +1,13 @@
 """Build the backtest settings web-runtime context.
 
-Code version: v0.3.1
+Code version: v0.3.2
 """
 
 from __future__ import annotations
 
 from datetime import datetime, timezone
 
+from app.infrastructure.broker_market_data import read_market_store_date_bounds
 from app.infrastructure.storage import read_market_frame
 
 
@@ -128,6 +129,8 @@ def build_backtest_settings_context(context: dict[str, object]) -> dict[str, obj
     load_local_one_minute_history = context["load_local_one_minute_history"]
 
     load_profile_record = context["load_profile_record"]
+
+    load_profile_records_map = context["load_profile_records_map"]
 
     load_smtp_settings = context["load_smtp_settings"]
 
@@ -805,19 +808,24 @@ def build_backtest_settings_context(context: dict[str, object]) -> dict[str, obj
             )
             return legacy.exists() and legacy.stat().st_size > 0
 
+        profiles = load_profile_records_map()
         return [
             ticker
             for ticker in list_local_tickers()
             if _has_usable_history(ticker)
-            and has_local_profile_snapshot(ticker)
+            and normalize_ticker(ticker) in profiles
             and has_local_logo_snapshot(ticker)
         ]
 
-    def load_local_profile_snapshot(ticker: str) -> tuple[str, str] | None:
+    def load_local_profile_snapshot(ticker: str, *, profiles=None) -> tuple[str, str] | None:
         normalized_ticker = normalize_ticker_input(ticker)
         fallback_logo_url = ""
         for candidate in iter_investment_store_ticker_aliases(ticker):
-            profile_record = load_profile_record(candidate)
+            profile_record = (
+                load_profile_record(candidate)
+                if profiles is None
+                else profiles.get(normalize_ticker(candidate))
+            )
             if profile_record is None:
                 continue
             logo_url = resolve_stored_logo_url(candidate)
@@ -897,6 +905,9 @@ def build_backtest_settings_context(context: dict[str, object]) -> dict[str, obj
         include_ranges: bool,
     ) -> list[dict[str, Any]]:
         rows: list[dict[str, Any]] = []
+        if not tickers:
+            return rows
+        profiles = load_profile_records_map()
         for ticker in tickers:
             history_path = history_store_path_for(ticker)
             if not history_path.exists() or history_path.stat().st_size == 0:
@@ -910,25 +921,16 @@ def build_backtest_settings_context(context: dict[str, object]) -> dict[str, obj
                     history_path = legacy_path
                 else:
                     continue
-            profile_snapshot = load_local_profile_snapshot(ticker)
+            profile_snapshot = load_local_profile_snapshot(ticker, profiles=profiles)
             if profile_snapshot is None:
                 continue
             company_name, logo_url = profile_snapshot
             range_start = ""
             range_end = ""
-            if include_ranges:
-                try:
-                    dataset = read_market_frame(history_path, columns=["Date"])
-                    if dataset.empty:
-                        continue
-                    date_values = dataset["Date"]
-                    if isinstance(date_values, pd.DataFrame):
-                        date_values = date_values.iloc[:, 0]
-                    range_start = format_store_range_date(date_values.min())
-                    range_end = format_store_range_date(date_values.max())
-                except (ImportError, OSError, ValueError, KeyError, TypeError, RuntimeError):
-                    pass
-            daily_store_status = classify_daily_store_status(ticker)
+            date_bounds = read_market_store_date_bounds(history_path)
+            if include_ranges and date_bounds is not None:
+                range_start, range_end = map(format_store_range_date, date_bounds)
+            daily_store_status = classify_daily_store_status(ticker, date_bounds=date_bounds)
             intraday_store_status = classify_one_minute_store_status(ticker)
             rows.append(
                 {

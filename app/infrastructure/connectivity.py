@@ -1,7 +1,7 @@
 """
 Remote connectivity helpers.
 
-Code version: v0.8.1
+Code version: v0.8.2
 - Added: parallel, transport-aware dependency self-checks for Settings.
 - Removed: The retired TradingView analysis and unused legacy connectivity
   cache accessors.
@@ -10,15 +10,12 @@ Code version: v0.8.1
 
 from __future__ import annotations
 
-import contextlib
 from concurrent.futures import (
     ThreadPoolExecutor,
     as_completed,
 )
 from http.client import RemoteDisconnected
-import io
 import json
-import logging
 import os
 import smtplib
 import socket
@@ -36,6 +33,7 @@ from app.infrastructure.runtime_network import (
     open_scoped_network_url as urlopen,
     sanitize_network_diagnostic,
 )
+from app.infrastructure.yfinance_diagnostics import capture_yfinance_diagnostics
 
 YAHOO_CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart/AAPL?range=5d&interval=1d"
 PRIMARY_LOGO_PING_URL = "https://eodhd.com/img/logos/US/TQQQ.png"
@@ -603,30 +601,16 @@ def _probe_yahoo_chart_endpoint() -> bool:
 
 
 def _probe_yfinance_history() -> bool:
-    stderr_buffer = io.StringIO()
-    stdout_buffer = io.StringIO()
-    log_buffer = io.StringIO()
-    yfinance_logger = logging.getLogger("yfinance")
-    diagnostic_handler = logging.StreamHandler(log_buffer)
-    diagnostic_handler.setLevel(logging.ERROR)
-    previous_propagate = yfinance_logger.propagate
-    yfinance_logger.addHandler(diagnostic_handler)
-    yfinance_logger.propagate = False
-    try:
-        with contextlib.redirect_stderr(stderr_buffer), contextlib.redirect_stdout(stdout_buffer):
-            probe = yf.download(
-                "AAPL",
-                period="5d",
-                interval="1d",
-                progress=False,
-                threads=False,
-                timeout=6,
-                session=get_yfinance_session(),
-            )
-    finally:
-        yfinance_logger.propagate = previous_propagate
-        yfinance_logger.removeHandler(diagnostic_handler)
-        diagnostic_handler.close()
+    with capture_yfinance_diagnostics(quiet_logs=True):
+        probe = yf.download(
+            "AAPL",
+            period="5d",
+            interval="1d",
+            progress=False,
+            threads=False,
+            timeout=6,
+            session=get_yfinance_session(),
+        )
     return not probe.empty and "Close" in probe.columns
 
 

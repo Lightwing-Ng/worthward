@@ -1,4 +1,4 @@
-/* Code version: v1.3.1 */
+/* Code version: v1.3.2 */
 (() => {
     const create = (context) => {
         const {
@@ -387,6 +387,9 @@
             parts.dropdown.hidden = !isOpen;
             parts.trigger.setAttribute("aria-expanded", isOpen ? "true" : "false");
             parts.field.classList.toggle("is-open", isOpen);
+            if (parts.field.classList.contains("investment-import-broker-field")) {
+                document.body.classList.toggle("investment-import-broker-open", isOpen);
+            }
             if (isOpen) {
                 positionSharedSelectDropdown(field);
             } else {

@@ -1,4 +1,4 @@
-{# Code version: v1.13.0 #}
+{# Code version: v1.13.1 #}
 {% extends "base.html" %}
 {% from "_macros.html" import render_broker_select_options, render_notice_banner, render_segmented_control with context %}
 {% set sidebar_title = "Trade" %}
@@ -125,7 +125,7 @@
                                         {"id": "live_trading_side_buy", "value": "buy", "label": "Buy"},
                                         {"id": "live_trading_side_sell", "value": "sell", "label": "Sell"},
                                     ],
-                                    'id="live_trading_side_control" data-active="buy" data-option-count="2"'
+                                    {"id": "live_trading_side_control", "data-active": "buy", "data-option-count": "2"}
                                 ) }}
                             </div>
 
@@ -200,7 +200,12 @@
                                             {"id": "live_trading_range_day", "value": "current-day", "label": "Current day"},
                                             {"id": "live_trading_range_3d", "value": "3d", "label": "3D"},
                                         ],
-                                        'id="live_trading_range_control" data-active="current-day" data-option-count="2" aria-label="Range"'
+                                        {
+                                            "id": "live_trading_range_control",
+                                            "data-active": "current-day",
+                                            "data-option-count": "2",
+                                            "aria-label": "Range",
+                                        }
                                     ) }}
                                 </div>
                             </div>
