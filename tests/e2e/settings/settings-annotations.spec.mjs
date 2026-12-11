@@ -1,4 +1,4 @@
-/* Code version: v1.4.1 */
+/* Code version: v1.4.2 */
 import {expect, test} from '@playwright/test';
 
 for (const width of [1138, 800, 390]) {
@@ -219,11 +219,7 @@ test('Settings sidebar effects escape the centered page at ultrawide width', asy
         for (let node = sidebar.parentElement; node; node = node.parentElement) {
             const style = getComputedStyle(node);
             if (style.overflowX !== 'visible' || style.overflowY !== 'visible') {
-                clippingAncestors.push({
-                    selector: node.id || node.className || node.tagName,
-                    x: style.overflowX,
-                    y: style.overflowY,
-                });
+                clippingAncestors.push(node);
             }
         }
         return {
@@ -231,7 +227,8 @@ test('Settings sidebar effects escape the centered page at ultrawide width', asy
             sidebarLeft: sidebarBounds.left,
             pageOverflow: getComputedStyle(pageShell).overflow,
             appShellOverflow: getComputedStyle(appShell).overflow,
-            clippingAncestors,
+            pageClipsSidebarEffects: clippingAncestors.includes(pageShell),
+            firstClippingAncestorIsBody: clippingAncestors[0] === document.body,
             documentOverflow: document.documentElement.scrollWidth
                 - document.documentElement.clientWidth,
         };
@@ -241,8 +238,8 @@ test('Settings sidebar effects escape the centered page at ultrawide width', asy
     expect(geometry.sidebarLeft).toBeGreaterThanOrEqual(geometry.pageLeft);
     expect(geometry.pageOverflow).toBe('visible');
     expect(geometry.appShellOverflow).toBe('visible');
-    expect(geometry.clippingAncestors.some(({selector}) => selector === 'page')).toBe(false);
-    expect(geometry.clippingAncestors[0].selector).toBe('BODY');
+    expect(geometry.pageClipsSidebarEffects).toBe(false);
+    expect(geometry.firstClippingAncestorIsBody).toBe(true);
     expect(geometry.documentOverflow).toBeLessThanOrEqual(1);
 });
 

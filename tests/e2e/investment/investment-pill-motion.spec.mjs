@@ -1,4 +1,4 @@
-/* Code version: v1.0.3 */
+/* Code version: v1.0.4 */
 import {expect, test} from '@playwright/test';
 import {mockInvestmentReadApis} from '../critical_flows/support.mjs';
 
@@ -44,6 +44,9 @@ test('does not rewrite the broker select while the Investment page is idle', asy
 
 test('moves the view pill in the click task and renders the view after its first frame', async ({page}) => {
     await loadInvestmentPage(page, 'view=metrics');
+    // Initial data hydration reapplies the URL state before the page is ready for input.
+    await expect(page.locator('#investment_history [data-investment-history-row]')).toHaveCount(2);
+    await expect(page.locator('#workspace_modal_overlay')).toBeHidden();
     const segmented = page.locator('#investment_view_segmented');
     const snapshot = await segmented.evaluate((control) => {
         const readPill = () => control.style.getPropertyValue('--segmented-pill-left');
