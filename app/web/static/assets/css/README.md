@@ -1,6 +1,6 @@
 # CSS architecture
 
-Documentation version: `v1.7.1`
+Documentation version: `v1.7.2`
 
 `app.css` is the manifest-style entrypoint. Its import order is part of the
 cascade contract and must match the source exactly.
@@ -21,12 +21,15 @@ cascade contract and must match the source exactly.
 12. `views/settings.css`
 13. `views/settings-sections.css`
 14. `views/trade.css`
-15. `views/investment.css`
-16. `views/investment-tables.css`
-17. `utilities/responsive.css`
-18. `foundation/motion.css`
-19. `components/continuous-corners.css`
-20. `components/workspace-grid.css`
+15. `views/investment-live-trading.css`
+16. `views/investment.css`
+17. `views/investment-tables.css`
+18. `utilities/responsive.css`
+19. `foundation/motion.css`
+20. `components/continuous-corners.css`
+21. `components/workspace-grid.css`
+
+The Beta route loads `views/beta.css` separately after the shared manifest.
 
 ## Cache versions
 

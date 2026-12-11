@@ -1,6 +1,6 @@
 """Build the foundation web-runtime context.
 
-Code version: v0.5.0
+Code version: v0.5.1
 """
 
 from __future__ import annotations
@@ -426,6 +426,7 @@ def build_foundation_context(context: dict[str, object]) -> dict[str, object]:
             )
             missing_requested_dates = requested_dates - available_dates
             if not use_overnight_source:
+                extra_date_frames = []
                 for requested_date in sorted(missing_requested_dates):
                     try:
                         if infer_ticker_market(ticker) == "US":
@@ -451,12 +452,7 @@ def build_foundation_context(context: dict[str, object]) -> dict[str, object]:
                             prepared_exact_dataset,
                             ticker,
                         )
-                        date_frame = (
-                            pd.concat([date_frame, exact_date_frame], ignore_index=True)
-                            .drop_duplicates(subset=["Date"])
-                            .sort_values("Date")
-                            .reset_index(drop=True)
-                        )
+                        extra_date_frames.append(exact_date_frame)
                     except (
                         ImportError,
                         OSError,
@@ -472,6 +468,13 @@ def build_foundation_context(context: dict[str, object]) -> dict[str, object]:
                         )
                         if ticker not in refresh_failures:
                             refresh_failures.append(ticker)
+                if extra_date_frames:
+                    date_frame = (
+                        pd.concat([date_frame, *extra_date_frames], ignore_index=True)
+                        .drop_duplicates(subset=["Date"])
+                        .sort_values("Date")
+                        .reset_index(drop=True)
+                    )
             if dates_to_probe and dates_to_probe.issubset(
                 set(date_frame["Date"].dt.date) if not date_frame.empty else set()
             ):

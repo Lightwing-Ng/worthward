@@ -1,6 +1,6 @@
 """Lossless, compressed investment snapshots with transactional block updates.
 
-Code version: v1.0.0
+Code version: v1.0.1
 """
 
 from __future__ import annotations
@@ -37,13 +37,13 @@ def fsync_directory(path: Path) -> None:
 def payload_sha256(payload: dict[str, object]) -> str:
     """Fingerprint every nested value without changing financial strings or order."""
     return hashlib.sha256(
-        json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
         .encode("utf-8")
     ).hexdigest()
 
 
 def _json_bytes(value: object) -> bytes:
-    return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
 
 
 def _records(payload: dict[str, object]) -> list[tuple]:
@@ -76,12 +76,15 @@ def _manifest_sha256(has_transactions: int, records: list[tuple]) -> str:
 def _connect(path: Path, *, writable: bool = False) -> sqlite3.Connection:
     mode = "rw" if writable else "ro"
     connection = sqlite3.connect(f"{path.resolve().as_uri()}?mode={mode}", uri=True, timeout=30)
-    connection.execute("PRAGMA trusted_schema=OFF")
-    if writable:
-        if connection.execute("PRAGMA journal_mode").fetchone()[0] != "delete":
-            connection.close()
-            raise RuntimeError("The investment ledger requires rollback-journal mode.")
-        connection.execute("PRAGMA synchronous=FULL")
+    try:
+        connection.execute("PRAGMA trusted_schema=OFF")
+        if writable:
+            if connection.execute("PRAGMA journal_mode").fetchone()[0] != "delete":
+                raise RuntimeError("The investment ledger requires rollback-journal mode.")
+            connection.execute("PRAGMA synchronous=FULL")
+    except BaseException:
+        connection.close()
+        raise
     return connection
 
 
@@ -216,7 +219,10 @@ def save_payload(path: Path, payload: dict[str, object]) -> None:
             raise RuntimeError("SQLite investment ledger readback does not match its source.")
         with temporary.open("rb") as handle:
             os.fsync(handle.fileno())
-        os.link(temporary, path)
+        try:
+            os.link(temporary, path)
+        except FileExistsError as exc:
+            raise RuntimeError("The investment ledger was created concurrently. Reload before saving.") from exc
         fsync_directory(path.parent)
     finally:
         temporary.unlink(missing_ok=True)

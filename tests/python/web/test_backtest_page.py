@@ -1,7 +1,8 @@
 """
 Tests for backtest page defaults and rendering.
 
-Code version: v0.23.4
+Code version: v0.23.5
+- Added: Exercise escaped template attributes and the DCA history wrapper.
 - Fixed: Pin the 1m lookback start so fixed-date intraday fixtures do not age out
   of the six-month window as the calendar advances.
 """
@@ -52,6 +53,22 @@ class _InputAttributesParser(HTMLParser):
         attributes = dict(attrs)
         if attributes.get("id") == self.element_id:
             self.attributes = attributes
+
+
+class _DivDepthParser(HTMLParser):
+    """Track div nesting before HTML recovery can hide an unmatched wrapper."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.depth = 0
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "div":
+            self.depth += 1
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "div":
+            self.depth -= 1
 
 
 def _input_attributes_by_id(html: str, element_id: str) -> dict[str, str | None]:
@@ -182,7 +199,7 @@ class BacktestPageTests(unittest.TestCase):
         transactions_attributes = _input_attributes_by_id(html, "backtest_history_transactions")
         self.assertIn("disabled", transactions_attributes)
         self.assertIn("data-backtest-history-transactions", transactions_attributes)
-        self.assertIn('data-backtest-history-transactions-option aria-disabled="true"', html)
+        self.assertIn('data-backtest-history-transactions-option="" aria-disabled="true"', html)
         self.assertLess(html.index('data-backtest-trade-details-field'), html.index('data-trade-strategy-field'))
 
     def test_bayesian_history_inserts_price_field_between_metrics_and_transactions(self) -> None:
@@ -1261,6 +1278,24 @@ class BacktestPageTests(unittest.TestCase):
                 self.assertIn('id="backtest_view_surface"', html)
                 self.assertIn('id="backtest_history_table_wrap"', html)
 
+    def test_switch_and_segmented_macros_escape_attribute_values(self) -> None:
+        template = create_app().jinja_env.from_string(
+            '{% from "_macros.html" import render_switch, render_segmented_control %}'
+            '{{ render_switch("example_switch", input_attrs={"title": probe}) }}'
+            '{{ render_segmented_control("example", "example", "active", '
+            '[{"id": "example_radio", "value": "active", "label": "Active", '
+            '"input_attrs": {"title": probe}}], {"aria-label": probe}) }}'
+        )
+        probe = 'Label " data-probe="unexpected <strong>markup</strong>'
+        html = template.render(probe=probe)
+
+        for element_id in ("example_switch", "example_radio"):
+            attrs = _input_attributes_by_id(html, element_id)
+            self.assertEqual(attrs["title"], probe)
+            self.assertNotIn("data-probe", attrs)
+        self.assertNotIn("<strong>", html)
+        self.assertNotIn('data-probe="', html)
+
     def test_dca_is_rendered_as_a_backtest_strategy(self) -> None:
         dates = pd.date_range("2025-01-01", periods=420, freq="B")
         dca_history = pd.DataFrame({
@@ -1292,6 +1327,12 @@ class BacktestPageTests(unittest.TestCase):
         self.assertIn('<option value="6" >Sunday</option>', html)
         self.assertIn('data-strategy-param-content-sized="true"', html)
         self.assertIn('dca-transactions-shell', html)
+        history_id = html.index('id="backtest_history_view_body"')
+        history_start = html.rindex("<div", 0, history_id)
+        history_end = html.index("</article>", history_id)
+        depth_parser = _DivDepthParser()
+        depth_parser.feed(html[history_start:history_end])
+        self.assertEqual(depth_parser.depth, 0)
         self.assertIn('Amount per period', html)
         self.assertIn('id="stop_loss" name="stop_loss" type="checkbox" value="1"', html)
         self.assertNotIn(

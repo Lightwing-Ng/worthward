@@ -1,6 +1,6 @@
-{# Code version: v1.0.0 #}
+{# Code version: v1.0.1 #}
     <section class="settings-action-package settings-callout-card-warning">
-            <button type="button" class="dismiss-button workspace-modal-close" aria-label="{{ translate_ui('Close') }}" onclick="this.closest('section').remove()">
+            <button type="button" class="dismiss-button workspace-modal-close" aria-label="{{ translate_ui('Close') }}" data-settings-dismiss-callout>
                 <span class="icon icon-dismiss-control" aria-hidden="true"></span>
             </button>
             <span class="settings-nav-icon-shell settings-action-package-icon-shell settings-callout-icon-shell" aria-hidden="true"><span class="icon icon-settings-email"></span></span>
@@ -15,12 +15,12 @@
             <input type="hidden" name="port" value="587">
             <div class="settings-form-grid">
                 <div class="field">
-                    <label>{{ labels.email_smtp_host }}</label>
-                    <input type="text" class="settings-form-control" value="smtp.mail.yahoo.com" readonly aria-readonly="true">
+                    <label for="smtp_host_display">{{ labels.email_smtp_host }}</label>
+                    <input id="smtp_host_display" type="text" class="settings-form-control" value="smtp.mail.yahoo.com" readonly aria-readonly="true">
                 </div>
                 <div class="field">
-                    <label>{{ labels.email_smtp_port }}</label>
-                    <input type="text" class="settings-form-control settings-form-control-numeric" value="587" inputmode="numeric" readonly aria-readonly="true">
+                    <label for="smtp_port_display">{{ labels.email_smtp_port }}</label>
+                    <input id="smtp_port_display" type="text" class="settings-form-control settings-form-control-numeric" value="587" inputmode="numeric" readonly aria-readonly="true">
                 </div>
                 <div class="field">
                     <label for="smtp_from_email">{{ labels.email_smtp_from }}</label>

@@ -1,4 +1,4 @@
-{# Code version: v1.1.1 #}
+{# Code version: v1.1.2 #}
     <section class="settings-action-package settings-callout-card-primary local-store-maintain-card"
              data-action-package-live="false"
              data-action-package-default-copy="{{ labels.local_store_maintain_note }}"
@@ -163,7 +163,7 @@
                           class="local-store-pagination-range-menu"
                           role="menu"
                           aria-label="{{ range_direction|capitalize }} pages"
-                          aria-hidden="true"
+                          aria-hidden="true" hidden
                           data-pagination-range-menu>
                         <span class="local-store-pagination-range-grid">
                             {% for range_start, range_end in item.ranges %}

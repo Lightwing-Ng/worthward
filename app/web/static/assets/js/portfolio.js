@@ -1,4 +1,4 @@
-/* Code version: v0.4.0 */
+/* Code version: v0.4.1 */
 (() => {
 	const bootstrap = window.WORTHWARD_BOOTSTRAP = window.WORTHWARD_BOOTSTRAP || {};
 	const normalizeShareAllocationEntries = (entries, resolveInitialPrice = () => null) => {
@@ -28,9 +28,15 @@
 		normalizeShareAllocationEntries,
 	});
 
+	let mountedPortfolioDonut = null;
+	let cleanupPortfolioWorkspace = null;
+
 	const initPortfolioWorkspace = () => {
 		const state = window.WORTHWARD_APP;
-		if (!state || state.currentView !== "portfolio") return;
+		if (state?.currentView !== "portfolio") {
+			cleanupPortfolioWorkspace?.();
+			return;
+		}
 
 		const startDonut = document.getElementById("portfolio_donut_start");
 		const startOrbit = document.getElementById("portfolio_donut_start_orbit");
@@ -38,9 +44,10 @@
 		const endDonut = document.getElementById("portfolio_donut_end");
 		const endOrbit = document.getElementById("portfolio_donut_end_orbit");
 		const endLogoLayer = document.getElementById("portfolio_donut_end_logo_layer");
+		if (startDonut && mountedPortfolioDonut === startDonut) return;
+		cleanupPortfolioWorkspace?.();
 		if (!startDonut || !startOrbit || !startLogoLayer || !endDonut || !endOrbit || !endLogoLayer) return;
-		if (startDonut.dataset.portfolioMounted === "1") return;
-		startDonut.dataset.portfolioMounted = "1";
+		mountedPortfolioDonut = startDonut;
 
 		const readThemeToken = (tokenName) => getComputedStyle(document.body).getPropertyValue(tokenName).trim();
 		const fallbackDonutFill = "var(--theme-glass-border)";
@@ -282,75 +289,46 @@
 			renderDonut({ donut: endDonut, orbit: endOrbit, logoLayer: endLogoLayer, entries: buildEndingEntries(resolvedEntries) });
 		};
 
-		if (window.__worthwardPortfolioPreviewHandler) {
-			window.removeEventListener("worthward:portfolio-preview", window.__worthwardPortfolioPreviewHandler);
-		}
-		window.__worthwardPortfolioPreviewHandler = (event) => {
+		const handlePreviewUpdate = (event) => {
 			renderPortfolioPreview(event.detail?.entries, event.detail?.allocation);
 		};
-		window.addEventListener("worthward:portfolio-preview", window.__worthwardPortfolioPreviewHandler);
+		window.addEventListener("worthward:portfolio-preview", handlePreviewUpdate);
 
-		if (typeof window.__worthwardPortfolioThemeCleanup === "function") {
-			window.__worthwardPortfolioThemeCleanup();
-			window.__worthwardPortfolioThemeCleanup = null;
-		}
-		const portfolioThemeMedia = window.matchMedia("(prefers-color-scheme: dark)");
-		const handlePortfolioThemeChange = () => {
-			window.requestAnimationFrame(() => {
-				const activeAccent = readThemeToken("--theme-accent-primary");
-				if (!activeAccent) return;
-				renderPortfolioPreview();
-			});
-		};
-		if (typeof portfolioThemeMedia.addEventListener === "function") {
-			portfolioThemeMedia.addEventListener("change", handlePortfolioThemeChange);
-		} else if (typeof portfolioThemeMedia.addListener === "function") {
-			portfolioThemeMedia.addListener(handlePortfolioThemeChange);
-		}
-		window.addEventListener("worthward:theme-mode-change", handlePortfolioThemeChange);
-		window.__worthwardPortfolioThemeCleanup = () => {
-			if (typeof portfolioThemeMedia.removeEventListener === "function") {
-				portfolioThemeMedia.removeEventListener("change", handlePortfolioThemeChange);
-			} else if (typeof portfolioThemeMedia.removeListener === "function") {
-				portfolioThemeMedia.removeListener(handlePortfolioThemeChange);
-			}
-			window.removeEventListener("worthward:theme-mode-change", handlePortfolioThemeChange);
-		};
-
-		if (window.__worthwardPortfolioGeometrySync) {
-			const { observer, resizeHandler, cancelFrame } = window.__worthwardPortfolioGeometrySync;
-			observer?.disconnect?.();
-			window.removeEventListener("resize", resizeHandler);
-			cancelFrame?.();
-		}
 		let geometryFrame = 0;
 		const scheduleGeometryRender = () => {
-			if (geometryFrame) window.cancelAnimationFrame(geometryFrame);
+			if (geometryFrame) return;
 			geometryFrame = window.requestAnimationFrame(() => {
 				geometryFrame = 0;
 				renderPortfolioPreview();
 			});
 		};
-		const handleGeometryResize = () => {
-			scheduleGeometryRender();
-		};
+		const portfolioThemeMedia = window.matchMedia("(prefers-color-scheme: dark)");
+		if (typeof portfolioThemeMedia.addEventListener === "function") {
+			portfolioThemeMedia.addEventListener("change", scheduleGeometryRender);
+		} else if (typeof portfolioThemeMedia.addListener === "function") {
+			portfolioThemeMedia.addListener(scheduleGeometryRender);
+		}
+		window.addEventListener("worthward:theme-mode-change", scheduleGeometryRender);
 		const geometryObserver = typeof window.ResizeObserver === "function"
-			? new ResizeObserver(() => {
-				scheduleGeometryRender();
-			})
+			? new ResizeObserver(scheduleGeometryRender)
 			: null;
 		[startDonut, startOrbit, endDonut, endOrbit].forEach((element) => {
 			geometryObserver?.observe(element);
 		});
-		window.addEventListener("resize", handleGeometryResize, { passive: true });
-		window.__worthwardPortfolioGeometrySync = {
-			observer: geometryObserver,
-			resizeHandler: handleGeometryResize,
-			cancelFrame: () => {
-				if (!geometryFrame) return;
-				window.cancelAnimationFrame(geometryFrame);
-				geometryFrame = 0;
-			},
+		window.addEventListener("resize", scheduleGeometryRender, { passive: true });
+		cleanupPortfolioWorkspace = () => {
+			window.removeEventListener("worthward:portfolio-preview", handlePreviewUpdate);
+			window.removeEventListener("worthward:theme-mode-change", scheduleGeometryRender);
+			window.removeEventListener("resize", scheduleGeometryRender);
+			if (typeof portfolioThemeMedia.removeEventListener === "function") {
+				portfolioThemeMedia.removeEventListener("change", scheduleGeometryRender);
+			} else if (typeof portfolioThemeMedia.removeListener === "function") {
+				portfolioThemeMedia.removeListener(scheduleGeometryRender);
+			}
+			geometryObserver?.disconnect();
+			if (geometryFrame) window.cancelAnimationFrame(geometryFrame);
+			mountedPortfolioDonut = null;
+			cleanupPortfolioWorkspace = null;
 		};
 
 		renderPortfolioPreview();

@@ -1,7 +1,7 @@
 /**
  * Shared pagination primitives.
  *
- * Code version: v1.2.7
+ * Code version: v1.2.8
  * - Fixed: A selected hidden-page range navigates to its page nearest the
  *   current page for both button targets and link destinations.
  * - Fixed: Omit singleton trailing ranges already covered by the direct last page.
@@ -230,7 +230,7 @@ export function renderLocalStorePaginationItem(item, options = {}) {
             + '<span class="local-store-page-ellipsis-dots" aria-hidden="true"></span></button>'
             + `<span id="${menuId}" class="local-store-pagination-range-menu" role="menu" `
             + `aria-label="${direction.charAt(0).toUpperCase() + direction.slice(1)} ${rangeUnit}" `
-            + 'aria-hidden="true" data-pagination-range-menu>'
+            + 'aria-hidden="true" hidden data-pagination-range-menu>'
             + `<span class="local-store-pagination-range-grid">${rangeMarkup}</span></span></span>`;
     }
 
@@ -558,7 +558,10 @@ function setLocalStorePaginationRangePickerOpen(
     picker.classList.toggle('is-open', shouldOpen);
     picker.closest('.local-store-pagination')?.classList.toggle('has-open-range', shouldOpen);
     trigger?.setAttribute('aria-expanded', shouldOpen ? 'true' : 'false');
-    menu?.setAttribute('aria-hidden', shouldOpen ? 'false' : 'true');
+    if (menu) {
+        menu.hidden = !shouldOpen;
+        menu.setAttribute('aria-hidden', shouldOpen ? 'false' : 'true');
+    }
     if (!shouldOpen) {
         menu?.classList.remove('is-below', 'is-scrollable');
         menu?.style.removeProperty('--pagination-range-menu-shift-x');
@@ -566,6 +569,7 @@ function setLocalStorePaginationRangePickerOpen(
         return;
     }
     window.requestAnimationFrame(() => {
+        if (menu?.hidden) return;
         positionLocalStorePaginationRangeMenu(picker);
         if (focusFirst) {
             menu?.querySelector('.local-store-pagination-range-option')?.focus();
@@ -727,10 +731,13 @@ export function renderLocalStorePagination(pagination, state, options = {}) {
 export function bindLocalStorePagination(
     pagination,
     onNavigate,
-    {pageTargetAttribute = 'data-pagination-target'} = {},
+    {pageTargetAttribute = 'data-pagination-target', signal} = {},
 ) {
-    if (!pagination || pagination.dataset.paginationBound === '1') return;
+    if (!pagination || pagination.dataset.paginationBound === '1' || signal?.aborted) return;
     pagination.dataset.paginationBound = '1';
+    signal?.addEventListener('abort', () => {
+        delete pagination.dataset.paginationBound;
+    }, {once: true});
     pagination.addEventListener('click', (event) => {
         const button = event.target?.closest?.(`[${pageTargetAttribute}]`);
         if (!button || button.classList.contains('local-store-page-placeholder')) return;
@@ -743,7 +750,7 @@ export function bindLocalStorePagination(
         );
         if (button instanceof HTMLAnchorElement) event.preventDefault();
         onNavigate?.(targetPage, {button, event, animationState});
-    });
+    }, {signal});
 }
 
 export function syncLocalStorePaginationActivePage(

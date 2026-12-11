@@ -1,4 +1,4 @@
-/* Code version: v0.40.0 */
+/* Code version: v0.40.1 */
 
 .style-token-allocation-demo {
     display: grid;
@@ -1478,7 +1478,7 @@ div.style-token-modal-demo {
     min-width: 0;
     padding: 12px;
     border: 1px solid var(--theme-glass-border);
-    border-radius: var(--radius-card);
+    border-radius: var(--radius-panel);
     background: var(--theme-panel);
 }
 
@@ -1629,18 +1629,14 @@ div.style-token-modal-demo {
     gap: 12px;
     min-width: 0;
     padding: 14px;
+    scroll-margin-top: 12px;
     border: 1px solid var(--theme-glass-border);
-    border-radius: var(--radius-card);
+    border-radius: var(--radius-soft);
     background: var(--theme-panel);
 }
 
 .settings-color-token-intro-copy {
     max-width: 780px;
-}
-
-.settings-color-token-group {
-    scroll-margin-top: 12px;
-    border-radius: var(--radius-soft);
 }
 
 .settings-color-token-group-header {

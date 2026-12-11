@@ -1,7 +1,7 @@
 /**
  * Investment transaction and valuation helpers.
  *
- * Code version: v1.127.4
+ * Code version: v1.127.5
  * - Added: Pass explicit lot assignments into portfolio sell attribution.
  * - Added: Independent portfolio sell attribution for Stock details.
  * - Fixed: Loads extracted position-boundary helpers with synchronized module versions.
@@ -258,7 +258,7 @@ import {
 } from './data-utils/interest-accruals.js?v=investment-data-utils-interest-accruals-v1.0.0';
 import {
     createInvestmentPositionValuationUtils,
-} from './data-utils/position-valuation.js?v=investment-data-utils-position-valuation-v1.3.7';
+} from './data-utils/position-valuation.js?v=investment-data-utils-position-valuation-v1.3.8';
 import {
     createInvestmentReconciliationUtils,
 } from './data-utils/reconciliation.js?v=investment-data-utils-reconciliation-v1.8.1';
@@ -267,10 +267,10 @@ import {
 } from './data-utils/portfolio-attribution.js?v=investment-data-utils-portfolio-attribution-v1.1.0';
 import {
     createInvestmentSummaryUtils,
-} from './data-utils/summaries.js?v=investment-data-utils-summaries-v1.4.1';
+} from './data-utils/summaries.js?v=investment-data-utils-summaries-v1.4.2';
 import {
     createInvestmentTransactionPresentationUtils,
-} from './data-utils/transaction-presentation.js?v=investment-data-utils-transaction-presentation-v1.5.0';
+} from './data-utils/transaction-presentation.js?v=investment-data-utils-transaction-presentation-v1.5.1';
 
 export const INVESTMENT_REPLAY_ORDER_SYMBOL = Symbol('investmentReplayOrder');
 
@@ -836,7 +836,7 @@ export function createInvestmentDataUtils({
     };
 }
 
-export const INVESTMENT_DATA_UTILS_MODULE_VERSION = 'v1.127.4';
+export const INVESTMENT_DATA_UTILS_MODULE_VERSION = 'v1.127.5';
 
 export function isInvestmentRealizedPnlUnavailable(summary) {
     if (typeof summary?.realizedPnlUnavailable === 'boolean') {

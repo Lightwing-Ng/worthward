@@ -1,7 +1,7 @@
 """
 Broker-backed market data services.
 
-Code version: v0.20.0
+Code version: v0.20.1
 - Added: Legacy SDK quote contexts explicitly request US overnight data.
 - Fixed: Daily candles now resolve their trading dates in each ticker's native
   market timezone instead of applying New York dates to every market.
@@ -18,6 +18,7 @@ from datetime import date, datetime, timedelta, timezone
 from importlib import import_module
 from importlib.metadata import PackageNotFoundError, version as package_version
 import json
+from pathlib import Path
 from threading import Event, Lock, Thread
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -1437,24 +1438,26 @@ def refresh_longbridge_one_minute_store(ticker: str, settings: BrokerSettings) -
         return new_dataset
 
 
-def has_recent_one_minute_store(ticker: str) -> bool:
-    path = intraday_history_store_path_for(ticker, "1m")
-    if not path.exists() or path.stat().st_size == 0:
-        return False
+def read_market_store_date_bounds(path: Path) -> tuple[pd.Timestamp, pd.Timestamp] | None:
+    """Read and normalize the date-only projection once for market store status."""
     try:
+        if path.stat().st_size == 0:
+            return None
         dataset = read_market_frame(path, columns=["Date"])
+        dates = _read_store_dates_as_new_york_naive(dataset["Date"]).dropna()
     except Exception:
-        return False
-    if dataset.empty:
-        return False
-    date_values = _read_store_dates_as_new_york_naive(dataset["Date"]).dropna()
-    return not date_values.empty
+        return None
+    if dates.empty:
+        return None
+    return dates.min(), dates.max()
+
+
+def has_recent_one_minute_store(ticker: str) -> bool:
+    return read_market_store_date_bounds(intraday_history_store_path_for(ticker, "1m")) is not None
 
 
 def _is_market_data_fresh(max_date: datetime, now: datetime | pd.Timestamp | None = None) -> bool:
-    """
-    Checks if market data is fresh up to the most recent completed New York trading day.
-    """
+    """Check freshness through the most recent completed New York trading day."""
     max_date_nyt = _normalize_to_new_york_naive(max_date)
     target_date = latest_completed_nyse_trading_day(
         pd.Timestamp.now(tz=timezone.utc) if now is None else now
@@ -1462,129 +1465,65 @@ def _is_market_data_fresh(max_date: datetime, now: datetime | pd.Timestamp | Non
     return max_date_nyt.date() >= target_date.date()
 
 
+def _has_complete_market_store_span(
+    bounds: tuple[pd.Timestamp, pd.Timestamp], *, interval: str,
+) -> bool:
+    minimum_span_days = ONE_MINUTE_MIN_SPAN_DAYS if interval == "1m" else DAILY_MIN_SPAN_DAYS
+    return (bounds[1] - bounds[0]).days >= minimum_span_days
+
+
 def is_one_minute_store_complete(ticker: str) -> bool:
-    path = intraday_history_store_path_for(ticker, "1m")
-    if not path.exists() or path.stat().st_size == 0:
-        return False
-    try:
-        dataset = read_market_frame(path, columns=["Date"])
-    except Exception:
-        return False
-    if dataset.empty:
-        return False
-
-    date_values = _read_store_dates_as_new_york_naive(dataset["Date"])
-    if date_values.empty:
-        return False
-
-    min_date = date_values.min()
-    max_date = date_values.max()
-
-    # Check span context
-    span_days = (max_date - min_date).days
-    if span_days < ONE_MINUTE_MIN_SPAN_DAYS:
-        return False
-
-    # Check freshness against last trading day
-    return _is_market_data_fresh(max_date)
+    bounds = read_market_store_date_bounds(intraday_history_store_path_for(ticker, "1m"))
+    return (
+        bounds is not None
+        and _has_complete_market_store_span(bounds, interval="1m")
+        and _is_market_data_fresh(bounds[1])
+    )
 
 
 def is_one_minute_store_fresh(ticker: str) -> bool:
-    path = intraday_history_store_path_for(ticker, "1m")
-    if not path.exists() or path.stat().st_size == 0:
-        return False
-    try:
-        dataset = read_market_frame(path, columns=["Date"])
-    except Exception:
-        return False
-    if dataset.empty:
-        return False
-
-    date_values = _read_store_dates_as_new_york_naive(dataset["Date"]).dropna()
-    if date_values.empty:
-        return False
-
-    return _is_market_data_fresh(date_values.max())
+    bounds = read_market_store_date_bounds(intraday_history_store_path_for(ticker, "1m"))
+    return bounds is not None and _is_market_data_fresh(bounds[1])
 
 
 def is_daily_store_complete(ticker: str) -> bool:
-    path = history_store_path_for(ticker)
-    if not path.exists() or path.stat().st_size == 0:
-        return False
-    try:
-        dataset = read_market_frame(path, columns=["Date"])
-    except Exception:
-        return False
-    if dataset.empty:
-        return False
-
-    date_values = _read_store_dates_as_new_york_naive(dataset["Date"])
-    if date_values.empty:
-        return False
-
-    min_date = date_values.min()
-    max_date = date_values.max()
-
-    # Check span context
-    span_days = (max_date - min_date).days
-    if span_days < DAILY_MIN_SPAN_DAYS:
-        return False
-
-    # Check freshness against last trading day
-    return _is_market_data_fresh(max_date)
+    bounds = read_market_store_date_bounds(history_store_path_for(ticker))
+    return (
+        bounds is not None
+        and _has_complete_market_store_span(bounds, interval="1d")
+        and _is_market_data_fresh(bounds[1])
+    )
 
 
 def is_daily_store_fresh(ticker: str) -> bool:
-    path = history_store_path_for(ticker)
-    if not path.exists() or path.stat().st_size == 0:
-        return False
-    try:
-        dataset = read_market_frame(path, columns=["Date"])
-    except Exception:
-        return False
-    if dataset.empty:
-        return False
-
-    date_values = _read_store_dates_as_new_york_naive(dataset["Date"]).dropna()
-    if date_values.empty:
-        return False
-
-    return _is_market_data_fresh(date_values.max())
+    bounds = read_market_store_date_bounds(history_store_path_for(ticker))
+    return bounds is not None and _is_market_data_fresh(bounds[1])
 
 
-def _has_new_listing_short_history(ticker: str, *, interval: str) -> bool:
-    path = intraday_history_store_path_for(ticker, "1m") if interval == "1m" else history_store_path_for(ticker)
-    if not path.exists() or path.stat().st_size == 0:
-        return False
-    try:
-        dataset = read_market_frame(path, columns=["Date"])
-    except Exception:
-        return False
-    if dataset.empty:
-        return False
-
-    date_values = _read_store_dates_as_new_york_naive(dataset["Date"]).dropna()
-    if date_values.empty:
-        return False
-
-    first_trading_day = date_values.min()
-    latest_trading_day = date_values.max()
+def classify_market_store_date_bounds(
+    bounds: tuple[pd.Timestamp, pd.Timestamp] | None, *, interval: str,
+) -> str:
+    if bounds is None:
+        return "missing"
     target_trading_day = latest_completed_nyse_trading_day(pd.Timestamp.now(tz=timezone.utc))
+    first_trading_day, latest_trading_day = bounds
+    if latest_trading_day.date() < target_trading_day.date():
+        return "missing"
+    if _has_complete_market_store_span(bounds, interval=interval):
+        return "fresh"
     new_listing_cutoff = pd.Timestamp(target_trading_day) - pd.DateOffset(months=NEW_LISTING_MAX_AGE_MONTHS)
-    return first_trading_day >= new_listing_cutoff and _is_market_data_fresh(latest_trading_day)
+    return "short_history" if first_trading_day >= new_listing_cutoff else "missing"
 
 
 def classify_one_minute_store_status(ticker: str) -> str:
-    if is_one_minute_store_complete(ticker):
-        return "fresh"
-    if _has_new_listing_short_history(ticker, interval="1m"):
-        return "short_history"
-    return "missing"
+    bounds = read_market_store_date_bounds(intraday_history_store_path_for(ticker, "1m"))
+    return classify_market_store_date_bounds(bounds, interval="1m")
 
 
-def classify_daily_store_status(ticker: str) -> str:
-    if is_daily_store_complete(ticker):
-        return "fresh"
-    if _has_new_listing_short_history(ticker, interval="1d"):
-        return "short_history"
-    return "missing"
+_UNREAD_DATE_BOUNDS = object()
+
+
+def classify_daily_store_status(ticker: str, *, date_bounds=_UNREAD_DATE_BOUNDS) -> str:
+    if date_bounds is _UNREAD_DATE_BOUNDS:
+        date_bounds = read_market_store_date_bounds(history_store_path_for(ticker))
+    return classify_market_store_date_bounds(date_bounds, interval="1d")

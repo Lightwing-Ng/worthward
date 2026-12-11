@@ -1,5 +1,15 @@
-/* Code version: v1.5.0 */
+/* Code version: v1.5.1 */
 ((globalScope) => {
+	const timezoneLabelFormatters = new Map();
+	const shortMonthFormatter = new Intl.DateTimeFormat("en-US", {month: "short", timeZone: "UTC"});
+	const LONG_RANGE_TOOLTIP_PERIODS = new Set(["6mo", "1y", "2y", "3y", "5y", "10y", "max"]);
+	const escapeTooltipHtml = (value) => String(value ?? "")
+		.replaceAll("&", "&amp;")
+		.replaceAll("<", "&lt;")
+		.replaceAll(">", "&gt;")
+		.replaceAll('"', "&quot;")
+		.replaceAll("'", "&#39;");
+
 	const createPriceMarketSession = ({getEndpoint, getMarkers}) => {
 		let session = null;
 		let boundaryTimer = 0;
@@ -160,7 +170,7 @@
 			if (typeof bootstrap.dateDisplay?.formatFullDateParts === "function") {
 				return bootstrap.dateDisplay.formatFullDateParts(dateParts);
 			}
-			const month = new Date(Date.UTC(2000, dateParts.monthIndex, 1)).toLocaleString("en-US", {month: "short", timeZone: "UTC"});
+			const month = shortMonthFormatter.format(new Date(Date.UTC(2000, dateParts.monthIndex, 1)));
 			return `${dateParts.day} ${month} ${dateParts.year}`;
 		};
 	
@@ -208,14 +218,53 @@
 			if (timezone === "Europe/London") return Number(offsetMinutes) === 60 ? "BST" : "GMT";
 			if (timezone === "America/New_York") return Number(offsetMinutes) === -240 ? "EDT" : "EST";
 			try {
-				return new Intl.DateTimeFormat("en-US", {timeZone: timezone, timeZoneName: "short"})
-					.formatToParts(referenceDate)
+				if (!timezoneLabelFormatters.has(timezone)) {
+					timezoneLabelFormatters.set(timezone, new Intl.DateTimeFormat("en-US", {
+						timeZone: timezone, timeZoneName: "short",
+					}));
+				}
+				return timezoneLabelFormatters.get(timezone).formatToParts(referenceDate)
 					.find((part) => part.type === "timeZoneName")?.value || timezone;
 			} catch (_error) {
 				return timezone;
 			}
 		};
 	
+		const formatSharedTooltipDate = (value, tickers = [], {period = ""} = {}) => {
+			const match = String(value || "").match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?/);
+			if (!match) return escapeTooltipHtml(value || "");
+			const convertedParts = bootstrap.dateDisplay?.convertNewYorkWallTimeParts?.(value, "Asia/Hong_Kong");
+			const dateParts = convertedParts || {
+				year: Number(match[1]),
+				monthIndex: Number(match[2]) - 1,
+				day: Number(match[3]),
+			};
+			const month = shortMonthFormatter.format(new Date(Date.UTC(2000, dateParts.monthIndex, 1)));
+			const date = typeof bootstrap.dateDisplay?.formatFullDateParts === "function"
+				? bootstrap.dateDisplay.formatFullDateParts(dateParts)
+				: `${dateParts.day} ${month} ${dateParts.year}`;
+			const dateMarkup = `<span class="chart-tooltip-primary-date">${escapeTooltipHtml(date)}</span>`;
+			if (!convertedParts || LONG_RANGE_TOOLTIP_PERIODS.has(String(period || "").toLowerCase())) return dateMarkup;
+			const selectedMarkets = new Set((tickers || []).map(marketForTicker));
+			const timezones = ["Asia/Hong_Kong"];
+			if (selectedMarkets.size > 1) {
+				(tickers || []).forEach((ticker) => {
+					const timezone = timezoneForMarket(marketForTicker(ticker));
+					if (!timezones.includes(timezone)) timezones.push(timezone);
+				});
+			}
+			const primaryDateSerial = dateSerial(convertedParts);
+			const timeMarkup = timezones.map((timezone) => {
+				const parts = bootstrap.dateDisplay?.convertNewYorkWallTimeParts?.(value, timezone);
+				if (!parts) return "";
+				const dayOffset = dateSerial(parts) - primaryDateSerial;
+				const offsetLabel = dayOffset === 0 ? "" : ` (${dayOffset > 0 ? "+" : ""}${dayOffset})`;
+				const time = `${String(parts.hours).padStart(2, "0")}:${String(parts.minutes).padStart(2, "0")}`;
+				return `<span class="chart-tooltip-market-time">${escapeTooltipHtml(time)} ${escapeTooltipHtml(timezoneLabel(timezone, parts.offsetMinutes))}${offsetLabel}</span>`;
+			}).join("");
+			return `${dateMarkup}<span class="chart-tooltip-market-times">${timeMarkup}</span>`;
+		};
+
 		const formatPriceCompareHeadingDate = (
 			tradingDate,
 			timezone = Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -229,7 +278,7 @@
 			};
 			const formattedDate = typeof bootstrap.dateDisplay?.formatFullDateParts === "function"
 				? bootstrap.dateDisplay.formatFullDateParts(dateParts)
-				: `${dateParts.day} ${new Date(Date.UTC(2000, dateParts.monthIndex, 1)).toLocaleString("en-US", {month: "short", timeZone: "UTC"})} ${dateParts.year}`;
+				: `${dateParts.day} ${shortMonthFormatter.format(new Date(Date.UTC(2000, dateParts.monthIndex, 1)))} ${dateParts.year}`;
 			const referenceDate = new Date(Date.UTC(dateParts.year, dateParts.monthIndex, dateParts.day, 12));
 			const convertedParts = bootstrap.dateDisplay?.convertNewYorkWallTimeParts?.(`${tradingDate} 12:00`, timezone);
 			const label = timezoneLabel(timezone, convertedParts?.offsetMinutes, referenceDate);
@@ -433,12 +482,12 @@
 			buildMarketSessionEvents,
 			buildOneDayUsSessionDividerIndexes,
 			currencyForTicker,
-			dateSerial,
 			drawContainedLogo,
 			finiteNumber,
 			formatPrice,
 			formatPriceAxis,
 			formatPriceCompareHeadingDate,
+			formatSharedTooltipDate,
 			formatSingleDayXAxisValue,
 			formatXAxisDate,
 			formatXAxisValue,
@@ -448,8 +497,6 @@
 			marketForTicker,
 			parseRawMinute,
 			readTheme,
-			timezoneForMarket,
-			timezoneLabel,
 			updatePriceCompareHeadingDate,
 		};
 	};
@@ -686,11 +733,12 @@
 	};
 
 	globalScope.WORTHWARD_PRICE_COMPARE_RUNTIME = Object.freeze({
-		VERSION: "v1.5.0",
+		VERSION: "v1.5.1",
 		animatePriceSubplotOrder,
 		createPriceSubplotHandleJelly,
 		createChipRevealController,
 		createPriceMarketSession,
 		createSessionAxis,
+		escapeTooltipHtml,
 	});
 })(typeof window === "undefined" ? globalThis : window);

@@ -1,7 +1,7 @@
 """
 Historical market-cap derivation from authoritative prices and reported shares.
 
-Code version: v0.14.1
+Code version: v0.14.2
 """
 
 from __future__ import annotations
@@ -10,6 +10,8 @@ import logging
 import json
 import math
 from pathlib import Path
+import re
+from threading import Lock
 import time
 from typing import Any
 from urllib.parse import quote, urlencode
@@ -29,6 +31,7 @@ from app.infrastructure.runtime_network import (
     get_yfinance_session,
     open_scoped_network_url,
 )
+from app.infrastructure.yfinance_diagnostics import capture_yfinance_diagnostics
 from app.infrastructure.storage import (
     history_store_path_for,
     market_store_file_lock,
@@ -56,12 +59,15 @@ REPORTED_SHARES_SOURCE_TOKENS = (
     "sec",
 )
 LONGBRIDGE_SNAPSHOT_CACHE_TTL_SECONDS = 5 * 60
+LONGBRIDGE_SNAPSHOT_CACHE_MAX_ENTRIES = 256
 LONGBRIDGE_CROSS_CHECK_MAX_AGE_DAYS = 7
 LONGBRIDGE_MATCH_TOLERANCE_PERCENT = 2.0
 LONGBRIDGE_REVIEW_TOLERANCE_PERCENT = 10.0
 _LONGBRIDGE_SNAPSHOT_CACHE: dict[str, tuple[float, dict[str, Any] | None]] = {}
 _SEC_TICKER_INDEX: dict[str, int] | None = None
 _SEC_FUND_SERIES_INDEX: dict[str, tuple[int, str]] | None = None
+_MARKET_CAP_CACHE_LOCK = Lock()
+_UNSAFE_XML_DECLARATION = re.compile(rb"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
 SEC_USER_AGENT = "Worthward local portfolio application contact@example.invalid"
 SEC_FUND_SERIES_METADATA_URLS = (
     "https://www.sec.gov/files/investment/data/other/"
@@ -435,12 +441,12 @@ def _fetch_market_cap_component_shares(
     request_start = pd.Timestamp(start).tz_localize(None).normalize() - pd.DateOffset(years=2)
     request_end = pd.Timestamp(end).tz_localize(None).normalize() + pd.Timedelta(days=2)
     try:
-        remote = normalize_reported_shares(
-            yf.Ticker(
+        with capture_yfinance_diagnostics():
+            data = yf.Ticker(
                 yahoo_quote_symbol(normalized_ticker),
                 session=get_yfinance_session(),
             ).get_shares_full(start=request_start, end=request_end)
-        )
+        remote = normalize_reported_shares(data)
         if not remote.empty:
             remote.attrs[REPORTED_SHARES_SOURCE_ATTR] = "yfinance_reported_shares"
             return remote, "class_specific"
@@ -601,8 +607,9 @@ def _build_alphabet_market_cap_history(
 def fetch_longbridge_market_cap_snapshot(ticker: str) -> dict[str, Any] | None:
     """Return Longbridge's current market cap and its same-timestamp implied shares."""
     symbol = normalize_longbridge_symbol(ticker)
-    cached = _LONGBRIDGE_SNAPSHOT_CACHE.get(symbol)
-    if cached and time.time() - cached[0] <= LONGBRIDGE_SNAPSHOT_CACHE_TTL_SECONDS:
+    with _MARKET_CAP_CACHE_LOCK:
+        cached = _LONGBRIDGE_SNAPSHOT_CACHE.get(symbol)
+    if cached and time.monotonic() - cached[0] <= LONGBRIDGE_SNAPSHOT_CACHE_TTL_SECONDS:
         return cached[1]
 
     try:
@@ -610,7 +617,16 @@ def fetch_longbridge_market_cap_snapshot(ticker: str) -> dict[str, Any] | None:
     except Exception as exc:  # noqa: BLE001
         LOGGER.info("Longbridge market-cap cross-check is unavailable for %s: %s", ticker, exc)
         snapshot = None
-    _LONGBRIDGE_SNAPSHOT_CACHE[symbol] = (time.time(), snapshot)
+    with _MARKET_CAP_CACHE_LOCK:
+        now = time.monotonic()
+        cached = _LONGBRIDGE_SNAPSHOT_CACHE.get(symbol)
+        if cached and now - cached[0] <= LONGBRIDGE_SNAPSHOT_CACHE_TTL_SECONDS:
+            if cached[1] is not None or snapshot is None:
+                return cached[1]
+        _LONGBRIDGE_SNAPSHOT_CACHE.pop(symbol, None)
+        _LONGBRIDGE_SNAPSHOT_CACHE[symbol] = (now, snapshot)
+        if len(_LONGBRIDGE_SNAPSHOT_CACHE) > LONGBRIDGE_SNAPSHOT_CACHE_MAX_ENTRIES:
+            del _LONGBRIDGE_SNAPSHOT_CACHE[next(iter(_LONGBRIDGE_SNAPSHOT_CACHE))]
     return snapshot
 
 
@@ -762,11 +778,11 @@ def resolve_stock_split_events(
     remote = normalize_stock_split_events(None)
     remote_succeeded = False
     try:
-        remote = normalize_stock_split_events(
-            yf.Ticker(yahoo_quote_symbol(ticker), session=get_yfinance_session()).get_splits(
+        with capture_yfinance_diagnostics():
+            data = yf.Ticker(yahoo_quote_symbol(ticker), session=get_yfinance_session()).get_splits(
                 period="max"
             )
-        )
+        remote = normalize_stock_split_events(data)
         remote_succeeded = True
     except Exception as exc:  # noqa: BLE001
         LOGGER.warning("Unable to refresh yfinance split actions for %s: %s", ticker, exc)
@@ -848,9 +864,16 @@ def _sec_json(url: str) -> Any:
         return json.loads(response.read())
 
 
+def _parse_sec_xml(payload: bytes) -> ElementTree.Element:
+    # NUL padding also appears in UTF-16 and UTF-32 declaration bytes.
+    if _UNSAFE_XML_DECLARATION.search(payload.replace(b"\0", b"")):
+        raise ElementTree.ParseError("SEC XML cannot contain a document type or entity declaration.")
+    return ElementTree.fromstring(payload)
+
+
 def _parse_sec_fund_series_metadata(payload: bytes) -> dict[str, tuple[int, str]]:
     """Extract fund ticker to CIK/series mappings from SEC metadata XML."""
-    root = ElementTree.fromstring(payload)
+    root = _parse_sec_xml(payload)
     index: dict[str, tuple[int, str]] = {}
     for company in root.iter():
         if company.tag.rsplit("}", 1)[-1] != "company":
@@ -874,8 +897,9 @@ def _parse_sec_fund_series_metadata(payload: bytes) -> dict[str, tuple[int, str]
 def _sec_fund_series_index() -> dict[str, tuple[int, str]]:
     """Return SEC fund ticker mappings, including the archived ETF registry."""
     global _SEC_FUND_SERIES_INDEX
-    if _SEC_FUND_SERIES_INDEX is not None:
-        return _SEC_FUND_SERIES_INDEX
+    with _MARKET_CAP_CACHE_LOCK:
+        if _SEC_FUND_SERIES_INDEX is not None:
+            return _SEC_FUND_SERIES_INDEX
 
     resolved: dict[str, tuple[int, str]] = {}
     for url in SEC_FUND_SERIES_METADATA_URLS:
@@ -889,8 +913,12 @@ def _sec_fund_series_index() -> dict[str, tuple[int, str]]:
                 })
         except (OSError, ValueError, ElementTree.ParseError) as exc:
             LOGGER.warning("Unable to load SEC fund series metadata from %s: %s", url, exc)
-    _SEC_FUND_SERIES_INDEX = resolved
-    return resolved
+    with _MARKET_CAP_CACHE_LOCK:
+        if _SEC_FUND_SERIES_INDEX is not None:
+            return _SEC_FUND_SERIES_INDEX
+        if resolved:
+            _SEC_FUND_SERIES_INDEX = resolved
+        return resolved
 
 
 def _sec_fund_series_identity(ticker: str) -> tuple[int, str] | None:
@@ -900,15 +928,21 @@ def _sec_fund_series_identity(ticker: str) -> tuple[int, str] | None:
 
 def _sec_ticker_cik(ticker: str) -> int | None:
     global _SEC_TICKER_INDEX
-    if _SEC_TICKER_INDEX is None:
+    with _MARKET_CAP_CACHE_LOCK:
+        index = _SEC_TICKER_INDEX
+    if index is None:
         payload = _sec_json("https://www.sec.gov/files/company_tickers.json")
-        _SEC_TICKER_INDEX = {
+        resolved = {
             str(item.get("ticker") or "").upper(): int(item["cik_str"])
-            for item in payload.values()
+            for item in (payload.values() if isinstance(payload, dict) else ())
             if isinstance(item, dict) and item.get("ticker") and item.get("cik_str")
         }
+        with _MARKET_CAP_CACHE_LOCK:
+            if resolved and _SEC_TICKER_INDEX is None:
+                _SEC_TICKER_INDEX = resolved
+            index = _SEC_TICKER_INDEX or {}
     normalized = normalize_ticker(ticker).removesuffix(".US")
-    company_cik = _SEC_TICKER_INDEX.get(normalized)
+    company_cik = index.get(normalized)
     if company_cik is not None:
         return company_cik
     fund_identity = _sec_fund_series_identity(normalized)
@@ -943,7 +977,7 @@ def _sec_filing_instance_name(cik: int, accession: str, primary_document: str | 
 def _parse_sec_filing_share_observation(xml_payload: bytes, filed: object) -> dict[str, object] | None:
     """Sum each class's cover-page shares from one SEC XBRL instance."""
     try:
-        root = ElementTree.fromstring(xml_payload)
+        root = _parse_sec_xml(xml_payload)
     except ElementTree.ParseError:
         return None
 
@@ -1096,7 +1130,7 @@ def _parse_sec_fund_net_assets(
         expected_series_id: str,
 ) -> dict[str, object] | None:
     """Read one raw N-PORT XML document only when it is the requested series."""
-    root = ElementTree.fromstring(xml_payload)
+    root = _parse_sec_xml(xml_payload)
     series_id = next(
         (
             str(element.text or "").strip().upper()
@@ -1309,10 +1343,11 @@ def fetch_reported_shares(ticker: str, start: pd.Timestamp, end: pd.Timestamp) -
     request_end = pd.Timestamp(end).tz_localize(None).normalize() + pd.Timedelta(days=2)
     refreshed_source = "yfinance_reported_shares"
     try:
-        remote = yf.Ticker(yahoo_quote_symbol(ticker), session=get_yfinance_session()).get_shares_full(
-            start=request_start,
-            end=request_end,
-        )
+        with capture_yfinance_diagnostics():
+            remote = yf.Ticker(yahoo_quote_symbol(ticker), session=get_yfinance_session()).get_shares_full(
+                start=request_start,
+                end=request_end,
+            )
         refreshed = normalize_reported_shares(remote)
     except Exception as exc:  # noqa: BLE001
         LOGGER.warning("Unable to refresh reported shares for %s: %s", ticker, exc)

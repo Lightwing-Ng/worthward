@@ -1,9 +1,9 @@
-{# Code version: v0.4.0 #}
+{# Code version: v0.4.1 #}
 {% extends "base.html" %}
 {% from "_collapse.html" import render_collapse %}
 
 {% block head_extras %}
-<link rel="stylesheet" href="{{ url_for('static', filename='assets/css/views/beta.css', v='beta-css-v0.4.0') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='assets/css/views/beta.css', v=version ~ '-beta-css-v0.4.0') }}">
 {% endblock %}
 
 {% block application_state %}

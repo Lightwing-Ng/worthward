@@ -1,7 +1,7 @@
 /**
  * Investment realtime value transition helpers.
  *
- * Code version: v1.5.8
+ * Code version: v1.5.9
  * - Fixed: Start with a closed-session valuation refresh and discard stopped poll results.
  * - Added: Holdings P&L uses interruptible, formatter-preserving spring digits.
  * - Fixed: Uses the current Investment data-utils cache version.
@@ -19,11 +19,11 @@
  * - Changed: Live digit transitions share the application Motion Core scheduler instead of creating one rAF loop per digit.
  */
 
-import {parseInvestmentOptionalNumber} from './data-utils.js?v=investment-data-utils-v1.127.4';
-import {getNumericDisplayParts, parseNumericDisplayValue} from '../numeric-display.js?v=numeric-display-v1.3.0';
+import {parseInvestmentOptionalNumber} from './data-utils.js?v=investment-data-utils-v1.127.5';
+import {getNumericDisplayParts, parseNumericDisplayValue} from '../numeric-display.js?v=numeric-display-v1.3.1';
 import {createAnimatedNumber} from '../animated-number.js?v=animated-number-v1.1.0';
 
-export const INVESTMENT_REALTIME_MODULE_VERSION = 'v1.5.8';
+export const INVESTMENT_REALTIME_MODULE_VERSION = 'v1.5.9';
 
 export function createInvestmentRealtimeQuotePoller({
     pollDelayMs = 60_000,

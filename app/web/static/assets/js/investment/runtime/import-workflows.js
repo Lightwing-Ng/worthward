@@ -1,7 +1,7 @@
 /**
  * Broker import validation and paste workflows.
  *
- * Code version: v1.7.2
+ * Code version: v1.7.3
  * - Changed: Show a compact HSBC paste preview outcome with a status icon.
  * - Added: Display Portfolio realized P&L with optional broker amounts and assigned-lot provenance.
  * - Fixed: Render HSBC holding changes as a bullet list.
@@ -551,14 +551,15 @@ function renderInvestmentStockDetailsTableRowsMarkup(detailRows = []) {
                 const portfolioPnlMarkup = runtime.renderInvestmentHistoryMetricValue(display, title, tone);
                 realizedPnlMarkup += showBoth ? `<br><small>Portfolio ${portfolioPnlMarkup}</small>` : portfolioPnlMarkup;
             }
+            const ledgerNumber = runtime.escapeHtml(txn.ledger_no);
             return `
-            <tr data-investment-stock-detail-ledger="${txn.ledger_no}">
+            <tr data-investment-stock-detail-ledger="${ledgerNumber}">
                 ${runtime.renderInvestmentBrokerCell(txn)}
-                <td class="investment-history-cell investment-history-cell-center">${txn.ledger_no}</td>
-                <td class="investment-history-cell investment-history-cell-right">${runtime.formatTransactionDateDisplay(txn)}</td>
-                <td class="investment-history-cell investment-history-cell-center">${runtime.formatEventType(txn.type)}</td>
-                <td class="investment-history-cell investment-history-cell-left">${runtime.formatTransactionDescription(txn)}</td>
-                <td class="investment-history-cell investment-history-cell-center">${currency}</td>
+                <td class="investment-history-cell investment-history-cell-center">${ledgerNumber}</td>
+                <td class="investment-history-cell investment-history-cell-right">${runtime.escapeHtml(runtime.formatTransactionDateDisplay(txn))}</td>
+                <td class="investment-history-cell investment-history-cell-center">${runtime.escapeHtml(runtime.formatEventType(txn.type))}</td>
+                <td class="investment-history-cell investment-history-cell-left">${runtime.escapeHtml(runtime.formatTransactionDescription(txn))}</td>
+                <td class="investment-history-cell investment-history-cell-center">${runtime.escapeHtml(currency)}</td>
                 <td class="investment-history-cell investment-history-cell-right">${runtime.renderInvestmentHistoryMetricValue(runtime.formatAmountWithCurrency(txn.display_amount ?? runtime.getTransactionEconomicAmount(txn), currency, { showUsdSymbol: false }))}</td>
                 <td class="investment-history-cell investment-history-cell-right">${runtime.renderInvestmentHistoryMetricValue(runtime.formatTransactionCommissionDisplay(txn))}</td>
                 <td class="investment-history-cell investment-history-cell-right">${runtime.renderInvestmentHistoryMetricValue(txn.rowMarketValue === null ? '-' : runtime.formatAmountWithCurrency(txn.rowMarketValue, currency, { showUsdSymbol: false }))}</td>

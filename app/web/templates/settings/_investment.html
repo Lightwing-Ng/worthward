@@ -1,4 +1,4 @@
-{# Code version: v1.1.0 #}
+{# Code version: v1.1.1 #}
     <section class="settings-card settings-general-card settings-general-panel">
         <div class="settings-general-header">
             <p class="settings-general-kicker">{{ translate_ui('Investment accounting') }}</p>
@@ -9,7 +9,7 @@
             <div class="field settings-date-format-field backtest-shared-select-field" data-shared-select-field data-shared-select-kind="settings-investment-cost-basis">
                 <label for="settings_investment_cost_basis_method">{{ translate_ui('Sell matching method') }}</label>
                 <div class="trade-strategy-row backtest-shared-select-row">
-                    <select id="settings_investment_cost_basis_method" name="investment_cost_basis_method" class="trade-strategy-native-select backtest-shared-select-native" hidden aria-hidden="true" tabindex="-1" onchange="this.form.submit()">
+                    <select id="settings_investment_cost_basis_method" name="investment_cost_basis_method" class="trade-strategy-native-select backtest-shared-select-native" hidden aria-hidden="true" tabindex="-1" data-settings-submit-on-change>
                         <option value="lowest_cost_first" data-description="{{ translate_ui('Match sells against the lowest-cost open lots first. This is the default strategy-attribution method.') }}" {% if investment_cost_basis_method == 'lowest_cost_first' %}selected{% endif %}>{{ translate_ui('Lowest-cost lots first') }}</option>
                         <option value="fifo" data-description="{{ translate_ui('Match sells against the oldest open lots first.') }}" {% if investment_cost_basis_method == 'fifo' %}selected{% endif %}>{{ translate_ui('First in, first out (FIFO)') }}</option>
                         <option value="lifo" data-description="{{ translate_ui('Match sells against the newest open lots first.') }}" {% if investment_cost_basis_method == 'lifo' %}selected{% endif %}>{{ translate_ui('Last in, first out (LIFO)') }}</option>
@@ -33,7 +33,10 @@
                     translate_ui('Show broker realized P&L alongside portfolio'),
                     'investment_show_broker_realized_pnl',
                     checked=investment_show_broker_realized_pnl,
-                    input_attrs='aria-describedby="settings_investment_show_broker_realized_pnl_help" onchange="this.form.submit()"',
+                    input_attrs={
+                        "aria-describedby": "settings_investment_show_broker_realized_pnl_help",
+                        "data-settings-submit-on-change": "",
+                    },
                 ) }}
             </div>
             <p class="settings-general-copy" id="settings_investment_show_broker_realized_pnl_help">

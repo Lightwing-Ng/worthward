@@ -1,6 +1,6 @@
 """Focused safety tests for Longbridge CLI path resolution.
 
-Code version: v1.2.0
+Code version: v1.2.1
 """
 
 from __future__ import annotations
@@ -34,6 +34,32 @@ class LongbridgeCliPathResolutionTests(unittest.TestCase):
         self.assertFalse(success)
         run.assert_not_called()
         popen.assert_not_called()
+
+    def test_cli_home_resolves_without_creating_and_is_created_before_use(self) -> None:
+        with TemporaryDirectory() as temp_dir:
+            cli_home = Path(temp_dir) / "profile"
+            settings = BrokerSettings(longbridge_cli_home=str(cli_home))
+
+            self.assertEqual(longbridge_cli.validate_longbridge_cli_home(settings), cli_home.resolve())
+            self.assertFalse(cli_home.exists())
+            env = longbridge_cli._build_longbridge_cli_env(settings)
+
+            self.assertEqual(env["HOME"], str(cli_home.resolve()))
+            self.assertTrue(cli_home.is_dir())
+
+    def test_cli_home_rejects_unsafe_paths_and_reports_creation_failure(self) -> None:
+        for invalid in ("relative/path", "~other-user", "/tmp/invalid\x00home"):
+            with self.subTest(invalid=invalid):
+                with self.assertRaisesRegex(ValueError, "Longbridge CLI home"):
+                    longbridge_cli.validate_longbridge_cli_home(
+                        BrokerSettings(longbridge_cli_home=invalid)
+                    )
+        with TemporaryDirectory() as temp_dir:
+            cli_home = Path(temp_dir) / "profile"
+            settings = BrokerSettings(longbridge_cli_home=str(cli_home))
+            with patch.object(Path, "mkdir", side_effect=PermissionError):
+                with self.assertRaisesRegex(ValueError, "could not be created"):
+                    longbridge_cli._build_longbridge_cli_env(settings)
 
     @staticmethod
     def _write_executable(directory: Path, name: str = "longbridge") -> Path:

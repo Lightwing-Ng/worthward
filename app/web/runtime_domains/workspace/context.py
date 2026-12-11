@@ -1,6 +1,6 @@
 """Build the workspace web-runtime context.
 
-Code version: v0.2.3
+Code version: v0.2.4
 """
 
 from __future__ import annotations
@@ -1853,8 +1853,6 @@ def build_workspace_context(context: dict[str, object]) -> dict[str, object]:
         values = locals()
         finalize_workspace_values(values, c)
         return render_workspace_response(values, c)
-
-        return render_workspace_response(locals(), c)
 
     return {
         "render_workspace_page": render_workspace_page,

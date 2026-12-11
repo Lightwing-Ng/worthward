@@ -1,12 +1,14 @@
 """
 Tests for logo provider ticker normalization.
 
-Code version: v0.9.5
+Code version: v0.9.6
 """
 
 from __future__ import annotations
 
 from pathlib import Path
+from email.message import Message
+from io import BytesIO
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -19,17 +21,21 @@ from app.infrastructure.storage import (
     clear_non_historical_market_cache,
     history_store_path_for,
     intraday_history_store_path_for,
+    load_profile_records_map,
     logo_store_path_for,
     resolve_logo_store_path,
     upsert_profile_record,
     write_market_frame_atomic,
 )
 from app.services.market.logos import (
+    LOGO_DOWNLOAD_TIMEOUT_SECONDS,
+    MAX_REMOTE_LOGO_BYTES,
     _load_yfinance_ticker_info,
     _search_yfinance_quotes,
     _build_local_suggestion,
     build_logo_provider_ticker_candidates,
     build_quote_profile_payload,
+    fetch_remote_logo_bytes,
     fetch_and_store_logo,
     fetch_quote_profile,
     is_known_ticker,
@@ -41,6 +47,49 @@ from app.services.market.logos import (
 
 
 class LogoServiceTests(unittest.TestCase):
+    def test_logo_download_bounds_reads_and_quotes_provider_path(self) -> None:
+        def png_response(payload):
+            response = BytesIO(payload)
+            response.headers = Message()
+            response.headers["Content-Type"] = "image/png"
+            return response
+
+        oversized = png_response(b"x" * (MAX_REMOTE_LOGO_BYTES + 1))
+        fallback = png_response(b"thumbnail")
+        with (
+            patch.object(oversized, "read", wraps=oversized.read) as read,
+            patch("app.services.market.logos.urlopen", side_effect=[oversized, fallback]) as open_url,
+        ):
+            logo = fetch_remote_logo_bytes("", domain="example.test/a?b=c")
+
+        self.assertEqual(logo, b"thumbnail")
+        read.assert_called_once_with(MAX_REMOTE_LOGO_BYTES + 1)
+        request = open_url.call_args.args[0]
+        self.assertEqual(request.full_url, "https://icon.horse/icon/example.test%2Fa%3Fb%3Dc")
+        self.assertEqual(open_url.call_args.kwargs["timeout"], LOGO_DOWNLOAD_TIMEOUT_SECONDS)
+
+    def test_logo_route_sandboxes_svg_and_serves_missing_files_normally(self) -> None:
+        logo_dir = self.market_store_root / "logos"
+        logo_dir.mkdir(parents=True, exist_ok=True)
+        (logo_dir / "SAMPLE.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"/>')
+        with patch("app.web.runtime.LOGOS_STORE_DIR", logo_dir):
+            client = create_app().test_client()
+
+        with client.get("/market-store/logos/SAMPLE.svg") as response:
+            self.assertEqual(response.status_code, 200)
+            self.assertIn("sandbox", response.headers["Content-Security-Policy"])
+            self.assertIn("default-src 'none'", response.headers["Content-Security-Policy"])
+        self.assertEqual(client.get("/market-store/logos/MISSING.svg").status_code, 404)
+
+    def test_profile_snapshot_is_refreshed_after_profile_write(self) -> None:
+        upsert_profile_record("SAMPLE", "Initial Name", None, scope=PROFILE_SCOPE_LOCAL)
+        snapshot = load_profile_records_map()
+        self.assertEqual(snapshot["SAMPLE"]["company_name"], "Initial Name")
+        snapshot["SAMPLE"]["company_name"] = "Caller Mutation"
+        self.assertEqual(load_profile_records_map()["SAMPLE"]["company_name"], "Initial Name")
+        upsert_profile_record("SAMPLE", "Updated Name", None, scope=PROFILE_SCOPE_LOCAL)
+        self.assertEqual(load_profile_records_map()["SAMPLE"]["company_name"], "Updated Name")
+
     def setUp(self) -> None:
         super().setUp()
         self._store_directory = tempfile.TemporaryDirectory()
@@ -304,10 +353,10 @@ class LogoServiceTests(unittest.TestCase):
             "company_name": "SKHY",
             "website": "https://www.skhynix.com",
         }
-        with patch("app.services.market.logos.has_profile_record", return_value=True), \
-                patch("app.services.market.logos.has_logo_asset", return_value=False), \
-                patch("app.services.market.logos.load_profile_record", return_value=fallback_record):
-            suggestion = _build_local_suggestion("SKHY", query="SKHY", seen=set())
+        with patch("app.services.market.logos.has_logo_asset", return_value=False):
+            suggestion = _build_local_suggestion(
+                "SKHY", query="SKHY", seen=set(), profiles={"SKHY": fallback_record}
+            )
 
         self.assertIsNotNone(suggestion)
         self.assertEqual(suggestion["symbol"], "SKHY")
@@ -433,7 +482,7 @@ class LogoServiceTests(unittest.TestCase):
             ),
         ):
             history_path_mock.return_value.exists.return_value = False
-            suggestion = _build_local_suggestion("XQQI", query="XQQI", seen=set())
+            suggestion = _build_local_suggestion("XQQI", query="XQQI", seen=set(), profiles={})
             known = is_known_ticker("XQQI")
 
         self.assertTrue(known)

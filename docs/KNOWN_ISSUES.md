@@ -1,5 +1,22 @@
 # Known issues and operating constraints
 
+## Static audit remediation
+
+The 10 Dec 2026 audit hardened investment and strategy renderers, bounded
+language spreadsheet and logo processing, and made background chart cleanup
+cancel stale work. The Local Market Store uses a bulk profile snapshot and
+reuses its history date bounds when classifying cache freshness. Credit card,
+cash, investment, and broker credential stores retain their existing ownership.
+
+Two deployment and authorization decisions remain with the maintainer.
+
+- The server still uses its configured `0.0.0.0` bind. Changes to the bind
+  address or to LAN access for session security tokens require an explicit
+  deployment decision.
+- Changes to live-trading unlock and order CSRF requirements or PIN attempt
+  throttling require an explicit authorization decision. The existing live
+  order gate and default PIN behavior are preserved.
+
 Price comparison shows a market-session marker beside each US equity chart's
 ticker logo, including on the default 1Y view. The marker uses the US equity
 calendar for overnight, pre-market, regular, and post-market sessions and
@@ -1462,7 +1479,7 @@ those daily signals on real minute bars; this is not minute-frequency model
 training. Adding technical indicators from local OHLCV would add derived
 features, not the missing external observations or independent accuracy proof.
 
-Documentation version: `v1.292.5`
+Documentation version: `v1.292.6`
 
 Price Field display-lattice expansion, 14 Sep 2026: every Price Field strategy
 now publishes one reusable 20-column by 24-row display lattice with 12 rows

@@ -1,6 +1,6 @@
 """Parse immutable HSBC card statements and explicitly scoped CSV exports.
 
-Code version: v1.1.0
+Code version: v1.1.1
 """
 
 from __future__ import annotations
@@ -28,6 +28,13 @@ HSBC_RED_STATEMENT_TITLE = "Statement of HSBC Red Credit Card Account"
 _LEGACY_PARSER_VERSION = "hsbc-credit-card-files-v1"
 PARSER_VERSION = "hsbc-credit-card-files-v2"
 _AMOUNT = r"(?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2}"
+_POSTING_DATE_PREFIX = re.compile(r"^\s*\d{2}[A-Z]{3}\b")
+_STATEMENT_ROW = re.compile(
+    rf"\s*(\d{{2}}[A-Z]{{3}})\s+(\d{{2}}[A-Z]{{3}})\s+(.+?)\s+({_AMOUNT})(CR)?\s*"
+)
+_REWARDCASH_ROW = re.compile(r"#PAY WITH RC: \d{2}[A-Z]{3}")
+_FOREIGN_AMOUNT_SUFFIX = re.compile(rf"\s+([A-Z]{{3}})\s+({_AMOUNT})$")
+_SIGNED_AMOUNT = re.compile(rf"-?{_AMOUNT}")
 _MONTHS = {
     name: index
     for index, name in enumerate(
@@ -195,25 +202,19 @@ def _pdf(raw: bytes, source: dict[str, Any]) -> dict[str, Any]:
     rows = []
     occurrences: Counter = Counter()
     for index, line in enumerate(lines):
-        if not re.match(r"^\s*\d{2}[A-Z]{3}\b", line):
+        if not _POSTING_DATE_PREFIX.match(line):
             continue
-        match = re.fullmatch(
-            rf"\s*(\d{{2}}[A-Z]{{3}})\s+(\d{{2}}[A-Z]{{3}})\s+(.+?)\s+({_AMOUNT})(CR)?\s*",
-            line,
-        )
+        match = _STATEMENT_ROW.fullmatch(line)
         if not match:
             raise ValueError("An HSBC card statement transaction row is unsupported.")
         post, transaction, description, amount, credit = match.groups()
         continuation = []
         for following in lines[index + 1 :]:
-            if not following.strip() or re.match(r"^\s*\d{2}[A-Z]{3}\b", following):
+            if not following.strip() or _POSTING_DATE_PREFIX.match(following):
                 break
             continuation.append(following.strip())
-        reward = any(
-            re.fullmatch(r"#PAY WITH RC: \d{2}[A-Z]{3}", value)
-            for value in continuation
-        )
-        foreign = re.search(rf"\s+([A-Z]{{3}})\s+({_AMOUNT})$", description)
+        reward = any(_REWARDCASH_ROW.fullmatch(value) for value in continuation)
+        foreign = _FOREIGN_AMOUNT_SUFFIX.search(description)
         billing_description = description[: foreign.start()] if foreign else description
         normalized = _normalize(description)
         if normalized == "IFS PAYMENT - THANK YOU" and credit:
@@ -301,7 +302,7 @@ def _csv(raw: bytes, source: dict[str, Any]) -> dict[str, Any]:
             raise ValueError("The HSBC card CSV row is incomplete.")
         description = _normalize(values["Description"])
         raw_amount = values["Billing amount"].strip()
-        if not re.fullmatch(rf"-?{_AMOUNT}", raw_amount):
+        if not _SIGNED_AMOUNT.fullmatch(raw_amount):
             raise ValueError("The HSBC card CSV billing amount is invalid.")
         amount = _decimal(raw_amount)
         direction = values["Credit / Debit"]

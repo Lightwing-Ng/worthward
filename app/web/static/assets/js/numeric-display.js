@@ -1,7 +1,7 @@
 /**
  * Shared numeric display parsing and integer/fraction rendering.
  *
- * Code version: v1.3.0
+ * Code version: v1.3.1
  * - Added: Currency-aware rendering keeps zero-minor-unit currencies at one
  *   size while reusing the shared integer/fraction treatment elsewhere.
  * - Added: Preserve one complete accessible value while visual fragments stay
@@ -11,7 +11,7 @@
  * - Added: A small browser runtime API for dynamically rendered workspace rows.
  */
 
-export const NUMERIC_DISPLAY_MODULE_VERSION = 'v1.3.0';
+export const NUMERIC_DISPLAY_MODULE_VERSION = "v1.3.1";
 
 const NUMERIC_DISPLAY_PATTERN = /^([+\-]?\*?(?:(?:[A-Z]{3}|\$)\s*)?)(\d[\d,]*)(?:\.(\d+))?(%?)$/;
 
@@ -87,18 +87,24 @@ const CURRENCY_CODE_ALIASES = Object.freeze({
     RMB: 'CNY',
 });
 
+const currencyMinorUnitDigits = new Map();
+
 export function getCurrencyMinorUnitDigits(currencyCode) {
     const rawCode = String(currencyCode ?? '').trim().toUpperCase();
     const normalizedCode = CURRENCY_CODE_ALIASES[rawCode] ?? rawCode;
     if (!/^[A-Z]{3}$/.test(normalizedCode)) return null;
-    try {
-        return new Intl.NumberFormat('en-US', {
-            style: 'currency',
-            currency: normalizedCode,
-        }).resolvedOptions().maximumFractionDigits;
-    } catch {
-        return null;
+    if (!currencyMinorUnitDigits.has(normalizedCode)) {
+        try {
+            const digits = new Intl.NumberFormat('en-US', {
+                style: 'currency',
+                currency: normalizedCode,
+            }).resolvedOptions().maximumFractionDigits;
+            currencyMinorUnitDigits.set(normalizedCode, digits);
+        } catch {
+            return null;
+        }
     }
+    return currencyMinorUnitDigits.get(normalizedCode);
 }
 
 export function getMonetaryDisplayParts(value, currencyCode) {

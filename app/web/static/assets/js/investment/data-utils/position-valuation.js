@@ -1,7 +1,7 @@
 /**
  * Position lots, split adjustment, ranges, and valuation utilities.
  *
- * Code version: v1.3.7
+ * Code version: v1.3.8
  * - Fixed: Closing all inventory clears obsolete open-position cost uncertainty.
  * - Fixed: Flat transfers clear residual basis; evidenced split factors apply
  *   to security transfers as well as fills.
@@ -1512,29 +1512,37 @@ export function createInvestmentPositionValuationUtils(runtime) {
         return priceIndex;
     }
 
+    const normalizedPriceHistory = new WeakMap();
+
     function normalizePriceHistoryPayload(priceHistoryByTicker) {
+        const source = priceHistoryByTicker && typeof priceHistoryByTicker === 'object'
+            ? priceHistoryByTicker : null;
+        const lineage = getInvestmentTickerLineageMap();
+        const cached = source && normalizedPriceHistory.get(source);
+        if (cached?.lineage === lineage) return cached.normalized;
+
         const rawMaps = {};
         Object.entries(priceHistoryByTicker || {}).sort(([left], [right]) => left.localeCompare(right)).forEach(([ticker, rows]) => {
             const normalizedTicker = normalizeInvestmentTicker(ticker);
             if (!normalizedTicker || !Array.isArray(rows)) return;
             rawMaps[normalizedTicker] = rawMaps[normalizedTicker] || {};
-            const candidatesByDate = {};
+            const candidatesByDate = new Map();
             rows.forEach((row) => {
                 const date = normalizeLedgerDate(row?.date);
                 const close = Number(row?.close);
                 if (!date || !Number.isFinite(close) || close <= 0) return;
-                if (!candidatesByDate[date]) candidatesByDate[date] = [];
-                candidatesByDate[date].push({
-                    close,
-                    signature: JSON.stringify(row),
-                });
+                const first = candidatesByDate.get(date);
+                if (!first) {
+                    candidatesByDate.set(date, {row, close});
+                    return;
+                }
+                const signature = JSON.stringify(row);
+                first.signature ??= JSON.stringify(first.row);
+                const comparison = signature.localeCompare(first.signature) || close - first.close;
+                if (comparison < 0) candidatesByDate.set(date, {row, close, signature});
             });
-            Object.entries(candidatesByDate).forEach(([date, candidates]) => {
-                candidates.sort((left, right) => (
-                    left.signature.localeCompare(right.signature)
-                    || left.close - right.close
-                ));
-                rawMaps[normalizedTicker][date] = candidates[0].close;
+            candidatesByDate.forEach(({close}, date) => {
+                rawMaps[normalizedTicker][date] = close;
             });
         });
         const normalized = {};
@@ -1552,6 +1560,7 @@ export function createInvestmentPositionValuationUtils(runtime) {
                 }
             });
         });
+        if (source) normalizedPriceHistory.set(source, {lineage, normalized});
         return normalized;
     }
 

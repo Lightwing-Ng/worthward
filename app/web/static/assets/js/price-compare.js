@@ -1,4 +1,4 @@
-/* Code version: v0.31.0 */
+/* Code version: v0.31.1 */
 (() => {
 	const bootstrap = window.WORTHWARD_BOOTSTRAP = window.WORTHWARD_BOOTSTRAP || {};
 	const state = window.WORTHWARD_APP;
@@ -58,7 +58,6 @@
 		maximumWidth: 5,
 		slotRatio: 0.68,
 	});
-	const LONG_RANGE_TOOLTIP_PERIODS = new Set(["6mo", "1y", "2y", "3y", "5y", "10y", "max"]);
 	const priceCharts = new Map();
 	const chipsPayloadCache = new Map();
 	const chipDistributionCache = new Map();
@@ -82,19 +81,19 @@
 
 	const priceCompareRuntime = window.WORTHWARD_PRICE_COMPARE_RUNTIME;
 	if (!priceCompareRuntime) return;
-	const {animatePriceSubplotOrder, createPriceSubplotHandleJelly} = priceCompareRuntime;
+	const {animatePriceSubplotOrder, createPriceSubplotHandleJelly, escapeTooltipHtml} = priceCompareRuntime;
 	const {
 		applySessionDividerStroke,
 		buildIntradayDayGroups,
 		buildMarketSessionEvents,
 		buildOneDayUsSessionDividerIndexes,
 		currencyForTicker,
-		dateSerial,
 		drawContainedLogo,
 		finiteNumber,
 		formatPrice,
 		formatPriceAxis,
 		formatPriceCompareHeadingDate,
+		formatSharedTooltipDate,
 		formatSingleDayXAxisValue,
 		formatXAxisDate,
 		formatXAxisValue,
@@ -104,8 +103,6 @@
 		marketForTicker,
 		parseRawMinute,
 		readTheme,
-		timezoneForMarket,
-		timezoneLabel,
 		updatePriceCompareHeadingDate,
 	} = priceCompareRuntime.createSessionAxis({
 		bootstrap,
@@ -125,13 +122,20 @@
 		sharedHoverFrame = 0;
 		pendingSharedHover = null;
 		hidePriceHoverDateLabels();
+		const charts = new Set(priceCharts.values());
 		document.querySelectorAll("[data-price-subplot-canvas]").forEach((canvas) => {
-			canvas.onmouseleave = null;
-			canvas.onpointermove = null;
 			const chart = window.Chart?.getChart?.(canvas);
-			chart?.$priceMarketSessionMarker?.setAttribute("hidden", "");
-			chart?.destroy();
+			if (chart) charts.add(chart);
 		});
+		charts.forEach((chart) => {
+			if (chart.canvas) {
+				chart.canvas.onmouseleave = null;
+				chart.canvas.onpointermove = null;
+			}
+			chart.$priceMarketSessionMarker?.setAttribute("hidden", "");
+			chart.destroy();
+		});
+		document.querySelector(".price-shared-tooltip")?.classList.remove("is-visible");
 		priceCharts.clear();
 		sharedHoverIndex = -1;
 		sharedHoverSourceChart = null;
@@ -805,48 +809,6 @@
 		}
 	};
 
-	const escapeTooltipHtml = (value) => String(value ?? "")
-		.replaceAll("&", "&amp;")
-		.replaceAll("<", "&lt;")
-		.replaceAll(">", "&gt;")
-		.replaceAll('"', "&quot;")
-		.replaceAll("'", "&#39;");
-
-	const formatSharedTooltipDate = (value, tickers = [], {period = ""} = {}) => {
-		const match = String(value || "").match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?/);
-		if (!match) return String(value || "");
-		const convertedParts = bootstrap.dateDisplay?.convertNewYorkWallTimeParts?.(value, "Asia/Hong_Kong");
-		const dateParts = convertedParts || {
-			year: Number(match[1]),
-			monthIndex: Number(match[2]) - 1,
-			day: Number(match[3]),
-		};
-		const month = new Date(Date.UTC(2000, dateParts.monthIndex, 1)).toLocaleString("en-US", {month: "short", timeZone: "UTC"});
-		const date = typeof bootstrap.dateDisplay?.formatFullDateParts === "function"
-			? bootstrap.dateDisplay.formatFullDateParts(dateParts)
-			: `${dateParts.day} ${month} ${dateParts.year}`;
-		const dateMarkup = `<span class="chart-tooltip-primary-date">${escapeTooltipHtml(date)}</span>`;
-		if (!convertedParts || LONG_RANGE_TOOLTIP_PERIODS.has(String(period || "").toLowerCase())) return dateMarkup;
-		const selectedMarkets = new Set((tickers || []).map(marketForTicker));
-		const timezones = ["Asia/Hong_Kong"];
-		if (selectedMarkets.size > 1) {
-			(tickers || []).forEach((ticker) => {
-				const timezone = timezoneForMarket(marketForTicker(ticker));
-				if (!timezones.includes(timezone)) timezones.push(timezone);
-			});
-		}
-		const primaryDateSerial = dateSerial(convertedParts);
-		const timeMarkup = timezones.map((timezone) => {
-			const parts = bootstrap.dateDisplay?.convertNewYorkWallTimeParts?.(value, timezone);
-			if (!parts) return "";
-			const dayOffset = dateSerial(parts) - primaryDateSerial;
-			const offsetLabel = dayOffset === 0 ? "" : ` (${dayOffset > 0 ? "+" : ""}${dayOffset})`;
-			const time = `${String(parts.hours).padStart(2, "0")}:${String(parts.minutes).padStart(2, "0")}`;
-			return `<span class="chart-tooltip-market-time">${time} ${timezoneLabel(timezone, parts.offsetMinutes)}${offsetLabel}</span>`;
-		}).join("");
-		return `${dateMarkup}<span class="chart-tooltip-market-times">${timeMarkup}</span>`;
-	};
-
 	const getOrCreateSharedTooltip = () => {
 		const surface = document.querySelector(".price-subplots-surface");
 		if (!(surface instanceof HTMLElement)) return null;
@@ -941,6 +903,8 @@
 		const tooltip = getOrCreateSharedTooltip();
 		const surface = tooltip?.parentElement;
 		if (!(tooltip instanceof HTMLElement) || !(surface instanceof HTMLElement)) return;
+		const surfaceRect = surface.getBoundingClientRect();
+		const canvasRect = sourceChart.canvas.getBoundingClientRect();
 		tooltip.dataset.tooltipKind = "shared";
 		delete tooltip.dataset.tooltipPlacement;
 		const rawDates = Array.isArray(series[0]?.raw_dates) ? series[0].raw_dates : [];
@@ -973,8 +937,6 @@
 		}
 
 		tooltip.classList.add("is-visible");
-		const surfaceRect = surface.getBoundingClientRect();
-		const canvasRect = sourceChart.canvas.getBoundingClientRect();
 		const tooltipRect = tooltip.getBoundingClientRect();
 		const anchorX = canvasRect.left - surfaceRect.left + sourceChart.scales.x.getPixelForValue(dataIndex);
 		const resolvedPointerY = Number.isFinite(pointerY) ? pointerY : sourceChart.chartArea.top;
@@ -1447,6 +1409,7 @@
 			? buildMarketSessionEvents(sharedRawDates, series.map((item) => item.ticker))
 			: [];
 		const theme = readTheme();
+		const dateAxisCanvasFont = `400 12px ${getComputedStyle(document.body).fontFamily}`;
 		hideSharedHover();
 		destroyPriceCharts();
 		let sharedYAxisWidth = Y_AXIS_MIN_WIDTH;
@@ -1846,7 +1809,7 @@
 					const formatAxisLines = isOneDayTimeAxis ? formatSingleDayXAxisValue : formatDateAxisLines;
 					chart.ctx.save();
 					chart.ctx.fillStyle = theme.muted;
-					chart.ctx.font = `400 12px ${getComputedStyle(document.body).fontFamily}`;
+					chart.ctx.font = dateAxisCanvasFont;
 					chart.ctx.textBaseline = "top";
 					const axisKey = [
 						chart.width, chart.height, chart.chartArea.left, chart.chartArea.right,
@@ -2242,7 +2205,7 @@
 		liveRequestController?.abort();
 		liveRequestController = null;
 		if (!isPriceComparison()) {
-			marketSession.reset();
+			stopPriceCompareWorkspace();
 			return;
 		}
 		renderPriceSubplots();
@@ -2266,21 +2229,25 @@
 		}
 	};
 	document.addEventListener("visibilitychange", () => {
-		if (!document.hidden) void marketSession.refresh();
+		if (!document.hidden && isPriceComparison()) void marketSession.refresh();
 	});
 	bootstrap.refreshPriceCompareLive = refreshLivePrices;
 	bootstrap.formatPriceSharedTooltipDate = formatSharedTooltipDate;
 	bootstrap.formatPriceCompareHeadingDate = formatPriceCompareHeadingDate;
 	bootstrap.layoutPriceMarketSessionLabels = layoutMarketSessionLabels;
 	bootstrap.buildPriceMarketSessionEvents = buildMarketSessionEvents;
-	window.addEventListener("beforeunload", () => {
+	const stopPriceCompareWorkspace = () => {
 		if (refreshTimer) window.clearInterval(refreshTimer);
+		refreshTimer = 0;
 		marketSession.reset();
 		resetChipsRetry();
+		chipsRequestSerial += 1;
 		chipsRequestController?.abort();
+		chipsRequestController = null;
 		settleChipRevealMotion();
 		teardownPriceSubplotOrdering();
 		destroyPriceCharts();
-	}, {once: true});
+	};
+	window.addEventListener("beforeunload", stopPriceCompareWorkspace, {once: true});
 	window.addEventListener("worthward:theme-mode-change", () => window.requestAnimationFrame(renderPriceSubplots));
 })();

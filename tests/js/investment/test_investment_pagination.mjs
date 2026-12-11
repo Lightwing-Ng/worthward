@@ -1,4 +1,4 @@
-/* Tests for shared fixed-chunk pagination. Code version: v1.4.2 */
+/* Tests for shared fixed-chunk pagination. Code version: v1.4.3 */
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -104,6 +104,7 @@ test('renders accessible range menus with canonical navigation targets', () => {
     assert.match(markup, /aria-label="Show later pages"/);
     assert.match(markup, /aria-haspopup="menu"/);
     assert.match(markup, /aria-controls="investment_history_ranges_trailing"/);
+    assert.match(markup, /aria-hidden="true" hidden data-pagination-range-menu/);
     assert.match(markup, /role="menuitem"/);
     assert.match(markup, /data-pagination-target="6"/);
     assert.match(markup, /data-pagination-range-end="17"/);

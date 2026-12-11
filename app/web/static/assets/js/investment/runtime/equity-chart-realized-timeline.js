@@ -1,10 +1,10 @@
 /**
  * Realized P&L attribution for daily and intraday equity chart points.
  *
- * Code version: v1.0.0
+ * Code version: v1.0.1
  */
 
-import {isInvestmentRealizedPnlUnavailable} from '../data-utils.js?v=investment-data-utils-v1.127.4';
+import {isInvestmentRealizedPnlUnavailable} from '../data-utils.js?v=investment-data-utils-v1.127.5';
 
 export function getInvestmentChartAccountKey(ticker, account) {
     return JSON.stringify([ticker, account.broker, account.accountToken, account.currency]);

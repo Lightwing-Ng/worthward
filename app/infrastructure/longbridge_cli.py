@@ -1,7 +1,7 @@
 """
 Longbridge CLI adapter for local OAuth-based market data access.
 
-Code version: v0.8.0
+Code version: v0.8.1
 - Added: A classified connection check so an unreachable Longbridge service is
   reported as a network problem instead of a broken OAuth session.
 - Removed: The retired raw authorization-code login path. Browser OAuth is the
@@ -16,6 +16,7 @@ import logging
 import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 from threading import Lock
 from typing import Any
@@ -120,15 +121,46 @@ def resolve_longbridge_cli_path(settings: BrokerSettings) -> str:
     )
 
 
+def validate_longbridge_cli_home(settings: BrokerSettings) -> Path:
+    """Resolve an absolute profile directory owned by the local user."""
+    raw_path = resolve_longbridge_cli_home(settings)
+    if "\x00" in raw_path or (
+        raw_path.startswith("~") and raw_path != "~"
+        and not raw_path.startswith(("~/", "~\\"))
+    ):
+        raise ValueError("Longbridge CLI home must be a valid local directory path.")
+    try:
+        expanded = Path(raw_path).expanduser()
+        if not expanded.is_absolute():
+            raise ValueError("Longbridge CLI home must be an absolute directory path.")
+        path = expanded.resolve()
+        for ancestor in (path, *path.parents):
+            try:
+                metadata = ancestor.stat()
+            except FileNotFoundError:
+                continue
+            if not stat.S_ISDIR(metadata.st_mode):
+                raise ValueError("Longbridge CLI home must be a directory.")
+            if hasattr(os, "geteuid") and metadata.st_uid != os.geteuid():
+                raise ValueError("Longbridge CLI home must belong to the local user.")
+            return path
+    except (OSError, RuntimeError) as exc:
+        raise ValueError("Longbridge CLI home could not be validated.") from exc
+    raise ValueError("Longbridge CLI home could not be validated.")
+
+
 def _build_longbridge_cli_env(
         settings: BrokerSettings,
         *,
         enable_overnight: bool = False,
 ) -> dict[str, str]:
     env = os.environ.copy()
-    cli_home = resolve_longbridge_cli_home(settings)
-    Path(cli_home).mkdir(parents=True, exist_ok=True)
-    env["HOME"] = cli_home
+    cli_home = validate_longbridge_cli_home(settings)
+    try:
+        cli_home.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise ValueError("Longbridge CLI home could not be created.") from exc
+    env["HOME"] = str(cli_home)
     if enable_overnight:
         env["LONGBRIDGE_ENABLE_OVERNIGHT"] = "true"
     return env

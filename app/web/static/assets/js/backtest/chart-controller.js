@@ -1,4 +1,4 @@
-/* Code version: v1.13.0 */
+/* Code version: v1.13.1 */
 /**
  * Preserves the public Backtest chart-controller contract while delegating
  * mount preparation to the preceding classic-script helper.
@@ -10,6 +10,11 @@
 		throw new Error("Backtest chart-controller mount helper is unavailable.");
 	}
 
+	const priceGuideFormatter = new Intl.NumberFormat("en-US", {
+		minimumFractionDigits: 2,
+		maximumFractionDigits: 2,
+	});
+
 	const mountCharts = (state, isBacktestTradeDetailsEnabled, distributionRegistry) => {
 		const mount = mountSupport.prepareMount(
 			state,
@@ -18,6 +23,18 @@
 		);
 		if (!mount) return null;
 		const {continuation} = mount;
+		let fixedAxisBackgrounds = null;
+		const getFixedAxisBackgrounds = () => {
+			if (fixedAxisBackgrounds) return fixedAxisBackgrounds;
+			const body = getComputedStyle(document.body);
+			const base = body.getPropertyValue("--theme-background").trim() || "#ffffff";
+			const layers = [];
+			for (let node = mount.priceCanvas.parentElement; node; node = node.parentElement) {
+				layers.push(getComputedStyle(node).backgroundColor);
+			}
+			fixedAxisBackgrounds = {base, layers: layers.reverse()};
+			return fixedAxisBackgrounds;
+		};
 
 		const xAxisLabelPlugin = {
 			id: "tradeXAxisLabelPlugin",
@@ -209,10 +226,7 @@
 				if (mount.strategyPresentation) return;
 				const bounds = chart._activeBacktestPriceGuideBounds;
 				if (!bounds || typeof mount.chartAxis.drawYAxisValueBadge !== "function") return;
-				const formattedPrice = new Intl.NumberFormat("en-US", {
-					minimumFractionDigits: 2,
-					maximumFractionDigits: 2,
-				}).format(bounds.price);
+				const formattedPrice = priceGuideFormatter.format(bounds.price);
 				mount.chartAxis.drawYAxisValueBadge(chart, {
 					y: bounds.y,
 					value: bounds.price,
@@ -228,23 +242,21 @@
 				const ratio = chart.currentDevicePixelRatio || 1;
 				const width = Math.ceil(chart.chartArea.left + 48);
 				const height = chart.height;
+				const top = mount.priceCanvas.offsetTop;
+				const {base, layers} = getFixedAxisBackgrounds();
 				if (mount.fixedPriceAxis.width !== Math.ceil(width * ratio)) mount.fixedPriceAxis.width = Math.ceil(width * ratio);
 				if (mount.fixedPriceAxis.height !== Math.ceil(height * ratio)) mount.fixedPriceAxis.height = Math.ceil(height * ratio);
 				mount.setInlineStyleIfChanged(mount.fixedPriceAxis, "width", `${width}px`);
 				mount.setInlineStyleIfChanged(mount.fixedPriceAxis, "height", `${height}px`);
-				mount.setInlineStyleIfChanged(mount.fixedPriceAxis, "top", `${mount.priceCanvas.offsetTop}px`);
+				mount.setInlineStyleIfChanged(mount.fixedPriceAxis, "top", `${top}px`);
 				const ctx = mount.fixedPriceAxis.getContext("2d");
 				ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
 				ctx.clearRect(0, 0, width, height);
 				// Composite the actual translucent surface over its ancestors. Using
 				// only the body color creates a visibly different strip in dark mode.
-				ctx.fillStyle = getComputedStyle(document.body).getPropertyValue("--theme-background").trim() || "#ffffff";
+				ctx.fillStyle = base;
 				ctx.fillRect(0, 0, chart.chartArea.left, height);
-				const backgrounds = [];
-				for (let node = mount.priceCanvas.parentElement; node; node = node.parentElement) {
-					backgrounds.push(getComputedStyle(node).backgroundColor);
-				}
-				backgrounds.reverse().forEach((color) => {
+				layers.forEach((color) => {
 					ctx.fillStyle = color;
 					ctx.fillRect(0, 0, chart.chartArea.left, height);
 				});
@@ -1930,8 +1942,8 @@
 					tr.innerHTML = `
 						<td class="trade-transactions-index">${displayIndex++}</td>
 						<td class="trade-transactions-date">${escapeHtml(formatTradeDate(trade.date))}</td>
-						${showTicker ? `<td class="trade-transactions-ticker">${trade.ticker || ""}</td>` : ""}
-						<td class="trade-transactions-side">${trade.side}</td>
+						${showTicker ? `<td class="trade-transactions-ticker">${escapeHtml(trade.ticker || "")}</td>` : ""}
+						<td class="trade-transactions-side">${escapeHtml(trade.side)}</td>
 						<td class="trade-transactions-number price">${renderNumericCell(trade.price)}</td>
 						<td class="trade-transactions-number quantity">${formatShares(quantity)}</td>
 						<td class="trade-transactions-number realized-pnl">${renderNumericCell(realizedPnl)}</td>
@@ -2214,6 +2226,7 @@
 		};
 		mount.themeCleanup = mount.bindColorSchemeRefresh(() => {
 			if (mount.controllerDestroyed || !mount.priceChart?.ctx || !mount.equityChart?.ctx) return;
+			fixedAxisBackgrounds = null;
 			const nextTheme = mount.readThemeTokens();
 			Object.assign(mount.resolvedTheme, nextTheme);
 			const nextAllInPrimaryReferenceColor = nextTheme.muted;

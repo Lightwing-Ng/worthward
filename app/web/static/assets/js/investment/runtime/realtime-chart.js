@@ -1,7 +1,7 @@
 /**
  * Realtime session, quote, and chart synchronization.
  *
- * Code version: v1.4.3
+ * Code version: v1.4.4
  * - Fixed: US overnight quotes expire without changing the Holdings price baseline.
  * - Fixed: Transfer binding refreshes replace and clear carried lot allocations.
  * - Fixed: Daily equity retains closing observations and uses one eligible extended-hours endpoint.
@@ -14,6 +14,22 @@
  * - Changed: Binding response now applies broker_summaries to refresh
  *   the authoritative cash snapshot without requiring a full page reload.
  */
+
+function createMarketClockFormatter(timeZone) {
+    return new Intl.DateTimeFormat('en-US', {
+        timeZone,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        weekday: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23',
+    });
+}
+
+const NEW_YORK_CLOCK_FORMATTER = createMarketClockFormatter('America/New_York');
+const HONG_KONG_CLOCK_FORMATTER = createMarketClockFormatter('Asia/Hong_Kong');
 
 export function createInvestmentRealtimeChartRuntime(runtime) {
 const overnightPriceTickers = new Set();
@@ -135,16 +151,7 @@ function shouldShowInvestmentRealtimePulse(session) {
     }
 
 function getInvestmentNewYorkClockParts(date = new Date()) {
-        const parts = new Intl.DateTimeFormat('en-US', {
-            timeZone: 'America/New_York',
-            year: 'numeric',
-            month: '2-digit',
-            day: '2-digit',
-            weekday: 'short',
-            hour: '2-digit',
-            minute: '2-digit',
-            hourCycle: 'h23',
-        }).formatToParts(date).reduce((nextParts, part) => {
+        const parts = NEW_YORK_CLOCK_FORMATTER.formatToParts(date).reduce((nextParts, part) => {
             nextParts[part.type] = part.value;
             return nextParts;
         }, {});
@@ -301,16 +308,7 @@ function getInvestmentQuoteMarket(quote, ticker = quote?.ticker) {
     }
 
 function getInvestmentHongKongClockParts(date = new Date()) {
-        const parts = new Intl.DateTimeFormat('en-US', {
-            timeZone: 'Asia/Hong_Kong',
-            year: 'numeric',
-            month: '2-digit',
-            day: '2-digit',
-            weekday: 'short',
-            hour: '2-digit',
-            minute: '2-digit',
-            hourCycle: 'h23',
-        }).formatToParts(date).reduce((nextParts, part) => {
+        const parts = HONG_KONG_CLOCK_FORMATTER.formatToParts(date).reduce((nextParts, part) => {
             nextParts[part.type] = part.value;
             return nextParts;
         }, {});
@@ -701,9 +699,7 @@ function getInvestmentRealtimeQuoteForTicker(ticker) {
         if (!normalizedTicker) return null;
         const candidates = Array.from(new Set([
             normalizedTicker,
-            ...(typeof getInvestmentMarketStoreTickerCandidates === 'function'
-                ? getInvestmentMarketStoreTickerCandidates(normalizedTicker)
-                : []),
+            ...(runtime.getInvestmentTickerStoreAliasCandidates?.(normalizedTicker) || []),
         ].map((candidate) => runtime.normalizeInvestmentTicker(candidate)).filter(Boolean)));
         return candidates
             .map((candidate) => runtime.investmentRealtimeQuotesByTicker.get(candidate))
@@ -970,7 +966,9 @@ function applyInvestmentRealtimeQuotes(quotes = []) {
             return;
         }
         runtime.state.investmentChartPointsCache = liveChartPoints;
-        runtime.renderInvestmentHistoryTableRows(runtime.state.investmentProcessedTransactionsCache, liveChartPoints, { resetPage: false, scrollToTop: false });
+        runtime.renderInvestmentHistoryTableRows(
+            runtime.state.investmentProcessedTransactionsCache, liveChartPoints, {reuseUnchangedRows: true},
+        );
         runtime.syncInvestmentEquityChartRealtime(liveChartPoints);
         const latestLiveChartPoint = latestRealtimePoint || liveChartPoints[liveChartPoints.length - 1] || null;
         if (latestLiveChartPoint) {

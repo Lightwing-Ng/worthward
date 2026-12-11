@@ -1,7 +1,7 @@
 """
 Comparison and return-series logic.
 
-Code version: v0.13.1
+Code version: v0.13.2
 """
 
 from __future__ import annotations
@@ -671,7 +671,7 @@ def slice_intraday_datasets_for_compare_period(
             ticker = ticker_values[index] if index < len(ticker_values) else None
             market_local_days = set(
                 dataset["Date"].map(
-                    lambda value: market_trading_date_for_timestamp(value, ticker)
+                    lambda value, ticker=ticker: market_trading_date_for_timestamp(value, ticker)
                 )
             )
             common_market_local_days = (
@@ -727,7 +727,7 @@ def slice_intraday_datasets_for_compare_period(
         if period == "1d":
             if all_tickers_are_us:
                 trading_dates = bounded_dataset["Date"].map(
-                    lambda value: market_trading_date_for_timestamp(value, ticker)
+                    lambda value, ticker=ticker: market_trading_date_for_timestamp(value, ticker)
                 )
                 trimmed = bounded_dataset[trading_dates == target_one_day].copy()
             else:
@@ -744,16 +744,15 @@ def slice_intraday_datasets_for_compare_period(
                 })
                 target_trading_days = trading_days[-requested_day_count:]
             selected_days = set(target_trading_days or [])
-            if all_tickers_are_us:
-                selected_mask = bounded_dataset["Date"].map(
-                    lambda value: market_trading_date_for_timestamp(value, ticker) in selected_days
-                )
-            else:
-                selected_mask = bounded_dataset["Date"].map(
-                    lambda value: market_trading_date_for_timestamp(value, ticker) in selected_days
-                )
+            selected_mask = bounded_dataset["Date"].map(
+                lambda value, ticker=ticker, days=selected_days:
+                    market_trading_date_for_timestamp(value, ticker) in days
+            )
             trimmed = bounded_dataset[selected_mask].copy()
-            trimmed = trimmed[trimmed["Date"].map(lambda value: _is_market_session_timestamp(pd.Timestamp(value), ticker))].copy()
+            in_session = trimmed["Date"].map(
+                lambda value, ticker=ticker: _is_market_session_timestamp(pd.Timestamp(value), ticker)
+            )
+            trimmed = trimmed[in_session].copy()
             trimmed = _fill_intraday_market_session_gaps(trimmed, ticker)
 
         sliced_datasets.append(trimmed if not trimmed.empty else bounded_dataset.tail(1).copy())

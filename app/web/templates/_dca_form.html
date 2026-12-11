@@ -1,4 +1,4 @@
-{# Code version: v0.4.0 #}
+{# Code version: v0.4.1 #}
 {% from "_macros.html" import render_range_controls, render_segmented_control, render_switch with context %}
 {% set weekly_label = namespace(value=labels.dca_frequency_weekly) %}
 {% if dca_weekday == 0 %}{% set weekly_label.value = "Monday" %}{% endif %}
@@ -39,7 +39,7 @@
         </div>
         <div class="trade-capital-slider-shell" aria-hidden="true">
             <input id="trade_initial_capital_slider" class="trade-capital-slider" type="range" min="10"
-                   max="10000" step="10" value="{{ dca_amount|int }}">
+                   max="10000" step="10" tabindex="-1" value="{{ dca_amount|int }}">
         </div>
     </div>
     <div class="field-checkbox field-switch">
@@ -59,16 +59,22 @@
                     "id": "dca_frequency_weekly",
                     "value": "weekly",
                     "label": labels.dca_frequency_weekly,
-                    "input_attrs": 'data-dca-frequency-input',
+                    "input_attrs": {"data-dca-frequency-input": ""},
                 },
                 {
                     "id": "dca_frequency_monthly",
                     "value": "monthly",
                     "label": labels.dca_frequency_monthly,
-                    "input_attrs": 'data-dca-frequency-input',
+                    "input_attrs": {"data-dca-frequency-input": ""},
                 },
             ],
-            'id="dca_frequency_control" data-dca-frequency-shell data-active="' ~ dca_frequency ~ '" data-option-count="2" style="--segmented-option-count: 2; --segmented-active-index: ' ~ (1 if dca_frequency == "monthly" else 0) ~ ';"'
+            {
+                "id": "dca_frequency_control",
+                "data-dca-frequency-shell": "",
+                "data-active": dca_frequency,
+                "data-option-count": "2",
+                "style": "--segmented-option-count: 2; --segmented-active-index: " ~ (1 if dca_frequency == "monthly" else 0) ~ ";",
+            }
         ) }}
     </div>
     <div class="field range-panel dca-schedule-panel" id="dca_weekly_panel" {% if dca_frequency != 'weekly' %}hidden{% endif %}>

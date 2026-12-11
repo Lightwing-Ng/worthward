@@ -1,7 +1,7 @@
 /**
  * Export formatting and history-table presentation.
  *
- * Code version: v1.5.0
+ * Code version: v1.5.1
  * - Fixed: Holdings disclosure rows do not enter Markdown exports or table measurement.
  * - Added: HSBC dividend matching in Description, excluded from exports.
  * - Changed: The unresolved HSBC order reference is the sole visible `*`
@@ -560,12 +560,13 @@ function renderInvestmentHistoryRowMarkup(txn, {includeProvisionalMarker = true,
                 </div>
             `
             : runtime.escapeHtml(description));
+        const ledgerNumber = runtime.escapeHtml(txn.ledger_no);
         return `
-            <tr id="investment_history_row_${txn.ledger_no}" data-investment-history-row="${txn.ledger_no}" data-investment-history-date="${runtime.escapeHtml(String(txn.date || '').slice(0, 10))}" data-investment-history-ticker="${runtime.escapeHtml(String(txn.ticker || '').trim().toUpperCase())}">
+            <tr id="investment_history_row_${ledgerNumber}" data-investment-history-row="${ledgerNumber}" data-investment-history-date="${runtime.escapeHtml(String(txn.date || '').slice(0, 10))}" data-investment-history-ticker="${runtime.escapeHtml(String(txn.ticker || '').trim().toUpperCase())}">
                 ${renderInvestmentBrokerCell(txn)}
-                <td class="investment-history-cell investment-history-cell-center">${txn.ledger_no}</td>
-                <td class="investment-history-cell investment-history-cell-right">${runtime.formatTransactionDateDisplay(txn)}</td>
-                <td class="investment-history-cell investment-history-cell-center">${runtime.formatEventType(txn.type)}</td>
+                <td class="investment-history-cell investment-history-cell-center">${ledgerNumber}</td>
+                <td class="investment-history-cell investment-history-cell-right">${runtime.escapeHtml(runtime.formatTransactionDateDisplay(txn))}</td>
+                <td class="investment-history-cell investment-history-cell-center">${runtime.escapeHtml(runtime.formatEventType(txn.type))}</td>
                 <td class="investment-history-cell investment-history-cell-left${txn?.manual_internal_transfer_needs_binding ? ' investment-history-cell-transfer-pending' : ''}">${descriptionMarkup}</td>
                 <td class="investment-history-cell investment-history-cell-center">${runtime.escapeHtml(currencyDisplay)}</td>
                 <td class="investment-history-cell investment-history-cell-right">${renderInvestmentHistoryMetricValue(runtime.formatAmount(txn.display_amount))}</td>
@@ -1090,17 +1091,17 @@ function attachScrollableTableFrostedUnderlay(tableShell, scrollContainer, {
         const syncUnderlay = () => {
             frameId = 0;
             const scrollbarWidth = Math.max(0, scrollContainer.offsetWidth - scrollContainer.clientWidth);
-            if (scrollbarVariableName) {
-                tableShell.style.setProperty(scrollbarVariableName, `${scrollbarWidth}px`);
-            }
             const shellRect = tableShell.getBoundingClientRect();
             const scrollRect = scrollContainer.getBoundingClientRect();
             const scrollViewportOffset = Math.max(0, scrollRect.top - shellRect.top);
-            tableShell.style.setProperty(
-                '--scrollable-data-table-underlay-offset-y',
-                `${scrollViewportOffset - scrollContainer.scrollTop}px`
-            );
+            const underlayOffset = scrollViewportOffset - scrollContainer.scrollTop;
             const bodyWidth = bodyTable.getBoundingClientRect().width;
+            if (scrollbarVariableName) {
+                tableShell.style.setProperty(scrollbarVariableName, `${scrollbarWidth}px`);
+            }
+            tableShell.style.setProperty(
+                '--scrollable-data-table-underlay-offset-y', `${underlayOffset}px`,
+            );
             if (bodyWidth > 0) {
                 underlayTable.style.width = `${bodyWidth}px`;
             }

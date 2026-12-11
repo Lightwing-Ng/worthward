@@ -1,6 +1,6 @@
 """Repository documentation, cache-version, and isolation contracts.
 
-Code version: v1.9.2
+Code version: v1.9.3
 """
 
 from __future__ import annotations
@@ -62,6 +62,7 @@ APP_CSS_IMPORT_ORDER = (
     "views/settings.css",
     "views/settings-sections.css",
     "views/trade.css",
+    "views/investment-live-trading.css",
     "views/investment.css",
     "views/investment-tables.css",
     "utilities/responsive.css",
@@ -400,8 +401,8 @@ def test_app_css_import_manifest_keeps_documented_order_and_existing_targets() -
             f"Missing CSS import target in {manifest_path.relative_to(PROJECT_ROOT)}: "
             f"{match.group('path')}"
         )
-        assert match.group("query").strip(), (
-            f"Missing CSS cache query in {manifest_path.relative_to(PROJECT_ROOT)} for "
+        assert match.group("query") == _code_version(target_path).removeprefix("v"), (
+            f"Stale CSS cache key in {manifest_path.relative_to(PROJECT_ROOT)} for "
             f"{match.group('path')}"
         )
 

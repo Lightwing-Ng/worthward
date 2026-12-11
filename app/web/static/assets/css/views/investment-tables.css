@@ -1,4 +1,4 @@
-/* Code version: v1.8.9 */
+/* Code version: v1.8.10 */
 
 .scrollable-data-table-shell,
 .investment-holdings-table-shell {
@@ -1271,7 +1271,7 @@ body.is-investment-import-modal-open [data-shared-select-overlay] {
     z-index: 10001;
 }
 
-body:has(#transaction_form_container .investment-import-broker-field.is-open) canvas {
+body.investment-import-broker-open canvas {
     pointer-events: none;
 }
 
@@ -1706,7 +1706,7 @@ body:has(#transaction_form_container .investment-import-broker-field.is-open) ca
 
 .investment-import-template-download {
     width: fit-content;
-    min-height: var(--settings-form-control-height);
+    min-height: var(--sidebar-form-control-min-height);
     padding-inline: 16px;
     text-decoration: none;
     box-shadow: none;
@@ -1738,7 +1738,7 @@ body:has(#transaction_form_container .investment-import-broker-field.is-open) ca
 .investment-import-file-hint {
     margin: 6px 0 0;
     padding-left: calc(var(--investment-import-step-track-width) + var(--investment-import-step-gap));
-    color: var(--text-muted);
+    color: var(--muted);
     font-size: var(--font-table-body);
     line-height: 1.45;
 }

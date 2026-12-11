@@ -1,7 +1,7 @@
 """
 Tests for authoritative historical market-cap derivation.
 
-Code version: v0.11.4
+Code version: v0.11.5
 """
 
 from __future__ import annotations
@@ -654,6 +654,28 @@ class MarketCapTests(unittest.TestCase):
             ),
         ):
             self.assertEqual(market_cap._sec_ticker_cik("JEPQ"), 1485894)
+
+    def test_empty_sec_company_index_is_retried(self) -> None:
+        with (
+            patch.object(market_cap, "_SEC_TICKER_INDEX", None),
+            patch.object(market_cap, "_sec_fund_series_identity", return_value=None),
+            patch.object(
+                market_cap,
+                "_sec_json",
+                side_effect=[{}, {"0": {"ticker": "QQQ", "cik_str": 12345}}],
+            ) as fetch,
+        ):
+            self.assertIsNone(market_cap._sec_ticker_cik("QQQ"))
+            self.assertEqual(market_cap._sec_ticker_cik("QQQ"), 12345)
+            self.assertEqual(market_cap._sec_ticker_cik("QQQ"), 12345)
+        self.assertEqual(fetch.call_count, 2)
+
+    def test_sec_xml_rejects_declarations_in_utf8_and_utf16(self) -> None:
+        payload = '<!DOCTYPE root [<!ENTITY sample "text">]><root>&sample;</root>'
+        for encoding in ("utf-8", "utf-16"):
+            with self.subTest(encoding=encoding):
+                with self.assertRaises(market_cap.ElementTree.ParseError):
+                    market_cap._parse_sec_xml(payload.encode(encoding))
 
     def test_sec_fund_series_metadata_preserves_ticker_cik_and_series_identity(self) -> None:
         payload = b"""

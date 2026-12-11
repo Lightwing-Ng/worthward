@@ -1,6 +1,6 @@
 """Portfolio allocation and missing-dataset route regressions.
 
-Code version: v1.0.1
+Code version: v1.0.2
 """
 
 from __future__ import annotations
@@ -56,7 +56,12 @@ class PortfolioWorkspaceTests(unittest.TestCase):
                     "app.web.runtime.list_local_tickers",
                     return_value=list(local_tickers or []),
                 ),
-                patch("app.web.runtime.has_profile_record", return_value=True),
+                patch(
+                    "app.web.runtime.load_profile_records_map",
+                    return_value={
+                        ticker: {"company_name": ticker} for ticker in local_tickers or []
+                    },
+                ),
                 patch("app.web.runtime.has_logo_asset", return_value=True),
                 patch("app.web.runtime.fetch_quote_profile", side_effect=quote_profile_stub),
                 patch("app.web.runtime.record_ticker_usage"),

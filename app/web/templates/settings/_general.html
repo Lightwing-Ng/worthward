@@ -1,4 +1,4 @@
-{# Code version: v1.0.2 #}
+{# Code version: v1.0.3 #}
     <section class="settings-card settings-general-card settings-general-panel">
         <div class="settings-general-header">
             <p class="settings-general-kicker">{{ translate_ui('Appearance') }}</p>
@@ -40,7 +40,7 @@
             <div class="settings-language-options" role="radiogroup" aria-label="{{ translate_ui('Language') }}">
                 {% for option in language_options %}
                 <label class="settings-general-option">
-                    <input type="radio" name="language_code" value="{{ option }}" onchange="this.form.submit()" {% if language_code == option %}checked{% endif %}>
+                    <input type="radio" name="language_code" value="{{ option }}" data-settings-submit-on-change {% if language_code == option %}checked{% endif %}>
                     <span class="settings-general-option-copy">
                         <span class="settings-general-option-title">{{ language_labels[option] }}</span>
                     </span>
@@ -179,7 +179,7 @@
             <div class="field settings-date-format-field backtest-shared-select-field" data-shared-select-field data-shared-select-kind="settings-full-date">
                 <label for="settings_full_date_format">{{ translate_ui('Full') }}</label>
                 <div class="trade-strategy-row backtest-shared-select-row">
-                    <select id="settings_full_date_format" name="full_date_format" class="trade-strategy-native-select backtest-shared-select-native" hidden aria-hidden="true" tabindex="-1" onchange="this.form.submit()">
+                    <select id="settings_full_date_format" name="full_date_format" class="trade-strategy-native-select backtest-shared-select-native" hidden aria-hidden="true" tabindex="-1" data-settings-submit-on-change>
                         <option value="d_mmm_yyyy" data-description="{{ translate_ui('Single-digit day without leading zero, such as 8 Dec 2026.') }}" {% if date_display_full_format == 'd_mmm_yyyy' %}selected{% endif %}>D Mmm yyyy</option>
                         <option value="dd_mmm_yyyy" data-description="{{ translate_ui('Day is always zero-padded, such as 08 Dec 2026.') }}" {% if date_display_full_format == 'dd_mmm_yyyy' %}selected{% endif %}>DD Mmm yyyy</option>
                         <option value="yyyy_mmm_d" data-description="{{ translate_ui('East Asian ordering without day padding, such as 2026 Dec 8.') }}" {% if date_display_full_format == 'yyyy_mmm_d' %}selected{% endif %}>yyyy Mmm D</option>
@@ -211,7 +211,7 @@
             <div class="field settings-date-format-field backtest-shared-select-field" data-shared-select-field data-shared-select-kind="settings-short-date">
                 <label for="settings_short_date_format">{{ translate_ui('Compact') }}</label>
                 <div class="trade-strategy-row backtest-shared-select-row">
-                    <select id="settings_short_date_format" name="short_date_format" class="trade-strategy-native-select backtest-shared-select-native" hidden aria-hidden="true" tabindex="-1" onchange="this.form.submit()">
+                    <select id="settings_short_date_format" name="short_date_format" class="trade-strategy-native-select backtest-shared-select-native" hidden aria-hidden="true" tabindex="-1" data-settings-submit-on-change>
                         <option value="yyyy_mm_dd" data-description="{{ translate_ui('Year-first numeric format, such as 2026/12/08.') }}" {% if date_display_short_format == 'yyyy_mm_dd' %}selected{% endif %}>yyyy/mm/dd</option>
                         <option value="dd_mm_yyyy" data-description="{{ translate_ui('European day-first numeric format, such as 08/12/2026.') }}" {% if date_display_short_format == 'dd_mm_yyyy' %}selected{% endif %}>dd/mm/yyyy</option>
                     </select>

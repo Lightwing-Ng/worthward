@@ -1,7 +1,7 @@
 /**
  * Equity chart rendering and historical P&L state.
  *
- * Code version: v1.5.8
+ * Code version: v1.5.9
  * - Fixed: Realized P&L follows evidenced execution minutes in intraday hover.
  * - Fixed: Keeps finite live equity points within the daily value axis across markets.
  * - Fixed: Live equity markers share rendered point geometry and stay within the value axis.
@@ -28,13 +28,23 @@
 import {
     isInvestmentRealizedPnlUnavailable,
     isInvestmentUnrealizedPnlUnavailable,
-} from '../data-utils.js?v=investment-data-utils-v1.127.4';
+} from '../data-utils.js?v=investment-data-utils-v1.127.5';
 import {
     createInvestmentEquityChartRealizedTimeline,
     getInvestmentChartAccountKey,
-} from './equity-chart-realized-timeline.js?v=investment-equity-chart-realized-timeline-v1.0.0';
+} from './equity-chart-realized-timeline.js?v=investment-equity-chart-realized-timeline-v1.0.1';
+
+import {
+    getOrCreateInvestmentChartTooltip,
+    hideInvestmentChartTooltip,
+    renderInvestmentChartTooltipRows,
+} from '../chart-primitives.js?v=investment-chart-primitives-v1.0.0';
 
 const EQUITY_CHART_Y_PADDING_PX = 5;
+const AMOUNT_FORMATTER = new Intl.NumberFormat('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+});
 
 export function createInvestmentEquityChartRuntime(runtime) {
     const {
@@ -853,6 +863,8 @@ function syncInvestmentEquityChartViewport() {
     }
 
 function renderEquityChartWithEquity(chartPoints) {
+        hideInvestmentChartTooltip('data-investment-chart-tooltip');
+        cancelInvestmentChartPnlResolution();
         const container = document.getElementById('investment_equity_chart');
         if (!chartPoints.length || !window.Chart) {
             runtime.clearInvestmentEquityRangeControlBindings();
@@ -975,10 +987,7 @@ function renderEquityChartWithEquity(chartPoints) {
         const formatMoney = (value) => {
             const numericValue = runtime.getOptionalInvestmentNumber(value);
             if (numericValue === null) return '--';
-            return new Intl.NumberFormat("en-US", {
-                minimumFractionDigits: 2,
-                maximumFractionDigits: 2,
-            }).format(numericValue);
+            return AMOUNT_FORMATTER.format(numericValue);
         };
 
         const parseRawDate = (value) => {
@@ -1215,25 +1224,6 @@ function renderEquityChartWithEquity(chartPoints) {
             chartState.axisEquity.length ? chartState.axisEquity : chartState.equity,
             EQUITY_CHART_Y_PADDING_PX,
         );
-        const getOrCreateTooltip = () => {
-            if (tooltipElement instanceof HTMLElement && tooltipElement.isConnected) return tooltipElement;
-            let tooltip = document.querySelector('[data-investment-chart-tooltip="1"]');
-            if (tooltip instanceof HTMLElement) {
-                tooltipElement = tooltip;
-                return tooltipElement;
-            }
-            tooltip = document.createElement("div");
-            tooltip.className = "chart-tooltip";
-            tooltip.dataset.investmentChartTooltip = "1";
-            tooltip.style.position = "fixed";
-            tooltip.style.left = '0px';
-            tooltip.style.top = '0px';
-            tooltip.innerHTML = '<p class="chart-tooltip-date"></p><div class="chart-tooltip-list"></div>';
-            document.body.appendChild(tooltip);
-            tooltipElement = tooltip;
-            return tooltipElement;
-        };
-
         const formatTooltipDate = (dateParts) => runtime.formatInvestmentFullDateParts(dateParts, {
             includeTime: Number.isFinite(dateParts?.hours) && Number.isFinite(dateParts?.minutes),
         });
@@ -1303,7 +1293,10 @@ function renderEquityChartWithEquity(chartPoints) {
         };
 
         const externalTooltipHandler = ({ chart, tooltip }) => {
-            const tooltipEl = getOrCreateTooltip();
+            if (!tooltipElement?.isConnected) {
+                tooltipElement = getOrCreateInvestmentChartTooltip('data-investment-chart-tooltip');
+            }
+            const tooltipEl = tooltipElement;
             const runtimeState = getRuntimeState();
             const rawDates = Array.isArray(runtimeState.rawDates) ? runtimeState.rawDates : [];
             const visibleChartPoints = Array.isArray(runtimeState.visibleChartPoints) ? runtimeState.visibleChartPoints : [];
@@ -1473,16 +1466,7 @@ function renderEquityChartWithEquity(chartPoints) {
                     });
                 }
 
-                if (listEl instanceof HTMLElement) {
-                    listEl.innerHTML = tooltipRows.map((row) => `
-                        <div class="chart-tooltip-row"${row.pnlKey ? ` data-investment-tooltip-pnl="${row.pnlKey}"` : ''}>
-                            <span class="chart-tooltip-dot" style="background:${row.color}"></span>
-                            <span></span>
-                            <span class="chart-tooltip-label">${row.label}</span>
-                            <span class="chart-tooltip-value${row.valueClass ? ` ${row.valueClass}` : ''}">${row.formattedValue}</span>
-                        </div>
-                    `).join("");
-                }
+                renderInvestmentChartTooltipRows(listEl, tooltipRows);
             }
 
             const padding = 12;

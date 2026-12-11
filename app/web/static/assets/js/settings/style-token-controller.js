@@ -1,7 +1,7 @@
 /**
  * Settings style-token demos, controls, and share-preview composition.
  *
- * Code version: v1.4.2
+ * Code version: v1.4.3
  * - Fixed: Pagination range specimens use the current page when choosing a range target.
  * - Fixed: Bind allocation specimens to the production range controller.
  * - Fixed: Keep the style-token resizer's accessible range current when its
@@ -13,8 +13,8 @@
  * - Added: Isolated style-token lifecycle and preview rendering behind a controller factory.
  */
 
-import {getNumericDisplayParts} from '../numeric-display.js?v=numeric-display-v1.3.0';
-import '../app/strategy-controls.js?v=app-strategy-controls-v1.2.0';
+import {getNumericDisplayParts} from '../numeric-display.js?v=numeric-display-v1.3.1';
+import '../app/strategy-controls.js?v=app-strategy-controls-v1.3.1';
 import '../loading-indicator.js?v=loading-indicator-v1.0.0';
 
 export function createSettingsStyleTokenController({
@@ -32,11 +32,20 @@ export function createSettingsStyleTokenController({
     let refreshStyleTokenDemoDensity = null;
     let styleTokenQrCodeLibraryPromise = null;
     let activeAllocationDemoCleanup = null;
+    let activeStyleTokenInteractionShell = null;
+    const styleTokenInteractionCleanups = [];
 
     const getStyleTokenShell = () => (
         document.querySelector("[data-export-image-shell]")
         || document.querySelector("[data-style-token-shell]")
     );
+
+    const syncStyleTokenDemoLifecycle = (isActive) => {
+        const nextShell = isActive ? getStyleTokenShell() : null;
+        if (activeStyleTokenInteractionShell === nextShell) return;
+        styleTokenInteractionCleanups.splice(0).forEach((cleanup) => cleanup());
+        activeStyleTokenInteractionShell = nextShell;
+    };
 
     const getStyleTokenApplyTargets = (shell) => {
         if (!(shell instanceof HTMLElement)) return [];
@@ -597,11 +606,13 @@ export function createSettingsStyleTokenController({
     };
 
     const attachStyleTokenModeSwitches = () => {
-        const shell = getStyleTokenShell();
+        const shell = activeStyleTokenInteractionShell;
         if (!(shell instanceof HTMLElement)) return;
         shell.querySelectorAll(".style-token-demo .range-mode-shell").forEach((switchShell) => {
             if (!(switchShell instanceof HTMLElement) || switchShell.dataset.bound === "1") return;
             switchShell.dataset.bound = "1";
+            const controller = new AbortController();
+            const {signal} = controller;
             const syncActiveValue = () => {
                 const checkedInput = switchShell.querySelector('input[type="radio"]:checked');
                 const options = Array.from(switchShell.querySelectorAll(".range-mode-option"));
@@ -621,7 +632,7 @@ export function createSettingsStyleTokenController({
                 syncStyleTokenMeasuredPill(switchShell, options, activeIndex);
             };
             switchShell.querySelectorAll('input[type="radio"]').forEach((input) => {
-                input.addEventListener("change", syncActiveValue);
+                input.addEventListener("change", syncActiveValue, {signal});
             });
             switchShell.addEventListener("click", (event) => {
                 const target = event.target instanceof Element ? event.target : null;
@@ -632,17 +643,22 @@ export function createSettingsStyleTokenController({
                 event.preventDefault();
                 input.checked = true;
                 input.dispatchEvent(new Event("change", {bubbles: true}));
-            });
+            }, {signal});
             syncActiveValue();
-            if (typeof ResizeObserver === "function") {
-                const observer = new ResizeObserver(syncActiveValue);
-                observer.observe(switchShell);
-            }
+            const observer = typeof ResizeObserver === "function"
+                ? new ResizeObserver(syncActiveValue)
+                : null;
+            observer?.observe(switchShell);
+            styleTokenInteractionCleanups.push(() => {
+                controller.abort();
+                observer?.disconnect();
+                delete switchShell.dataset.bound;
+            });
         });
     };
 
     const attachStyleTokenTableFilterDemos = () => {
-        const shell = getStyleTokenShell();
+        const shell = activeStyleTokenInteractionShell;
         if (!(shell instanceof HTMLElement)) return;
         shell.querySelectorAll("[data-style-token-table-filter-demo]").forEach((demo) => {
             if (!(demo instanceof HTMLElement) || demo.dataset.styleTokenTableFilterBound === "1") return;
@@ -671,6 +687,8 @@ export function createSettingsStyleTokenController({
                 ?.querySelector(".scrollable-data-table-filter-default-label")
                 ?.textContent
                 ?.trim() || "Type";
+            const controller = new AbortController();
+            const {signal} = controller;
             let activeRows = rows;
             let currentPage = 1;
             let didBindPagination = false;
@@ -721,7 +739,7 @@ export function createSettingsStyleTokenController({
                         window.addEventListener("worthward:local-store-pagination-ready", () => {
                             didWaitForPaginationApi = false;
                             renderPage();
-                        }, {once: true});
+                        }, {once: true, signal});
                     }
                     return;
                 }
@@ -738,6 +756,7 @@ export function createSettingsStyleTokenController({
                             renderPage({animationState: nextAnimationState});
                             if (scrollContainer instanceof HTMLElement) scrollContainer.scrollTop = 0;
                         },
+                        {signal},
                     );
                 }
                 if (animationState && typeof paginationApi.animateLocalStorePaginationIndicator === "function") {
@@ -783,26 +802,31 @@ export function createSettingsStyleTokenController({
                 field.classList.add("is-open");
                 trigger.setAttribute("aria-expanded", "true");
                 positionDropdown();
-            });
+            }, {signal});
             options.forEach((option) => {
                 option.addEventListener("click", (event) => {
                     event.preventDefault();
                     event.stopPropagation();
                     syncFilter(option.dataset.styleTokenTableFilterOption);
-                });
+                }, {signal});
             });
             document.addEventListener("click", (event) => {
                 if (!(event.target instanceof Node)
                     || demo.contains(event.target)
                     || dropdown.contains(event.target)) return;
                 closeDropdown();
-            });
+            }, {signal});
             document.addEventListener("keydown", (event) => {
                 if (event.key === "Escape") closeDropdown();
-            });
-            window.addEventListener("resize", positionDropdown);
+            }, {signal});
+            window.addEventListener("resize", positionDropdown, {signal});
             syncFilter("all", {close: false});
             closeDropdown();
+            styleTokenInteractionCleanups.push(() => {
+                controller.abort();
+                closeDropdown();
+                delete demo.dataset.styleTokenTableFilterBound;
+            });
         });
     };
 
@@ -1867,5 +1891,6 @@ export function createSettingsStyleTokenController({
         renderStyleTokenInvestmentSharePreview,
         revealStyleTokenHashTarget,
         seedExportImageTokenDefaults,
+        syncStyleTokenDemoLifecycle,
     };
 }

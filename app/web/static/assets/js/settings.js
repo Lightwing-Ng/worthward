@@ -1,4 +1,4 @@
-/* Code version: v0.28.6 */
+/* Code version: v0.28.7 */
 
 import {
     buildSettingsUrl,
@@ -6,7 +6,7 @@ import {
 } from './settings/url-state.js?v=settings-url-state-v0.2.0';
 import {
     createSettingsStyleTokenController,
-} from './settings/style-token-controller.js?v=settings-style-token-controller-v1.4.2';
+} from './settings/style-token-controller.js?v=settings-style-token-controller-v1.4.3';
 
 (() => {
     const bootstrap = window.WORTHWARD_BOOTSTRAP = window.WORTHWARD_BOOTSTRAP || {};
@@ -19,6 +19,8 @@ import {
     let didBindLocalStorePagination = false;
     let didBindColorTokenGlobalEvents = false;
     let activeLongbridgeOauthMonitorCleanup = null;
+    let activeCashEquivalentsPositionCleanup = null;
+    let didBindSettingsTemplateActions = false;
 
     const getContext = () => settingsContext || {};
     const getState = () => getContext().state || null;
@@ -306,6 +308,7 @@ import {
         attachStyleTokenResizer,
         attachStyleTokenTableFilterDemos,
         attachTextInputClearHandlers,
+        syncStyleTokenDemoLifecycle,
         refreshStyleTokenPortfolioDonutDemo,
         renderStyleTokenInvestmentSharePreview,
         revealStyleTokenHashTarget,
@@ -1251,10 +1254,46 @@ import {
         });
     };
 
+    function showSettingsLogoFallback(image) {
+        image.style.display = "none";
+        const placeholder = image.previousElementSibling;
+        if (placeholder instanceof HTMLElement) placeholder.style.display = "flex";
+    }
+
+    function attachSettingsTemplateActions() {
+        if (didBindSettingsTemplateActions) return;
+        didBindSettingsTemplateActions = true;
+        document.addEventListener("change", (event) => {
+            if (event.target?.matches?.("[data-settings-submit-on-change]")) {
+                event.target.form?.submit();
+            }
+        });
+        document.addEventListener("click", (event) => {
+            event.target?.closest?.("[data-settings-dismiss-callout]")?.closest("section")?.remove();
+        });
+        document.addEventListener("submit", (event) => {
+            if (event.target?.matches?.("[data-settings-prevent-submit]")) {
+                event.preventDefault();
+            }
+        }, true);
+        document.addEventListener("error", (event) => {
+            if (event.target?.matches?.("img[data-settings-logo-fallback]")) {
+                showSettingsLogoFallback(event.target);
+            }
+        }, true);
+    }
+
     bootstrap.hydrateSettingsNetworkStatuses = hydrateNetworkStatuses;
     bootstrap.hydrateSettingsLocalStoreRanges = hydrateLocalStoreRanges;
     bootstrap.initSettingsWorkspace = (context = {}) => {
         settingsContext = context;
+        activeCashEquivalentsPositionCleanup?.();
+        activeCashEquivalentsPositionCleanup = null;
+        syncStyleTokenDemoLifecycle(!context.state?.currentView || context.state.currentView === "settings");
+        attachSettingsTemplateActions();
+        document.querySelectorAll("img[data-settings-logo-fallback]").forEach((image) => {
+            if (image.complete && !image.naturalWidth) showSettingsLogoFallback(image);
+        });
         bootstrap.initThemeModeControls?.();
         applyTemplateInlineStyles();
         refreshStyleTokenPortfolioDonutDemo();
@@ -1294,9 +1333,6 @@ import {
         const headingRow = document.querySelector('.settings-workspace-header > .settings-summary-card .report-heading-row');
         if (!(actionShell instanceof HTMLElement)) return;
         if (!(headingRow instanceof HTMLElement)) return;
-        if (actionShell.dataset.cashPositionBound === '1') return;
-        actionShell.dataset.cashPositionBound = '1';
-
         let frameId = 0;
         const syncPosition = () => {
             frameId = 0;
@@ -1314,14 +1350,21 @@ import {
         schedulePositionSync();
         window.addEventListener('resize', schedulePositionSync);
         window.addEventListener('scroll', schedulePositionSync, true);
-        if (window.visualViewport) {
-            window.visualViewport.addEventListener('resize', schedulePositionSync);
-            window.visualViewport.addEventListener('scroll', schedulePositionSync);
-        }
-        if (typeof ResizeObserver === 'function') {
-            const resizeObserver = new ResizeObserver(schedulePositionSync);
-            resizeObserver.observe(headingRow);
-        }
+        const viewport = window.visualViewport;
+        viewport?.addEventListener('resize', schedulePositionSync);
+        viewport?.addEventListener('scroll', schedulePositionSync);
+        const resizeObserver = typeof ResizeObserver === 'function'
+            ? new ResizeObserver(schedulePositionSync)
+            : null;
+        resizeObserver?.observe(headingRow);
+        activeCashEquivalentsPositionCleanup = () => {
+            if (frameId) window.cancelAnimationFrame(frameId);
+            window.removeEventListener('resize', schedulePositionSync);
+            window.removeEventListener('scroll', schedulePositionSync, true);
+            viewport?.removeEventListener('resize', schedulePositionSync);
+            viewport?.removeEventListener('scroll', schedulePositionSync);
+            resizeObserver?.disconnect();
+        };
     }
 
     function attachCashEquivalentsHandlers() {
@@ -1389,21 +1432,25 @@ import {
             row.className = 'cash-equiv-add-row ticker-input-row';
             row.innerHTML = `
                 <div class="ticker-input-main">
-                    <label style="font-size: var(--font-form-label);">${translateUi("Add ticker")}</label>
+                    <label style="font-size: var(--font-form-label);" data-cash-equivalent-add-label></label>
                     <div class="ticker-input-control">
                         <span class="ticker-leading-slot" aria-hidden="true">
                             <span class="ticker-logo-placeholder"></span>
                             <img class="ticker-input-logo" alt="" hidden>
                         </span>
                         <input class="text-input-control" data-ticker-input placeholder="e.g. BOXX" autocomplete="off" autocapitalize="characters" spellcheck="false" inputmode="latin">
-                        <button type="button" class="ticker-clear" aria-label="${translateUi("Clear")}"><span class="icon icon-remove-muted" aria-hidden="true"></span></button>
+                        <button type="button" class="ticker-clear"><span class="icon icon-remove-muted" aria-hidden="true"></span></button>
                     </div>
                 </div>
-                <button type="button" class="ticker-remove cash-equiv-cancel-add" aria-label="${translateUi("Cancel add")}"><span class="icon icon-remove-muted" aria-hidden="true"></span></button>
+                <button type="button" class="ticker-remove cash-equiv-cancel-add"><span class="icon icon-remove-muted" aria-hidden="true"></span></button>
             `;
+            const label = row.querySelector('[data-cash-equivalent-add-label]');
+            label.textContent = translateUi("Add ticker");
+            row.querySelector('.ticker-clear').setAttribute('aria-label', translateUi("Clear"));
             listEl.appendChild(row);
             const input = row.querySelector('input[data-ticker-input]');
             const cancel = row.querySelector('.cash-equiv-cancel-add');
+            cancel.setAttribute('aria-label', translateUi("Cancel add"));
             if (cancel) cancel.addEventListener('click', () => row.remove());
 
             const finishAdd = () => {
@@ -1436,19 +1483,9 @@ import {
             });
             setTimeout(() => input.focus(), 0);
 
-            // try to hook global ticker sync for logo if available
-            try {
-                if (typeof window.syncTickerIdentityState === 'function') {
-                    input.addEventListener('input', () => {
-                        window.syncTickerIdentityState(input);
-                    });
-                }
-            } catch (_) {}
-        });
-
-        // basic ticker sync for initial rows if logos missing
-        listEl.querySelectorAll('input[data-ticker-input]').forEach(inp => {
-            // no-op for static
+            input.addEventListener('input', () => {
+                getContext().syncTickerInputDecoration?.(input);
+            });
         });
     }
 })();

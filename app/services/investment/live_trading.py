@@ -1,7 +1,7 @@
 """
 Longbridge live trading helpers.
 
-Code version: v0.5.6
+Code version: v0.5.7
 - Fixed: Order submission now reuses the canonical Longbridge market-symbol
   adapter, including share classes and provider suffix normalization.
 - Removed: The unused Bearer-token REST asset transport. Account assets use
@@ -19,6 +19,7 @@ from typing import Any
 from app.core.preferences.broker import (
     BrokerSettings,
     has_longbridge_credentials,
+    has_longbridge_market_data_source,
     uses_longbridge_cli_oauth,
 )
 from app.infrastructure.broker_market_data import normalize_longbridge_symbol
@@ -258,6 +259,8 @@ def parse_submitted_quantity(raw_quantity: str | int | float | Decimal) -> Decim
         quantity = Decimal(str(raw_quantity).strip())
     except (InvalidOperation, ValueError):
         raise ValueError("Quantity must be a valid positive number.") from None
+    if not quantity.is_finite():
+        raise ValueError("Quantity must be a valid positive number.")
     if quantity <= 0:
         raise ValueError("Quantity must be greater than 0.")
     return quantity
@@ -268,6 +271,8 @@ def parse_submitted_price(raw_price: str | int | float | Decimal) -> Decimal:
         price = Decimal(str(raw_price).strip())
     except (InvalidOperation, ValueError):
         raise ValueError("Price must be a valid positive number.") from None
+    if not price.is_finite():
+        raise ValueError("Price must be a valid positive number.")
     if price <= 0:
         raise ValueError("Price must be greater than 0.")
     return price
@@ -324,7 +329,7 @@ def submit_longbridge_limit_order(
 
 
 def load_longbridge_account_label(settings: BrokerSettings) -> str:
-    if not has_longbridge_credentials(settings):
+    if not has_longbridge_market_data_source(settings):
         return "Integrated A/C (Unavailable)"
 
     try:
