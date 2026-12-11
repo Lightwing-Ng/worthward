@@ -1,4 +1,4 @@
-/* Personal Stock-details cost lots share the price-chart scale. Code version: v1.6.1 */
+/* Personal Stock-details cost lots share the price-chart scale. Code version: v1.6.2 */
 
 import {expect, test} from '@playwright/test';
 import {mockInvestmentReadApis, setSidebarExpanded} from '../critical_flows/support.mjs';
@@ -47,7 +47,7 @@ async function installStockDetailsClock(page, timestamp, captureRealtimePoll = f
     }, {timestamp, captureRealtimePoll});
 }
 
-async function openChipDetails(page, {width = 1_280, rows = transactions, expectChart = true, priceHistoryByTicker = {}, costBasisMethod = null} = {}) {
+async function openChipDetails(page, {width = 1_280, rows = transactions, priceHistoryByTicker = {}, costBasisMethod = null} = {}) {
     await installStockDetailsClock(page, '2026-07-17T22:00:00Z');
     if (costBasisMethod) {
         await page.addInitScript((method) => {
@@ -78,12 +78,8 @@ async function openChipDetails(page, {width = 1_280, rows = transactions, expect
     await page.emulateMedia({reducedMotion: 'reduce'});
     await page.setViewportSize({width, height: 1_000});
     await page.goto('/trade/investment?view=stock-details&ticker=DRAM&range=max');
-    if (expectChart) {
-        await expect(page.locator(priceCanvasSelector)).toBeVisible();
-        await expect(page.locator(chipsSelector)).toHaveAttribute('data-date', '2026-07-17');
-    } else {
-        await expect(page.locator(chipsSelector)).toBeVisible();
-    }
+    await expect(page.locator(priceCanvasSelector)).toBeVisible();
+    await expect(page.locator(chipsSelector)).toHaveAttribute('data-date', '2026-07-17');
     return writes;
 }
 
@@ -764,14 +760,21 @@ test('uses total equity for current-stock cash and other-stock allocation at his
 
 test('keeps an unpriced incoming transfer unavailable instead of showing a zero-cost lot', async ({page}) => {
     const writes = await openChipDetails(page, {
-        expectChart: false,
         rows: [{ledger_no: 1, broker: 'ibkr', date: '2026-07-14', type: 'transfer_in', ticker: 'DRAM', currency: 'USD', quantity: 5, amount: 0}],
     });
-    await expect(page.locator(priceCanvasSelector)).toHaveCount(0);
+    await expect.poll(() => readChips(page)).toEqual({
+        date: '2026-07-17',
+        price: 25,
+        currency: 'USD',
+        status: 'unavailable',
+        totalQuantity: 5,
+        bins: [],
+    });
     await expect(page.locator(chipsSelector)).toHaveAttribute('data-status', 'unavailable');
-    await expect(page.locator(chipsSelector).locator('[data-investment-stock-chips-empty]'))
-        .toHaveText('Cost history unavailable.');
-    await expect(page.locator(chipsCanvasSelector)).toHaveAttribute('aria-label', 'Personal cost history unavailable');
+    const empty = page.locator(chipsSelector).locator('[data-investment-stock-chips-empty]');
+    await expect(empty).toBeVisible();
+    await expect(empty).toHaveText('Cost history unavailable.');
+    await expect(page.locator(chipsCanvasSelector)).toHaveAccessibleName('Cost history unavailable.');
     expect(writes).toEqual([]);
 });
 

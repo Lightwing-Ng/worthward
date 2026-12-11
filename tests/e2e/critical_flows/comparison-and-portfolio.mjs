@@ -1,4 +1,4 @@
-/* Code version: v1.4.9 */
+/* Code version: v1.4.10 */
 import {
     expect,
     test,
@@ -1640,11 +1640,20 @@ test('keeps price subplot dates only on the bottom New York axis', async ({page}
 });
 
 test('formats every price-comparison y axis with the shared stock-price contract', async ({page}) => {
+    const helperSource = await readFile(new URL(
+        '../../../app/web/static/assets/js/chart-axis-utils.js',
+        import.meta.url,
+    ), 'utf8');
+    const helperVersion = helperSource.match(/Code version:\s*(v\d+\.\d+\.\d+)/)?.[1];
+    expect(helperVersion).toBeDefined();
+    const waitForPriceCharts = () => page.waitForFunction(() => {
+        const canvases = [...document.querySelectorAll('[data-price-subplot-canvas]')];
+        return canvases.length === 2 && canvases.every(
+            (canvas) => Boolean(window.Chart?.getChart?.(canvas)),
+        );
+    });
     await page.goto('/workspaces/prices?ticker=QQQ&ticker=SPY&period=1y');
-    await page.waitForFunction(() => (
-        [...document.querySelectorAll('[data-price-subplot-canvas]')]
-            .every((canvas) => Boolean(window.Chart?.getChart?.(canvas)))
-    ));
+    await waitForPriceCharts();
 
     const highPriceContract = await page.locator('[data-price-subplot-canvas]').first().evaluate((canvas) => {
         const chart = window.Chart.getChart(canvas);
@@ -1655,15 +1664,12 @@ test('formats every price-comparison y axis with the shared stock-price contract
             labels: chart.scales.y.ticks.map((tick) => String(tick.label ?? '')).filter(Boolean),
         };
     });
-    expect(highPriceContract.helperVersion).toBe('v1.10.0');
+    expect(highPriceContract.helperVersion).toBe(helperVersion);
     expect(highPriceContract.samples).toEqual(['1,234', '567', '12.50', '5.50']);
     expect(highPriceContract.labels.every((label) => /^-?\d{1,3}(?:,\d{3})*$/.test(label))).toBe(true);
 
     await page.goto('/workspaces/prices?ticker=DRAM&ticker=SKHY&period=6mo');
-    await page.waitForFunction(() => (
-        [...document.querySelectorAll('[data-price-subplot-canvas]')]
-            .every((canvas) => Boolean(window.Chart?.getChart?.(canvas)))
-    ));
+    await waitForPriceCharts();
     const lowPriceLabels = await page.locator('[data-price-subplot][data-ticker="DRAM"] [data-price-subplot-canvas]').evaluate((canvas) => (
         window.Chart.getChart(canvas).scales.y.ticks
             .map((tick) => String(tick.label ?? ''))
