@@ -1,4 +1,4 @@
-/* Code version: v1.1.1
+/* Code version: v1.1.2
  * RewardCash refreshes preserve dated P&L and investment asset evidence.
  */
 import assert from 'node:assert/strict';
@@ -169,6 +169,25 @@ test('Metrics preserve verified zero P&L without coercing unavailable values to 
     assert.doesNotMatch(cards['realized-pnl'], /[Uu]navailable/);
     assert.match(cards['unrealized-pnl'], /Unavailable/);
     assert.doesNotMatch(cards['unrealized-pnl'], /0\.00/);
+});
+
+test('quote refresh tracks pending settlement even at unchanged cash and clears the marker on settlement', () => {
+    const runtime = makeRuntime([openSummary()]);
+    const cash = new TestElement();
+    document.querySelector = (selector) => selector.includes('summary_cash_balance') ? cash : null;
+    const snapshot = runtime.state.investmentProcessedTransactionsCache.at(-1);
+    snapshot.aggregate_display_cash = 105;
+    for (const [pending, flagged, expected] of [
+        [-5, false, '*105.00'], [0, true, '*105.00'], [0, false, '105.00'],
+    ]) {
+        snapshot.aggregate_pending_settlement_cash = pending;
+        snapshot.aggregate_current_cash_is_approximate = flagged;
+        runtime.syncInvestmentHoldingsRealtimeValues();
+        assert.equal(cash.textContent, expected);
+        assert.equal(cash.numericValue, 105);
+    }
+    snapshot.aggregate_current_cash_is_approximate = true;
+    assert.equal(runtime.formatInvestmentHoldingsCash(null), '-');
 });
 
 test('quote refresh retains posted RewardCash in rewards and P&L while preserving asset values', () => {

@@ -1,6 +1,6 @@
 # Architecture guide
 
-Documentation version: `v1.152.1`
+Documentation version: `v1.152.3`
 
 ## Canonical SQLite persistence
 
@@ -206,8 +206,11 @@ not an invented broker confirmation.
 
 Investment cache publication binds the payload to the ledger fingerprint read
 under the ledger lock and rechecks that fingerprint before writing the cache.
-Transient price repair or required FX failures remain retryable. SQLite
-decoding verifies the ordered payload and checksums; explicit legacy Parquet
+Cache hits require the same eligible price and FX files. A closed position
+without a local price file retains its missing-price warning and unavailable
+valuations in the cache. Adding the file invalidates the cached response.
+Open-position gaps, temporary price errors and missing FX remain retryable.
+SQLite decoding verifies the ordered payload and checksums; explicit legacy Parquet
 reads still reject malformed JSON cells. Empty transaction lists remain empty.
 Explicit migration holds compatible source and canonical-ledger locks and
 cannot overwrite an existing conflicting target or a concurrent commit. Cache schema changes invalidate older derived payloads without rewriting
@@ -939,9 +942,15 @@ the daily P&L badges shown on other Holdings surfaces:
   income amount separate. A verified cumulative result without a verified
   timeline retains `latest_only` coverage. Its undated remainder participates
   in the arithmetic check and stays outside the daily map.
-- When signed pending settlement is material at display precision, Holdings
-  shows its settled and pending components under Cash. The Cash tooltip
-  identifies which broker snapshots contribute to the current aggregate.
+- Holdings builds its price index once per loaded close history. One ledger
+  replay supplies the initial positions and aggregate metrics. Each live
+  quote batch values the table and chart together. Applying URL filters
+  precedes the first history table render. Transfer candidate searches use
+  booking-day windows, and cash funding uses later same-day credits within
+  the same broker, account and currency.
+- Holdings shows one Cash amount. A leading `*` marks pending settlement,
+  including pending orders whose amounts offset each other. The Cash tooltip
+  explains the marker and identifies the contributing broker snapshots.
   Equity includes that displayed cash once and adds eligible interest accrual
   only on the reported date.
 - Daily realized and unrealized P&L remain available beneath their respective

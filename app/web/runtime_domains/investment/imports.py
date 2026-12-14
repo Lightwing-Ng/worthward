@@ -1,6 +1,7 @@
 """Build the investment imports web-runtime context.
 
-Code version: v0.6.0
+Code version: v0.6.1
+- Fixed: Reuse closed-position history gaps until an eligible price store appears.
 - Added: HSBC paste validation previews changes against the current ledger.
 - Added: Fresh card rewards disclosure outside the investment ledger cache.
 """
@@ -20,7 +21,10 @@ from app.services.investment.importing.brokers.hsbc.preview import (
 from app.web.runtime_domains.investment.credit_cards import (
     read_credit_card_reward_payload,
 )
-from app.web.runtime_domains.foundation import get_investment_fx_history_currencies
+from app.web.runtime_domains.foundation import (
+    get_investment_fx_history_currencies,
+    investment_price_history_is_cacheable,
+)
 
 
 def build_investment_import_context(context: dict[str, object]) -> dict[str, object]:
@@ -56,6 +60,10 @@ def build_investment_import_context(context: dict[str, object]) -> dict[str, obj
 
     build_investment_fx_rate_history_payload = context[
         "build_investment_fx_rate_history_payload"
+    ]
+
+    build_investment_fx_store_fingerprints = context[
+        "build_investment_fx_store_fingerprints"
     ]
 
     build_investment_price_store_fingerprints = context[
@@ -287,6 +295,8 @@ def build_investment_import_context(context: dict[str, object]) -> dict[str, obj
                 section_freshness["open_tickers"]
             )
             transactions = data.get("transactions", [])
+            required_fx_currencies = get_investment_fx_history_currencies(transactions)
+            fx_store_fingerprints = build_investment_fx_store_fingerprints(required_fx_currencies)
             data["fx_rate_history_by_currency"] = (
                 build_investment_fx_rate_history_payload(transactions)
             )
@@ -328,14 +338,15 @@ def build_investment_import_context(context: dict[str, object]) -> dict[str, obj
                 transactions,
                 section_freshness["open_tickers"],
             )
-            required_fx_currencies = get_investment_fx_history_currencies(transactions)
             fx_history_complete = all(
                 data["fx_rate_history_by_currency"].get(currency, {}).get("values")
                 for currency in required_fx_currencies
             )
             if (
                 not freshness_refresh_failures
-                and not price_history_failures
+                and investment_price_history_is_cacheable(
+                    price_history_failures, price_store_fingerprints
+                )
                 and fx_history_complete
             ):
                 cacheable_data = dict(data)
@@ -355,6 +366,7 @@ def build_investment_import_context(context: dict[str, object]) -> dict[str, obj
                         write_investment_transactions_cache(
                             investment_store_fingerprint=investment_store_fingerprint,
                             price_store_fingerprints=price_store_fingerprints,
+                            fx_store_fingerprints=fx_store_fingerprints,
                             private_evidence_fingerprint=private_evidence_fingerprint,
                             payload=cacheable_data,
                         )

@@ -1,7 +1,8 @@
 /**
  * Equity chart rendering and historical P&L state.
  *
- * Code version: v1.6.0
+ * Code version: v1.6.1
+ * - Changed: Share the current weighted Holdings replay with the realized P&L timeline.
  * - Added: Resolve daily hover values from the existing account replay.
  * - Fixed: Share current valuation dates and round chart totals after addition.
  * - Fixed: Realized P&L follows evidenced execution minutes in intraday hover.
@@ -106,7 +107,7 @@ function updateDashboardWithEquity(
                 mergedLatestPrices,
                 chartTotalEquity,
                 tickerClosePrices,
-                {snapshotBrokerScope: 'all', valuationDate, dailyPositions},
+                {snapshotBrokerScope: 'all', valuationDate, dailyPositions, includeRealizedPnlTransactions: true},
             ),
         );
         const baseCurrency = runtime.getInvestmentBaseCurrency();
@@ -157,7 +158,10 @@ function updateDashboardWithEquity(
             mergedLatestPrices,
             AGGREGATE_TOTAL_EQUITY,
             brokerBenefitMetrics,
-            { brokerCode: 'all', currentCash: AGGREGATE_CASH, valuationDate, includeRealizedPnlTransactions: true },
+            {
+                brokerCode: 'all', currentCash: AGGREGATE_CASH, valuationDate,
+                includeRealizedPnlTransactions: true, aggregateTickerSummaries: tickerSummaries,
+            },
         );
         refreshInvestmentChartPnlState(holdingsSummaryMetrics);
         if (runtime.state.investmentProcessedTransactionsCache !== processed) {

@@ -1,6 +1,7 @@
 """Shared web-runtime facade and explicit route-handler schema.
 
-Code version: v1.10.1
+Code version: v1.10.2
+- Changed: Require price and FX file fingerprints for cached Investment data.
 - Added: Private Portfolio lot assignments for the Investment workspace.
 - Added: Saved broker realized P&L display preference for Investment.
 - Added: Independent HSBC credit-card handlers in the explicit runtime schema.
@@ -411,7 +412,7 @@ def report_fetch_abort_debug_event(
 
 
 PORTFOLIO_BENCHMARK_TICKERS = ("SPY", "QQQ")
-INVESTMENT_TRANSACTIONS_CACHE_SCHEMA_VERSION = "investment-transactions-v19"
+INVESTMENT_TRANSACTIONS_CACHE_SCHEMA_VERSION = "investment-transactions-v21"
 INVESTMENT_TRANSACTIONS_CACHE_PATH = (
     SETTINGS_STORE_DIR / "investment_cache" / "transactions_payload.sqlite3"
 )

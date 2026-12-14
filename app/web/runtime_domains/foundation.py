@@ -1,17 +1,18 @@
 """Build the foundation web-runtime context.
 
-Code version: v0.5.2
+Code version: v0.5.3
+- Changed: Parse ISO ledger dates directly and fingerprint eligible price and FX stores.
 """
 
 from __future__ import annotations
 
 import math
-from datetime import datetime
+from datetime import date, datetime
 
 from app.infrastructure.storage import read_market_frame
 from app.core.object_sqlite import read_structured_object
 from app.services.investment.importing.support import PRIVATE_INVESTMENT_EVIDENCE_PATH
-from app.services.market.market_cap import FX_RATE_SPECS, load_fx_history
+from app.services.market.market_cap import FX_RATE_SPECS, fx_store_path_for, load_fx_history
 
 
 INVESTMENT_FX_FALLBACK_MAX_GAP_DAYS = 7
@@ -28,6 +29,33 @@ def get_investment_fx_history_currencies(transactions: list[dict]) -> list[str]:
         for currency in currencies
         if currency in FX_RATE_SPECS or currency in {"CNH", "RMB"}
     })
+
+
+def investment_price_history_is_cacheable(
+    failures: object,
+    price_stores: list[dict[str, object]],
+) -> bool:
+    """Retain a missing close only while a closed security has no local store."""
+    if not isinstance(failures, list):
+        return False
+    if not failures:
+        return True
+    # Fingerprints are captured after loading prices. A newly arrived file
+    # must not be associated with a response that still reports it missing.
+    missing_closed = {
+        item["ticker"]
+        for item in price_stores
+        if item.get("is_open") is False
+        and isinstance(item.get("store"), dict)
+        and item["store"].get("exists") is False
+    }
+    return all(
+        isinstance(failure, dict)
+        and failure.get("reason") == "missing_store"
+        and isinstance(failure.get("ticker"), str)
+        and failure["ticker"] in missing_closed
+        for failure in failures
+    )
 
 
 def build_foundation_context(context: dict[str, object]) -> dict[str, object]:
@@ -724,20 +752,24 @@ def build_foundation_context(context: dict[str, object]) -> dict[str, object]:
             )
 
     def build_file_fingerprint(path: Path) -> dict[str, object]:
-        if not path.exists():
+        try:
+            stat_result = path.stat()
+        except FileNotFoundError:
             return {
                 "exists": False,
                 "path": str(path),
                 "size": 0,
                 "mtime_ns": 0,
             }
-        stat_result = path.stat()
         return {
             "exists": True,
             "path": str(path),
             "size": stat_result.st_size,
             "mtime_ns": stat_result.st_mtime_ns,
         }
+
+    def build_investment_fx_store_fingerprints(currencies: list[str]) -> dict[str, dict[str, object]]:
+        return {currency: build_file_fingerprint(fx_store_path_for(currency)) for currency in currencies}
 
     def build_investment_price_store_fingerprints(
         transactions: list[dict[str, Any]],
@@ -752,11 +784,12 @@ def build_foundation_context(context: dict[str, object]) -> dict[str, object]:
         for ticker in collect_investment_display_tickers(transactions):
             if is_configured_money_market_ticker(ticker):
                 continue
-            path = resolve_investment_history_store_path(ticker)
+            # Match the price reader. A proxy such as SPY cannot supply SPLG history.
+            path = resolve_investment_history_store_path(ticker, include_proxy=False)
             fingerprints.append(
                 {
                     "ticker": ticker,
-                    "is_open": ticker in open_ticker_set,
+                    "is_open": normalize_ticker_input(ticker) in open_ticker_set,
                     "store": build_file_fingerprint(path)
                     if path is not None
                     else {
@@ -803,8 +836,12 @@ def build_foundation_context(context: dict[str, object]) -> dict[str, object]:
         transactions = payload.get("transactions", [])
         if not isinstance(transactions, list):
             return None
+        currencies = get_investment_fx_history_currencies(transactions)
+        fx_stores = build_investment_fx_store_fingerprints(currencies)
+        if cached.get("fx_stores", {}) != fx_stores:
+            return None
         fx_histories = payload.get("fx_rate_history_by_currency")
-        for currency in get_investment_fx_history_currencies(transactions):
+        for currency in currencies:
             if (
                 not isinstance(fx_histories, dict)
                 or not isinstance(fx_histories.get(currency), dict)
@@ -817,8 +854,14 @@ def build_foundation_context(context: dict[str, object]) -> dict[str, object]:
         )
         if cached.get("price_stores") != price_store_fingerprints:
             return None
+        if not investment_price_history_is_cacheable(
+            payload.get("price_history_failures", []), price_store_fingerprints
+        ):
+            return None
         normalized_payload = normalize_loaded_investment_payload(payload)
         if private_evidence_fingerprint != build_private_investment_evidence_fingerprint():
+            return None
+        if fx_stores != build_investment_fx_store_fingerprints(currencies):
             return None
         return normalized_payload
 
@@ -826,6 +869,7 @@ def build_foundation_context(context: dict[str, object]) -> dict[str, object]:
         *,
         investment_store_fingerprint: dict[str, object],
         price_store_fingerprints: list[dict[str, object]],
+        fx_store_fingerprints: dict[str, dict[str, object]],
         private_evidence_fingerprint: dict[str, object],
         payload: dict[str, Any],
     ) -> None:
@@ -836,11 +880,16 @@ def build_foundation_context(context: dict[str, object]) -> dict[str, object]:
             "investment_store": investment_store_fingerprint,
             "private_investment_evidence": private_evidence_fingerprint,
             "price_stores": price_store_fingerprints,
+            "fx_stores": fx_store_fingerprints,
             "payload": payload,
         }
         try:
             ensure_investment_transactions_cache_dir()
             with market_store_file_lock(INVESTMENT_TRANSACTIONS_CACHE_PATH):
+                # Never publish a result under a different FX revision, even if
+                # this request itself refreshed a previously incomplete series.
+                if fx_store_fingerprints != build_investment_fx_store_fingerprints(list(fx_store_fingerprints)):
+                    return
                 write_json_atomic(INVESTMENT_TRANSACTIONS_CACHE_PATH, cache_payload)
         except (ValueError, RuntimeError, OSError):
             LOGGER.warning(
@@ -990,6 +1039,26 @@ def build_foundation_context(context: dict[str, object]) -> dict[str, object]:
             ),
         }
 
+    earliest_timestamp_day = pd.Timestamp.min.date()
+    latest_timestamp_day = pd.Timestamp.max.date()
+
+    def investment_ledger_date(value: object, *, for_fx: bool = False) -> date | None:
+        # Normalized broker rows have date-only ISO strings. Keep the pandas
+        # parser for older formats, timestamps, and dates outside its usual range.
+        if isinstance(value, str) and len(value) == 10 and value[4] == value[7] == "-":
+            try:
+                day = date.fromisoformat(value)
+            except ValueError:
+                pass
+            else:
+                if earliest_timestamp_day < day <= latest_timestamp_day:
+                    return day
+        parsed = pd.to_datetime(value, errors="coerce")
+        if pd.isna(parsed):
+            return None
+        if for_fx and parsed.tzinfo is not None:
+            parsed = parsed.tz_convert("America/New_York")
+        return parsed.date()
 
     def build_investment_fx_rate_history_payload(
         transactions: list[dict[str, Any]],
@@ -1003,23 +1072,14 @@ def build_foundation_context(context: dict[str, object]) -> dict[str, object]:
         if not requested_currencies:
             return {}
 
-        parsed_dates: list[pd.Timestamp] = []
-        for transaction in transactions if isinstance(transactions, list) else []:
-            parsed = pd.to_datetime(transaction.get("date"), errors="coerce")
-            if pd.isna(parsed):
-                continue
-            parsed_timestamp = pd.Timestamp(parsed)
-            if parsed_timestamp.tzinfo is not None:
-                parsed_timestamp = parsed_timestamp.tz_convert(
-                    "America/New_York"
-                ).tz_localize(None)
-            parsed_dates.append(parsed_timestamp.normalize())
-
         # Before today's close, yesterday's dated rates still cover settled history.
         end_date = latest_completed_nyse_trading_day().normalize()
-        start_date = min(parsed_dates) if parsed_dates else end_date
-        if start_date > end_date:
-            start_date = end_date
+        first_day = end_date.date()
+        for transaction in transactions:
+            day = investment_ledger_date(transaction.get("date"), for_fx=True)
+            if day is not None and day < first_day:
+                first_day = day
+        start_date = pd.Timestamp(first_day)
         start_key, end_key = start_date.date().isoformat(), end_date.date().isoformat()
         max_gap = pd.Timedelta(days=INVESTMENT_FX_FALLBACK_MAX_GAP_DAYS)
 
@@ -1340,10 +1400,10 @@ def build_foundation_context(context: dict[str, object]) -> dict[str, object]:
                 "fx_translation_pnl",
             }:
                 continue
-            parsed_date = pd.to_datetime(transaction.get("date"), errors="coerce")
-            if pd.isna(parsed_date):
+            parsed_date = investment_ledger_date(transaction.get("date"))
+            if parsed_date is None:
                 continue
-            ledger_date = parsed_date.date().isoformat()
+            ledger_date = parsed_date.isoformat()
             if ticker not in earliest_dates or ledger_date < earliest_dates[ticker]:
                 earliest_dates[ticker] = ledger_date
         return earliest_dates
@@ -1455,6 +1515,7 @@ def build_foundation_context(context: dict[str, object]) -> dict[str, object]:
         "base_labels": base_labels,
         "build_file_fingerprint": build_file_fingerprint,
         "build_investment_fx_rate_history_payload": build_investment_fx_rate_history_payload,
+        "build_investment_fx_store_fingerprints": build_investment_fx_store_fingerprints,
         "build_investment_price_store_fingerprints": build_investment_price_store_fingerprints,
         "build_private_investment_evidence_fingerprint": build_private_investment_evidence_fingerprint,
         "build_investment_section_freshness": build_investment_section_freshness,

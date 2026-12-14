@@ -1,7 +1,8 @@
 /**
  * Holdings workspace rendering and navigation.
  *
- * Code version: v1.10.0
+ * Code version: v1.10.1
+ * - Changed: Show pending settlement on the single Cash amount.
  * - Added: Disclose pending settlement and broker coverage in current cash.
  * - Fixed: Keep the clicked ticker row in view throughout expansion.
  * - Added: The expanded ticker toolbar can collapse its own detail row.
@@ -428,25 +429,8 @@ function renderHoldingsTable(
         const cashEquivalents = runtime.computeHoldingsCashEquivalents(summaries, AGGREGATE_CASH);
         const cashAllocation = runtime.calculateHoldingsSummaryAllocation(AGGREGATE_CASH, TOTAL_EQUITY);
         const cashEquivalentsAllocation = runtime.calculateHoldingsSummaryAllocation(cashEquivalents, TOTAL_EQUITY);
-        const cashSnapshot = runtime.state.investmentProcessedTransactionsCache?.at(-1);
-        const pendingCash = cashSnapshot?.aggregate_pending_settlement_cash;
-        const showSettlement = Number.isFinite(AGGREGATE_CASH)
-            && Number.isFinite(pendingCash) && Math.abs(pendingCash) >= 0.005;
-        const settlementRows = showSettlement ? [
-            ['settled', 'Settled cash', AGGREGATE_CASH - pendingCash],
-            ['pending', 'Pending settlement', pendingCash],
-        ].map(([key, label, amount]) => `
-            <span class="investment-holdings-summary-metric-row">
-                <span class="investment-holdings-summary-metric-values">
-                    <span class="investment-holdings-summary-metric-label">${label}</span>
-                    ${runtime.renderInvestmentLiveValue(`summary_cash_${key}`, amount, {
-                        className: 'trade-metric-value investment-stock-details-metric-value investment-holdings-live-value',
-                        formatter: (value) => runtime.formatHoldingsMoney(value),
-                        useSplitValue: true,
-                    })}
-                </span>
-            </span>
-        `).join('') : '';
+        const cashTitle = [holdingsSummaryMetrics?.cashScope, '* indicates pending settlement.']
+            .filter(Boolean).join(' ');
         const cashClass = Number.isFinite(AGGREGATE_CASH) && AGGREGATE_CASH >= 0
             ? ' investment-holdings-value-positive'
             : ' investment-holdings-value-negative';
@@ -472,13 +456,10 @@ function renderHoldingsTable(
                             <span class="investment-holdings-summary-metric-row">
                                 <span class="investment-holdings-summary-metric-values">
                                     <span class="investment-holdings-summary-metric-label"
-                                          title="${runtime.escapeHtml(holdingsSummaryMetrics?.cashScope || '')}">${showSettlement ? 'Cash incl. pending' : 'Cash'}</span>
+                                          title="${runtime.escapeHtml(cashTitle)}">Cash</span>
                                     ${runtime.renderInvestmentLiveValue('summary_cash_balance', Number.isFinite(AGGREGATE_CASH) ? AGGREGATE_CASH : null, {
                                         className: `trade-metric-value investment-stock-details-metric-value investment-holdings-live-value${cashClass}`,
-                                        formatter: (nextValue) => runtime.formatInvestmentCurrentCash(
-                                            nextValue,
-                                            holdingsSummaryMetrics?.cashIsApproximate === true,
-                                        ),
+                                        formatter: runtime.formatInvestmentHoldingsCash,
                                         useSplitValue: true,
                                     })}
                                 </span>
@@ -486,7 +467,6 @@ function renderHoldingsTable(
                                     ${runtime.renderInvestmentHoldingsAllocationBadge('summary_cash_allocation', cashAllocation, AGGREGATE_CASH)}
                                 </span>
                             </span>
-                            ${settlementRows}
                             <span class="investment-holdings-summary-metric-row">
                                 <span class="investment-holdings-summary-metric-values">
                                     <span class="investment-holdings-summary-metric-label">Cash equivalents</span>

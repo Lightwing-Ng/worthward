@@ -1,4 +1,4 @@
-/* Measured Holdings loading lifecycle. Code version: v1.0.1 */
+/* Measured Holdings loading lifecycle. Code version: v1.0.2 */
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -61,7 +61,8 @@ test('progress remains at zero until the real request completes and finishes aft
     const reachedComplete = deferred();
     let viewApplied = false;
     const runtime = prepareRuntime(t, {
-        async renderTransactionTable(_transactions, {onLoadingStep}) {
+        async renderTransactionTable(_transactions, {onLoadingStep, deferHistoryRender}) {
+            assert.equal(deferHistoryRender, true);
             waitingForHistory.resolve();
             await history.promise;
             await onLoadingStep(2, 'History ready.');

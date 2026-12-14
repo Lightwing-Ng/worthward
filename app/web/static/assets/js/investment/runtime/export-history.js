@@ -388,9 +388,7 @@ function formatInvestmentHistoryCashProjection(value, isProvisional = false) {
 function formatInvestmentCurrentCash(value, isApproximate = false) {
         const numericValue = runtime.getOptionalInvestmentNumber(value);
         if (numericValue === null) return '-';
-        // The pending order reference owns the single visible asterisk. The
-        // current-cash projection remains numerically identical and continues
-        // to expose its evidence status through the surrounding UI copy.
+        // Holdings adds its settlement marker separately. Metrics stays numeric.
         void isApproximate;
         return runtime.formatHoldingsMoney(numericValue);
 }

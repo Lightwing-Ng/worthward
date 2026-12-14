@@ -1,5 +1,6 @@
 /* Investment workspace-control ordering and dated-cash regressions.
- * Code version: v1.1.1
+ * Code version: v1.1.2
+ * - Added: Interleaved transfers respect both the booking day and original order.
  * Added: Native-currency dated cash projection regressions.
  */
 
@@ -58,6 +59,21 @@ test('a bound transfer advances its predecessor without delaying the receipt', (
     assert.deepEqual(
         reordered.map((txn) => txn.id),
         ['withdrawal', 'receipt', 'sell-a', 'sell-b'],
+    );
+
+    const prior = {...withdrawal, id: 'prior'};
+    const later = {...receipt, id: 'later'};
+    const nextDay = {...withdrawal, id: 'next-day', date: '2026-09-18'};
+    const unpaired = {...receipt, id: 'unpaired'};
+    const rows = [receipt, prior, sellA, later, unpaired, sellB, withdrawal, nextDay];
+    const bindings = new Map([
+        ['move', {sourceTxn: receipt, targetTxn: withdrawal}],
+        ['already-ordered', {sourceTxn: later, targetTxn: prior}],
+        ['different-day', {sourceTxn: unpaired, targetTxn: nextDay}],
+    ]);
+    assert.deepEqual(
+        reorderInvestmentTransactionsForBoundTransfers(rows, {resolvedBindingsBySourceKey: bindings}),
+        [withdrawal, receipt, prior, sellA, later, unpaired, sellB, nextDay],
     );
 });
 

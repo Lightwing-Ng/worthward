@@ -1,7 +1,8 @@
 /**
  * Investment transaction-table replay and dashboard composition.
  *
- * Code version: v1.6.3
+ * Code version: v1.6.4
+ * - Optimized: Index same-day funding and render history once after restoring URL filters.
  * - Fixed: Cash-only rows no longer create holdings or require security prices.
  * - Fixed: Replay values the final position set and keeps current daily closes.
  * - Fixed: Replay recognizes verified statement closing balances.
@@ -66,6 +67,7 @@ export function resolveInvestmentEvidenceSafeCashDelta(
 export function createInvestmentTransactionTableRuntime(runtime) {
 async function renderTransactionTable(transactions, {
         preserveHistoryPage = false,
+        deferHistoryRender = false,
         scrollToTop = true,
         onLoadingStep = null,
         assertActive = () => {},
@@ -554,9 +556,21 @@ async function renderTransactionTable(transactions, {
                     ? runtime.getInvestmentBrokerStartingCash(brokerCode)
                     : 0;
             };
+            // Only later credits for the same broker, account, currency and day
+            // can fund an earlier debit. Keep their original replay order.
+            const keys = transactionsForReplay.map(simulationKeyFor);
+            const fundingDays = transactionsForReplay.map((txn, index) => (
+                `${keys[index]}|${runtime.normalizeLedgerDate(txn?.date)}`
+            ));
+            const creditsByDay = new Map();
+            cashDeltas.forEach((delta, index) => {
+                if (delta <= 1e-9) return;
+                const day = fundingDays[index];
+                if (!creditsByDay.has(day)) creditsByDay.set(day, []);
+                creditsByDay.get(day).push(index);
+            });
             transactionsForReplay.forEach((txn, index) => {
-                const key = simulationKeyFor(txn);
-                const ledgerDate = runtime.normalizeLedgerDate(txn?.date);
+                const key = keys[index];
                 const currentBalance = simulatedBalances.has(key)
                     ? Number(simulatedBalances.get(key)) || 0
                     : getSimulationStartingBalance(txn);
@@ -564,10 +578,9 @@ async function renderTransactionTable(transactions, {
                 let projectedBalance = currentBalance + effectiveDelta;
                 if (projectedBalance < -1e-9) {
                     let deficit = Math.abs(projectedBalance);
-                    for (let futureIndex = index + 1; futureIndex < transactionsForReplay.length && deficit > 1e-9; futureIndex += 1) {
-                        const futureTxn = transactionsForReplay[futureIndex];
-                        if (simulationKeyFor(futureTxn) !== key) continue;
-                        if (runtime.normalizeLedgerDate(futureTxn?.date) !== ledgerDate) continue;
+                    for (const futureIndex of creditsByDay.get(fundingDays[index]) || []) {
+                        if (deficit <= 1e-9) break;
+                        if (futureIndex <= index) continue;
                         const availableFutureCash = cashDeltas[futureIndex] + getAdjustment(futureIndex);
                         if (availableFutureCash <= 1e-9) continue;
                         const allocation = Math.min(availableFutureCash, deficit);
@@ -693,7 +706,9 @@ async function renderTransactionTable(transactions, {
             if (positionDirection(runtime.getNormalizedTransactionType(txn))) valuationTickers.add(txn?.ticker);
             valuationTickers.forEach((ticker) => {
                 const normalizedTicker = runtime.getInvestmentCanonicalTicker(ticker);
-                if (!normalizedTicker || runtime.isForexPairTicker(normalizedTicker)) return;
+                if (!normalizedTicker || runtime.isForexPairTicker(normalizedTicker)
+                    || moneyMarketTickers.has(normalizedTicker)
+                    || runtime.isSyntheticCashEquivalentTicker(normalizedTicker)) return;
                 if (!transactionIntradayDaysByTicker.has(normalizedTicker)) {
                     transactionIntradayDaysByTicker.set(normalizedTicker, new Set());
                 }
@@ -1292,10 +1307,12 @@ async function renderTransactionTable(transactions, {
         if (!preserveHistoryPage) {
             runtime.initializeInvestmentBrokerFilterSelection();
         }
-        runtime.mountInvestmentBrokerFilterHeaders();
-        runtime.mountInvestmentSideFilterHeaders();
-        runtime.mountInvestmentCurrencyFilterHeaders();
-        runtime.mountInvestmentDescriptionBindingFilterHeaders();
+        if (!deferHistoryRender) {
+            runtime.mountInvestmentBrokerFilterHeaders();
+            runtime.mountInvestmentSideFilterHeaders();
+            runtime.mountInvestmentCurrencyFilterHeaders();
+            runtime.mountInvestmentDescriptionBindingFilterHeaders();
+        }
 
         // 4. Update dashboard with latest total equity
         const dashboardChartPoints = runtime.updateDashboardWithEquity(
@@ -1306,11 +1323,13 @@ async function renderTransactionTable(transactions, {
             chartPoints,
             tickerClosePrices,
         );
-        runtime.renderInvestmentHistoryTableRows(
-            processed,
-            chartPoints,
-            {resetPage: !preserveHistoryPage, scrollToTop},
-        );
+        if (!deferHistoryRender) {
+            runtime.renderInvestmentHistoryTableRows(
+                processed,
+                chartPoints,
+                {resetPage: !preserveHistoryPage, scrollToTop},
+            );
+        }
         if (!aggregateSecurityTransferState.blocked) {
             runtime.restartInvestmentRealtimeQuotePolling();
         }

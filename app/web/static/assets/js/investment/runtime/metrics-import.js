@@ -1,7 +1,8 @@
 /**
  * Metrics rendering and import request lifecycle.
  *
- * Code version: v1.8.0
+ * Code version: v1.8.1
+ * - Optimized: Defer the initial history rows until the URL view is applied.
  * - Fixed: Compute equity from the same current positions and cash as the cards.
  * - Fixed: Realized and unrealized cards use their own availability and coverage.
  * - Fixed: Unavailable current broker equity cannot become a numeric zero.
@@ -980,6 +981,7 @@ async function fetchInvestmentData({ expectedStoreVersion = '', onProgress = nul
         let valuationStatus;
         try {
             valuationStatus = await runtime.renderTransactionTable(data.transactions || [], {
+                deferHistoryRender: true,
                 assertActive,
                 onLoadingStep: typeof onProgress === 'function' ? reportProgress : null,
             });

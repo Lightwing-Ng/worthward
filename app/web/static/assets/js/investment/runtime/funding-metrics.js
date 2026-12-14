@@ -1,7 +1,8 @@
 /**
  * Funding and broker-benefit metric calculations.
  *
- * Code version: v1.9.0
+ * Code version: v1.9.1
+ * - Changed: Reuse the dashboard's aggregate summaries for the same valuation.
  * - Added: Count IBKR Forex reports and eligible details once per account.
  * - Added: Index daily cash, fees, and rewards once per historical chart replay.
  * - Fixed: Realized cash events use their own account's FX evidence in every broker view.
@@ -567,21 +568,24 @@ function getHoldingsSummaryMetrics(
         brokerBenefitMetrics = null,
         {
             brokerCode = 'all', currentCash = null, includeRealizedPnlTransactions = false,
+            aggregateTickerSummaries = null,
             valuationDate = runtime.state?.investmentChartPointsCache?.at(-1)?.date
                 || runtime.state?.investmentProcessedTransactionsCache?.at(-1)?.date,
         } = {},
     ) {
         const safeTransactions = Array.isArray(transactions) ? transactions : [];
         const safeLatestPrices = latestPrices && typeof latestPrices === 'object' ? latestPrices : {};
-        const tickerSummaries = runtime.applyInvestmentAggregatePnlAvailability(
-            runtime.buildTickerSummaries(
-                safeTransactions,
-                safeLatestPrices,
-                TOTAL_EQUITY,
-                runtime.normalizePriceHistoryPayload(window.WORTHWARD_INVESTMENT_DATA?.price_history_by_ticker || {}),
-                {snapshotBrokerScope: brokerCode, valuationDate, includeRealizedPnlTransactions},
-            ),
-        );
+        const tickerSummaries = brokerCode === 'all' && Array.isArray(aggregateTickerSummaries)
+            ? aggregateTickerSummaries
+            : runtime.applyInvestmentAggregatePnlAvailability(
+                runtime.buildTickerSummaries(
+                    safeTransactions,
+                    safeLatestPrices,
+                    TOTAL_EQUITY,
+                    runtime.normalizePriceHistoryPayload(window.WORTHWARD_INVESTMENT_DATA?.price_history_by_ticker || {}),
+                    {snapshotBrokerScope: brokerCode, valuationDate, includeRealizedPnlTransactions},
+                ),
+            );
         const resolvedBrokerBenefitMetrics = brokerBenefitMetrics || getBrokerBenefitMetrics(
             safeTransactions,
             safeLatestPrices,

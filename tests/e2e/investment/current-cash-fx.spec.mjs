@@ -1,4 +1,4 @@
-/* Code version: v1.1.0
+/* Code version: v1.1.1
  * Current cash requires daily market FX while dated rewards retain their own FX.
  */
 import {expect, test} from '@playwright/test';
@@ -123,15 +123,22 @@ async function assertHistoricalAndNativeEvidence(page) {
     await expect(rewardsCard(page).locator('.trade-metric-value')).toHaveText('2.00');
 }
 
-async function assertHoldingsCash(page, expected) {
+async function assertHoldingsCash(page, expected, {pending = false} = {}) {
     await page.locator('label[for="investment_view_holdings"]').click();
     for (const field of ['summary_cash_balance', 'summary_total_equity']) {
         const value = holdingsValue(page, field);
-        await expect(value).toHaveText(expected);
+        const display = pending && field === 'summary_cash_balance' ? `*${expected}` : expected;
+        await expect(value).toHaveText(display);
+        await expect(value).toHaveAttribute('data-investment-live-display', display);
         if (expected === '-') {
             await expect(value).not.toHaveAttribute('data-investment-live-number', /./);
         }
     }
+    await expect(holdingsValue(page, 'summary_cash_settled')).toHaveCount(0);
+    await expect(holdingsValue(page, 'summary_cash_pending')).toHaveCount(0);
+    const cashLabel = holdingsValue(page, 'summary_cash_balance').locator('..')
+        .locator('.investment-holdings-summary-metric-label');
+    await expect(cashLabel).toHaveText('Cash');
     const rewards = page.locator(
         '#investment_holdings_panel .investment-holdings-table-scroll [data-investment-broker-rewards-row]',
     );
@@ -159,7 +166,6 @@ test('daily market FX values HSBC Metrics and All Holdings without reusing an ol
     await assertHistoricalAndNativeEvidence(page);
     await assertAllMetrics(page, '105.00');
     await assertHoldingsCash(page, '105.00');
-    await expect(holdingsValue(page, 'summary_cash_pending')).toHaveCount(0);
     await page.reload();
     for (const field of ['summary_cash_balance', 'summary_total_equity']) {
         await expect(holdingsValue(page, field)).toHaveText('105.00');
@@ -168,17 +174,23 @@ test('daily market FX values HSBC Metrics and All Holdings without reusing an ol
     expect(errors).toEqual([]);
 });
 
-test('Holdings separates signed pending cash without counting it twice', async ({page}) => {
-    const {writes, errors} = await mockCurrentCash(page, {pending: -15.5});
-    await assertAllMetrics(page, '89.50');
-    await assertHoldingsCash(page, '89.50');
-    await expect(holdingsValue(page, 'summary_cash_settled')).toHaveText('105.00');
-    await expect(holdingsValue(page, 'summary_cash_pending')).toHaveText('-15.50');
-    const cashLabel = holdingsValue(page, 'summary_cash_balance').locator('..').locator('.investment-holdings-summary-metric-label');
-    await expect(cashLabel).toHaveAttribute('title', /HSBC, IBKR/);
-    expect(writes).toEqual([]);
-    expect(errors).toEqual([]);
-});
+for (const [pending, expected] of [[-15.5, '89.50'], [12_240.67, '12,345.67']]) {
+    test(`Holdings marks pending cash of ${pending} once without changing equity`, async ({page}) => {
+        await page.setViewportSize({width: 912, height: 994});
+        const {writes, errors} = await mockCurrentCash(page, {pending});
+        await assertAllMetrics(page, expected);
+        await assertHoldingsCash(page, expected, {pending: true});
+        const cash = holdingsValue(page, 'summary_cash_balance');
+        expect(Number(await cash.getAttribute('data-investment-live-number'))).toBeCloseTo(105 + pending, 8);
+        const cashLabel = cash.locator('..').locator('.investment-holdings-summary-metric-label');
+        await expect(cashLabel).toHaveAttribute('title', /HSBC, IBKR.*pending settlement/);
+        await expect(holdingsValue(page, 'summary_cash_equivalents')).toHaveText(expected);
+        await page.reload();
+        await expect(cash).toHaveText(`*${expected}`);
+        expect(writes).toEqual([]);
+        expect(errors).toEqual([]);
+    });
+}
 
 test('the selected broker and All brokers reprice snapshot holdings at the same close', async ({page}) => {
     const broker = 'schwab';
