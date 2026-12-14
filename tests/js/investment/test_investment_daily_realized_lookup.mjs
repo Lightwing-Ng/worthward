@@ -1,4 +1,4 @@
-/* Code version: v1.0.0
+/* Code version: v1.0.1
  * A daily chart lookup must match a complete as-of replay, including missing values.
  */
 import assert from 'node:assert/strict';
@@ -101,4 +101,23 @@ test('card evidence is independent of ledger days and invalidates the index on r
     payload.credit_card_rewards = {status: 'incomplete'};
     assert.equal(daily(days[1]), undefined);
     assert.ok(Number.isNaN(lookup([])(days[1])));
+});
+
+test('IBKR details enter at booking and a later accepted report supersedes only covered disposals', () => {
+    payload.broker_snapshots = {primary: {
+        broker: 'ibkr', account: 'U90000001', performance_snapshot_authoritative: true,
+        performance_snapshot_source: 'ibkr_csv_realized_summary', performance_snapshot_as_of: days[3],
+        performance_snapshot: {HKD: {asset_category: 'Forex', currency: 'HKD', realized_total: '80'}},
+    }};
+    const detail = (booked, disposed) => posting(booked, 'forex_trade_component', 1, {
+        broker: 'ibkr', account: 'U***00001', broker_realized_pnl_raw: '8',
+        source: {
+            broker_realized_pnl_source: 'ibkr_forex_pnl_details', broker_realized_pnl_ticker: 'HKD',
+            broker_realized_pnl_currency: 'HKD', broker_realized_pnl_date: days[disposed],
+        },
+    });
+    const rows = [detail(2, 1), detail(4, 3), detail(4, 4)];
+    const daily = lookup(rows);
+    assert.deepEqual(days.map(daily), [0, 0, 1, 10, 11]);
+    assert.deepEqual(days.map(daily), days.map((day) => replay(rows, day)));
 });

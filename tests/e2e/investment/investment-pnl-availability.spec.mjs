@@ -1,4 +1,4 @@
-/* Code version: v1.0.3
+/* Code version: v1.0.4
  * Intercepted account evidence keeps P&L component availability independent.
  */
 import {expect, test} from '@playwright/test';
@@ -75,6 +75,61 @@ test('partial historical realized P&L preserves known current unrealized values 
     await expect(stockMetric(page, 'Realized P&L')).toHaveText('Unavailable');
     await expect(stockMetric(page, 'Total P&L')).toHaveText('Unavailable');
     expect(errors).toEqual([]);
+});
+
+test('Holdings and broker metrics reconcile reported Forex P&L and debit interest through a quote refresh', async ({page}) => {
+    await preparePage(page);
+    let price = 12;
+    await mockInvestmentReadApis(page, {
+        brokers: ['ibkr', 'schwab'],
+        transactions: [
+            trade('FX-ACCOUNT', 'buy', '2026-07-20', 2, 10),
+            {
+                broker: 'ibkr', account: 'FX-ACCOUNT', type: 'forex_trade_component',
+                date: '2026-07-22', ticker: 'USD.CNH', currency: 'CNH', commission: -2,
+                normalized: {net_amount: '-1000', broker_realized_pnl: '1.25'},
+                source: {
+                    broker_realized_pnl_source: 'ibkr_forex_pnl_details',
+                    broker_realized_pnl_currency: 'USD', broker_realized_pnl_ticker: 'CNH',
+                    broker_realized_pnl_date: '2026-07-21', broker_realized_pnl_datetime: '2026-07-21, 10:30:00',
+                },
+            },
+            {
+                broker: 'schwab', account: 'INTEREST-ACCOUNT', date: '2026-07-22',
+                type: 'debit_interest', currency: 'USD', amount: -0.50,
+            },
+        ],
+        brokerSummaries: {ibkr: {
+            broker: 'ibkr', account: 'FX-ACCOUNT',
+            performance_snapshot_authoritative: true, performance_snapshot_as_of: '2026-07-20',
+            performance_snapshot_source: 'ibkr_csv_realized_summary',
+            performance_snapshot: {CNH: {asset_category: 'Forex', currency: 'USD', realized_total: '-5'}},
+        }},
+        priceHistoryByTicker: {TEST: [{date: '2026-07-21', close: 11}]},
+        realtimeQuotes: () => [{
+            ticker: 'TEST', price, timestamp: '2026-07-22 10:00', session: 'intraday',
+            session_date: '2026-07-22', market: 'US', source: 'yfinance',
+        }],
+        marketSession: {session: 'intraday', is_trading_day: true, is_realtime_allowed: true, session_date: '2026-07-22'},
+    });
+    await page.goto('/trade/investment?view=holdings');
+    await expect(total(page, 'realized')).toHaveAttribute('data-investment-live-display', '-4.25');
+    await expect(total(page, 'unrealized')).toHaveAttribute('data-investment-live-display', '4.00');
+    await expect(total(page, 'cumulative')).toHaveAttribute('data-investment-live-display', '-0.25');
+    price = 13;
+    await expect.poll(() => page.evaluate(() => typeof window.__testPnlQuotePoll)).toBe('function');
+    await page.evaluate(() => window.__testPnlQuotePoll());
+    await expect(total(page, 'cumulative')).toHaveAttribute('data-investment-live-display', '+1.75');
+    await expect(total(page, 'realized')).toHaveAttribute('data-investment-live-display', '-4.25');
+    const realized = page.locator('#investment_metrics_panel [data-metric-key="realized-pnl"]');
+    for (const [broker, expected] of [['ibkr', '-3.75'], ['schwab', '-0.50']]) {
+        await page.goto(`/trade/investment?view=metrics&metrics-broker=${broker}`);
+        await expect(realized.locator('.trade-metric-value')).toHaveText(expected);
+        await realized.hover();
+        await realized.locator('[data-investment-metric-breakdown-trigger]').click();
+        await expect(realized.locator('.investment-stock-details-metric-breakdown'))
+            .toContainText(broker === 'ibkr' ? 'Realized Forex P&L' : 'Interest charged');
+    }
 });
 
 test('known broker realized P&L remains visible when current native basis is unknown', async ({page}) => {

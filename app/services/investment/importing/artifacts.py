@@ -1,6 +1,6 @@
 """Investment import domain: artifacts.
 
-Code version: v0.3.4
+Code version: v0.4.0
 - Fixed: A tied HSBC position capture follows the active capture's verified source bundle.
 - Fixed: A market-data timestamp from an earlier U.S. market day no longer
   outranks a same-day position snapshot captured without a timestamp.
@@ -1083,6 +1083,7 @@ def _verified_ibkr_overlapping_realized_tail(
     if not isinstance(raw_snapshot, dict):
         return None
     report_totals: dict[str, Decimal] = {}
+    forex_currencies: dict[str, str] = {}
     for raw_ticker, raw_entry in raw_snapshot.items():
         if not isinstance(raw_entry, dict):
             continue
@@ -1093,6 +1094,8 @@ def _verified_ibkr_overlapping_realized_tail(
         if not ticker or realized_total is None:
             return None
         report_totals[ticker] = realized_total
+        if raw_entry.get("asset_category") == "Forex":
+            forex_currencies[ticker] = _normalize_text(raw_entry.get("currency", "USD"))
     if not report_totals:
         return None
 
@@ -1134,6 +1137,12 @@ def _verified_ibkr_overlapping_realized_tail(
             continue
         if component_date < window_start or component_date > window_end:
             continue
+        if ticker in forex_currencies:
+            result_currency = _normalize_text(
+                (transaction.get("source") or {}).get("broker_realized_pnl_currency")
+            )
+            if not result_currency or result_currency != forex_currencies[ticker]:
+                return None
         component_counts[ticker] += 1
         if realized_pnl is None:
             incomplete_tickers.add(ticker)
@@ -1230,7 +1239,19 @@ def _aggregate_ibkr_csv_performance_snapshot(
     remaining = sorted(
         by_start.values(), key=lambda item: (item["window_start"], item["window_end"])
     )
+    def forex_report_currencies(candidate: dict[str, Any]) -> set[str]:
+        # Historical parsed reports used USD as their implicit serialized unit.
+        # New reports carry the statement currency or an explicit unknown string.
+        return {
+            _normalize_text(row.get("currency", "USD"))
+            if _ii_hsbc_cash._parse_decimal_text_or_none(row.get("realized_total")) is not None
+            else ""
+            for row in candidate["evidence"].get("performance_snapshot", {}).values()
+            if isinstance(row, dict) and row.get("asset_category") == "Forex"
+        }
+
     selected: list[dict[str, Any]] = []
+    selected_forex_currencies: set[str] = set()
     while remaining:
         if not selected:
             baseline = remaining.pop(0)
@@ -1251,11 +1272,15 @@ def _aggregate_ibkr_csv_performance_snapshot(
                 is not None
             }
             selected.append(baseline)
+            selected_forex_currencies.update(forex_report_currencies(baseline))
             continue
         cursor = selected[-1]["window_end"]
         extension_candidates: list[dict[str, Any]] = []
         for item in remaining:
             if not cursor or not item["window_start"] or item["window_end"] <= cursor:
+                continue
+            currencies = selected_forex_currencies | forex_report_currencies(item)
+            if "" in currencies or len(currencies) > 1:
                 continue
             day_gap = (
                 date.fromisoformat(item["window_start"]) - date.fromisoformat(cursor)
@@ -1314,6 +1339,7 @@ def _aggregate_ibkr_csv_performance_snapshot(
             key=lambda item: (item["window_end"], item["window_start"]),
         )
         selected.append(next_candidate)
+        selected_forex_currencies.update(forex_report_currencies(next_candidate))
         remaining.remove(next_candidate)
 
     if not selected:
@@ -1338,6 +1364,8 @@ def _aggregate_ibkr_csv_performance_snapshot(
                 normalize_ticker(_normalize_text(ticker))
             )
             if realized_total is None:
+                if raw_entry.get("asset_category") == "Forex":
+                    cumulative_snapshot[ticker] = {**raw_entry, "realized_total": "", "total": ""}
                 continue
             entry = cumulative_snapshot.setdefault(
                 ticker,

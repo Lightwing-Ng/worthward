@@ -1,6 +1,6 @@
 """Investment import domain: records.
 
-Code version: v0.1.4
+Code version: v0.2.0
 """
 
 from __future__ import annotations
@@ -40,6 +40,9 @@ import app.services.investment.importing.basics as _ii_basics
 import app.services.investment.importing.bindings as _ii_bindings
 
 import app.services.investment.importing.brokers.hsbc.cash as _ii_hsbc_cash
+from app.services.investment.importing.brokers.ibkr.accruals import (
+    _extract_ibkr_base_currency,
+)
 
 import app.services.investment.importing.merge.identity as _ii_merge_identity
 
@@ -843,11 +846,22 @@ def _extract_open_position_summaries(
     return snapshots
 
 
+def _ibkr_forex_result_currency(rows: list[list[str]]) -> str:
+    """Use the realized result column or the statement's declared base currency."""
+    for row in rows:
+        if len(row) > 10 and row[:2] == ["Forex P/L Details", "Header"]:
+            match = re.fullmatch(r"Realized P/L in ([A-Z]{3})", _normalize_text(row[10]))
+            if match:
+                return match[1]
+    return _extract_ibkr_base_currency(rows)
+
+
 def _extract_performance_summaries(
     rows: list[list[str]],
     warnings: list[str],
 ) -> dict[str, dict[str, str]]:
     snapshots: dict[str, dict[str, str]] = {}
+    forex_result_currency = _extract_ibkr_base_currency(rows) or _ibkr_forex_result_currency(rows)
     for row_number, row in enumerate(rows, start=1):
         if len(row) < 17:
             continue
@@ -857,12 +871,12 @@ def _extract_performance_summaries(
         symbol = normalize_ticker(_normalize_text(row[3]))
         if not symbol or asset_category.startswith("Total"):
             continue
+        realized_total = _decimal_to_str(
+            _parse_decimal(row[9], "realized_total", row_number, warnings)
+        )
         snapshots[symbol] = {
             "asset_category": asset_category,
-            "realized_total": _decimal_to_str(
-                _parse_decimal(row[9], "realized_total", row_number, warnings)
-            )
-            or "0",
+            "realized_total": realized_total or ("" if asset_category == "Forex" else "0"),
             "unrealized_total": _decimal_to_str(
                 _parse_decimal(row[14], "unrealized_total", row_number, warnings)
             )
@@ -873,6 +887,8 @@ def _extract_performance_summaries(
             or "0",
             "code": _normalize_text(row[16]),
         }
+        if asset_category == "Forex":
+            snapshots[symbol]["currency"] = forex_result_currency
     return snapshots
 
 
@@ -939,6 +955,7 @@ def _extract_ibkr_forex_pnl_details(
 ) -> list[dict[str, str]]:
     """Extract dated realized FX components from IBKR Forex P/L Details rows."""
     details: list[dict[str, str]] = []
+    result_currency = _ibkr_forex_result_currency(rows)
     description_pattern = re.compile(
         r"^Forex\s+(?P<base_quantity>[+-]?[\d,]+(?:\.\d+)?)\s+"
         r"(?P<pair>[A-Z]{3}\.[A-Z]{3})$",
@@ -987,7 +1004,7 @@ def _extract_ibkr_forex_pnl_details(
             {
                 "pair": normalize_ticker(description_match.group("pair")),
                 "pnl_ticker": pnl_ticker,
-                "pnl_currency": _normalize_text(row[3]).upper() or "USD",
+                "pnl_currency": result_currency or _normalize_text(row[3]).upper(),
                 "trade_datetime": trade_datetime,
                 "trade_date": trade_date,
                 "base_quantity": _decimal_to_str(abs(base_quantity)) or "0",

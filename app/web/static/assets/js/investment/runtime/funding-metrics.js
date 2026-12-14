@@ -1,7 +1,8 @@
 /**
  * Funding and broker-benefit metric calculations.
  *
- * Code version: v1.8.0
+ * Code version: v1.9.0
+ * - Added: Count IBKR Forex reports and eligible details once per account.
  * - Added: Index daily cash, fees, and rewards once per historical chart replay.
  * - Fixed: Realized cash events use their own account's FX evidence in every broker view.
  * - Fixed: Current broker metrics use one valuation for market value and equity.
@@ -28,6 +29,7 @@ import {
     isInvestmentRealizedPnlUnavailable,
     isInvestmentUnrealizedPnlUnavailable,
 } from '../data-utils.js?v=investment-data-utils-v1.128.0';
+import {getIbkrRealizedForexPnl} from '../data-utils/ibkr-realized-forex.js?v=investment-ibkr-realized-forex-v1.0.0';
 
 const BROKER_REWARD_LABELS = {
     coupons: 'Coupons',
@@ -169,6 +171,21 @@ function classifyInvestmentRealizedCashFlow(txn) {
         return '';
     }
 
+function getAccountRealizedForexPnl(
+        transactions, brokerCode, asOfDate, fxTimeline, baseCurrency, includeDateOnlyThroughAsOf = true,
+    ) {
+        return getIbkrRealizedForexPnl(transactions, {
+            payload: globalThis.window?.WORTHWARD_INVESTMENT_DATA,
+            brokerCode,
+            asOfDate,
+            includeDateOnlyThroughAsOf,
+            getTransactionLotScope: runtime.getTransactionLotScope,
+            convertAmountToBaseCurrency: runtime.convertAmountToBaseCurrency,
+            fxTimeline,
+            baseCurrency,
+        });
+    }
+
 function accumulateHistoricalCash(totals, txn, fxTimeline, baseCurrency, pnlUnavailableTickers) {
         const benefitType = classifyBrokerBenefitTransaction(txn);
         if (benefitType) {
@@ -228,6 +245,8 @@ function buildInvestmentDailyRealizedLookup(transactions, fxTimeline) {
         const dates = [];
         const cashTotals = [];
         const totals = {rewards: 0, standalone: 0};
+        const forexTransactions = [];
+        const forexCounts = [];
         let safeFrom = '';
         for (let i = 0; i < transactions.length; i += 1) {
             const txn = transactions[i];
@@ -242,9 +261,14 @@ function buildInvestmentDailyRealizedLookup(transactions, fxTimeline) {
                 safeFrom = date;
             }
             accumulateHistoricalCash(totals, txn, fxTimeline, baseCurrency);
+            if (txn.type === 'forex_trade_component'
+                && txn.source?.broker_realized_pnl_source === 'ibkr_forex_pnl_details') {
+                forexTransactions.push(txn);
+            }
             if (date === transactions[i + 1]?.date) continue;
             dates.push(date);
             cashTotals.push(totals.rewards + totals.standalone);
+            forexCounts.push(forexTransactions.length);
         }
 
         const payload = globalThis.window?.WORTHWARD_INVESTMENT_DATA;
@@ -271,7 +295,12 @@ function buildInvestmentDailyRealizedLookup(transactions, fxTimeline) {
                     {}, [], {asOfDate: pointDate}, marketTimeline,
                 ).creditCardRewardIncome);
             }
-            const result = (index < 0 ? 0 : cashTotals[index]) + cardIncome.get(cardIndex);
+            // Keep report boundaries and disposal dates in the IBKR reconciler.
+            // An earlier disposal cannot expose a detail before its booking day.
+            const forexPnl = getAccountRealizedForexPnl(
+                forexTransactions.slice(0, forexCounts[index] ?? 0), 'all', pointDate, fxTimeline, baseCurrency,
+            );
+            const result = (index < 0 ? 0 : cashTotals[index]) + cardIncome.get(cardIndex) + forexPnl;
             results.set(pointDate, result);
             return result;
         };
@@ -313,10 +342,13 @@ function getInvestmentHistoricalRealizedPnl(
         const creditCardRewardIncome = rewardAsOfDate
             ? getMetricsRewardDisclosureMetrics({}, safeTransactions, {brokerCode, asOfDate: rewardAsOfDate}).creditCardRewardIncome
             : 0;
-        return holdingsRealizedPnl + totals.rewards + totals.standalone + creditCardRewardIncome;
+        const forexPnl = getAccountRealizedForexPnl(
+            safeTransactions, brokerCode, asOfDate, fxTimeline, baseCurrency, includeDateOnlyThroughAsOf,
+        );
+        return holdingsRealizedPnl + totals.rewards + totals.standalone + creditCardRewardIncome + forexPnl;
     }
 
-function getRealizedPnlAttribution(transactions, tickerSummaries, brokerBenefitMetrics) {
+function getRealizedPnlAttribution(transactions, tickerSummaries, brokerBenefitMetrics, brokerCode = 'all') {
         const safeTransactions = Array.isArray(transactions) ? transactions : [];
         const safeTickerSummaries = Array.isArray(tickerSummaries) ? tickerSummaries : [];
         const pnlUnavailableTickers = new Set(
@@ -336,6 +368,7 @@ function getRealizedPnlAttribution(transactions, tickerSummaries, brokerBenefitM
         const lotStates = new Map();
         const categoryAmounts = {
             tradingSpreadGains: 0,
+            realizedForex: getAccountRealizedForexPnl(safeTransactions, brokerCode, '', fxTimeline, baseCurrency),
             cutLosses: 0,
             dividendsNet: 0,
             cashRewards: runtime.getBrokerRewardRealizedIncome(brokerBenefitMetrics),
@@ -345,7 +378,8 @@ function getRealizedPnlAttribution(transactions, tickerSummaries, brokerBenefitM
         };
         const realizedPnlRowSet = new Set(runtime.getBrokerRewardLedgerRows(brokerBenefitMetrics));
         let standaloneCashRealizedPnl = 0;
-        let conversionIncomplete = !Number.isFinite(categoryAmounts.cashRewards);
+        let conversionIncomplete = !Number.isFinite(categoryAmounts.cashRewards)
+            || !Number.isFinite(categoryAmounts.realizedForex);
 
         const recordCategoryAmount = (key, value, ledgerNo) => {
             const numericValue = Number(value);
@@ -477,6 +511,7 @@ function getRealizedPnlAttribution(transactions, tickerSummaries, brokerBenefitM
         );
         const totalRealizedPnl = (
             holdingsRealizedPnl
+            + categoryAmounts.realizedForex
             + categoryAmounts.cashRewards
             + standaloneCashRealizedPnl
         );
@@ -487,6 +522,7 @@ function getRealizedPnlAttribution(transactions, tickerSummaries, brokerBenefitM
         const reconciliation = totalRealizedPnl - classifiedPnl;
         const detailDefinitions = [
             ['tradingSpreadGains', 'Trading spread gains'],
+            ['realizedForex', 'Realized Forex P&L'],
             ['dividendsNet', 'Dividends, net of withholding'],
             ['cashRewards', 'Cash rewards'],
             ['interestCredited', 'Interest credited'],
@@ -555,6 +591,7 @@ function getHoldingsSummaryMetrics(
             safeTransactions,
             tickerSummaries,
             resolvedBrokerBenefitMetrics,
+            brokerCode,
         );
         const pnlCoverage = runtime.getInvestmentAggregatePnlCoverage(tickerSummaries);
         const realizedPnlCoverage = runtime.getInvestmentAggregatePnlCoverage(
@@ -567,7 +604,7 @@ function getHoldingsSummaryMetrics(
         const investmentRealizedAttribution = creditCardRewardUnavailable
             ? getRealizedPnlAttribution(safeTransactions, tickerSummaries, {
                 ...resolvedBrokerBenefitMetrics, creditCardRewardIncome: 0,
-            })
+            }, brokerCode)
             : realizedPnlAttribution;
         const investmentPnlUnavailable = pnlCoverage.status !== 'complete'
             || !Number.isFinite(investmentRealizedAttribution.totalRealizedPnl);

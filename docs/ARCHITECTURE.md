@@ -1,6 +1,6 @@
 # Architecture guide
 
-Documentation version: `v1.152.0`
+Documentation version: `v1.152.1`
 
 ## Canonical SQLite persistence
 
@@ -1044,6 +1044,13 @@ already includes the conversion fee. Missing, ambiguous, or unreconciled detail
 keeps the older performance boundary. A newer date-only cash report likewise
 replaces an older file boundary and clears its obsolete intraday timestamp so a
 current balance cannot be projected backward.
+
+Holdings and Metrics attribute accepted IBKR Forex totals to the reporting
+account in the evidenced result currency. Historical valuation includes the
+report only at its daily boundary. A native detail outside its covered symbol
+and disposal interval contributes once both its disposal and booking are
+effective. A later report can cover a previously visible detail. Neither
+currency leg becomes a security position.
 
 One Trade Notifications capture may include current-day rows that show only a
 time and older rows with a full displayed date. The required Hong Kong page
