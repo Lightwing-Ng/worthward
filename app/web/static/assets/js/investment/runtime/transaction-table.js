@@ -1,7 +1,11 @@
 /**
  * Investment transaction-table replay and dashboard composition.
  *
- * Code version: v1.6.2
+ * Code version: v1.6.4
+ * - Optimized: Index same-day funding and render history once after restoring URL filters.
+ * - Fixed: Cash-only rows no longer create holdings or require security prices.
+ * - Fixed: Replay values the final position set and keeps current daily closes.
+ * - Fixed: Replay recognizes verified statement closing balances.
  * - Fixed: A fresh Holdings quote poll replaces the initial quote payload.
  * - Added: Cash rewards preserve signed cash deltas and their normalized display type.
  * - Fixed: Same-day settlement balances retain their exact cash-account scope.
@@ -38,7 +42,13 @@
  * - Added: Isolated the primary transaction replay from the workspace entry.
  */
 
-import {createInvestmentHistoryProjectionRuntime} from './history-projection.js?v=investment-history-projection-v1.4.3';
+import {createInvestmentHistoryProjectionRuntime} from './history-projection.js?v=investment-history-projection-v1.4.4';
+
+function positionDirection(normalizedType) {
+    if (['buy', 'dividend_reinvestment', 'grant', 'transfer_in'].includes(normalizedType)) return 1;
+    if (['sell', 'transfer_out'].includes(normalizedType)) return -1;
+    return 0;
+}
 
 export function normalizeInvestmentAuthoritativeCashBoundaryAmount(value) {
     const numericValue = Number(value);
@@ -57,6 +67,7 @@ export function resolveInvestmentEvidenceSafeCashDelta(
 export function createInvestmentTransactionTableRuntime(runtime) {
 async function renderTransactionTable(transactions, {
         preserveHistoryPage = false,
+        deferHistoryRender = false,
         scrollToTop = true,
         onLoadingStep = null,
         assertActive = () => {},
@@ -256,6 +267,9 @@ async function renderTransactionTable(transactions, {
                 state.moneyMarketAnchors[syntheticTicker] = 1;
                 return;
             }
+            // An FX leg can carry a quantity and even a valid security symbol such as USD.
+            const direction = positionDirection(normalizedType);
+            if (!direction) return;
             const isSyntheticFractional = runtime.isUsmartHkFractionalSharesTransaction(txn);
             if (!txn.ticker && !isSyntheticFractional) return;
             const rawTicker = isSyntheticFractional
@@ -276,41 +290,34 @@ async function renderTransactionTable(transactions, {
                     ? existingQuantity
                     : notionalAmount;
             }
-            if (effectiveValuationQty === null || Number.isNaN(effectiveValuationQty)) return;
+            if (runtime.isFlatPosition(effectiveValuationQty)) return;
+            const previousQuantity = state.holdings[normalizedTicker] || 0;
+            const nextQuantity = previousQuantity + direction * effectiveValuationQty;
+            if (runtime.isFlatPosition(nextQuantity)) {
+                delete state.holdings[normalizedTicker];
+                delete state.moneyMarketAnchors[normalizedTicker];
+                return;
+            }
+            state.holdings[normalizedTicker] = nextQuantity;
             if (isSyntheticFractional && (!Number.isFinite(effectivePrice) || effectivePrice <= 0)) {
                 const notionalAmount = Math.abs(Number(runtime.getTransactionAmount(txn)) || 0);
                 effectivePrice = notionalAmount > 0 && effectiveValuationQty > 0
                     ? notionalAmount / effectiveValuationQty
                     : 1;
             }
-            if (!state.holdings[normalizedTicker]) state.holdings[normalizedTicker] = 0;
             const isMoneyMarketTicker = (
                 moneyMarketTickers.has(normalizedTicker)
                 || moneyMarketTickers.has(rawTicker)
                 || runtime.isSyntheticCashEquivalentTicker(normalizedTicker)
             );
-            if (['buy', 'dividend_reinvestment', 'grant', 'transfer_in'].includes(normalizedType)) {
-                if (isMoneyMarketTicker && effectivePrice !== null && !Number.isNaN(effectivePrice)) {
-                    const previousQuantity = state.holdings[normalizedTicker];
-                    const previousAnchor = state.moneyMarketAnchors[normalizedTicker] ?? effectivePrice;
-                    const nextQuantity = previousQuantity + effectiveValuationQty;
-                    state.moneyMarketAnchors[normalizedTicker] = nextQuantity > 0
-                        ? (((previousQuantity * previousAnchor) + (effectiveValuationQty * effectivePrice)) / nextQuantity)
-                        : effectivePrice;
-                }
-                state.holdings[normalizedTicker] += effectiveValuationQty;
-                return;
-            }
-            if (!['sell', 'transfer_out'].includes(normalizedType)) return;
-            state.holdings[normalizedTicker] -= effectiveValuationQty;
-            if (isMoneyMarketTicker && state.holdings[normalizedTicker] > 0 && effectivePrice !== null && !Number.isNaN(effectivePrice)) {
-                state.moneyMarketAnchors[normalizedTicker] = state.moneyMarketAnchors[normalizedTicker] ?? effectivePrice;
-            }
-            if (state.holdings[normalizedTicker] <= 0) {
+            if (!isMoneyMarketTicker) return;
+            if (nextQuantity < 0) {
                 delete state.moneyMarketAnchors[normalizedTicker];
-            }
-            if (Math.abs(state.holdings[normalizedTicker]) < 1e-9) {
-                delete state.holdings[normalizedTicker];
+            } else if (Number.isFinite(effectivePrice)) {
+                const previousAnchor = state.moneyMarketAnchors[normalizedTicker] ?? effectivePrice;
+                state.moneyMarketAnchors[normalizedTicker] = direction > 0
+                    ? ((previousQuantity * previousAnchor) + (effectiveValuationQty * effectivePrice)) / nextQuantity
+                    : previousAnchor;
             }
         }
 
@@ -319,10 +326,7 @@ async function renderTransactionTable(transactions, {
             state.runningCash = runtime.sumCashLedgerInBaseCurrency(state.cashBalances, ledgerDate, fxTimeline, baseCurrency);
         }
 
-        function applyCashStateUpdate(state, transactionCurrency, cashDelta, ledgerDate, txn = null) {
-            const boundary = hasConflictingHsbcDirectCashEvidence(txn)
-                ? null
-                : runtime.getInvestmentCashBalanceBoundary(txn);
+        function applyCashStateUpdate(state, transactionCurrency, cashDelta, ledgerDate, boundary = null) {
             if (boundary) {
                 runtime.setInvestmentCashScopeBoundary(state.cashScopeLedger, boundary);
             } else {
@@ -423,7 +427,7 @@ async function renderTransactionTable(transactions, {
             let cashDelta = 0;
             if (txn.normalized !== undefined) {
                 cashDelta += amount;
-            } else if (['forex_trade', 'adjustment', 'fx_translation_pnl', 'cash_reward'].includes(normalizedType)) {
+            } else if (['forex_trade', 'forex_trade_component', 'adjustment', 'cash_reward'].includes(normalizedType)) {
                 cashDelta += amount;
             } else if (normalizedType === 'deposit' || normalizedType === 'virtual_deposit' || normalizedType === 'sell' || normalizedType === 'dividend'
                 || normalizedType === 'credit_interest' || normalizedType === 'payment_in_lieu') {
@@ -552,9 +556,21 @@ async function renderTransactionTable(transactions, {
                     ? runtime.getInvestmentBrokerStartingCash(brokerCode)
                     : 0;
             };
+            // Only later credits for the same broker, account, currency and day
+            // can fund an earlier debit. Keep their original replay order.
+            const keys = transactionsForReplay.map(simulationKeyFor);
+            const fundingDays = transactionsForReplay.map((txn, index) => (
+                `${keys[index]}|${runtime.normalizeLedgerDate(txn?.date)}`
+            ));
+            const creditsByDay = new Map();
+            cashDeltas.forEach((delta, index) => {
+                if (delta <= 1e-9) return;
+                const day = fundingDays[index];
+                if (!creditsByDay.has(day)) creditsByDay.set(day, []);
+                creditsByDay.get(day).push(index);
+            });
             transactionsForReplay.forEach((txn, index) => {
-                const key = simulationKeyFor(txn);
-                const ledgerDate = runtime.normalizeLedgerDate(txn?.date);
+                const key = keys[index];
                 const currentBalance = simulatedBalances.has(key)
                     ? Number(simulatedBalances.get(key)) || 0
                     : getSimulationStartingBalance(txn);
@@ -562,10 +578,9 @@ async function renderTransactionTable(transactions, {
                 let projectedBalance = currentBalance + effectiveDelta;
                 if (projectedBalance < -1e-9) {
                     let deficit = Math.abs(projectedBalance);
-                    for (let futureIndex = index + 1; futureIndex < transactionsForReplay.length && deficit > 1e-9; futureIndex += 1) {
-                        const futureTxn = transactionsForReplay[futureIndex];
-                        if (simulationKeyFor(futureTxn) !== key) continue;
-                        if (runtime.normalizeLedgerDate(futureTxn?.date) !== ledgerDate) continue;
+                    for (const futureIndex of creditsByDay.get(fundingDays[index]) || []) {
+                        if (deficit <= 1e-9) break;
+                        if (futureIndex <= index) continue;
                         const availableFutureCash = cashDeltas[futureIndex] + getAdjustment(futureIndex);
                         if (availableFutureCash <= 1e-9) continue;
                         const allocation = Math.min(availableFutureCash, deficit);
@@ -587,6 +602,7 @@ async function renderTransactionTable(transactions, {
             isAuthoritativeHsbcCashTransaction,
             getValidatedHsbcAvailableCashAfter,
             getHsbcDirectCashPhysicalEvidenceIdentity,
+            buildHsbcStatementCashClosings,
             addCashBalanceCorrection,
             applyCashBalanceCorrection,
             getCashCorrectionInBaseCurrency,
@@ -631,6 +647,11 @@ async function renderTransactionTable(transactions, {
                 && conflictingHsbcDirectCashPhysicalIdentities.has(physicalIdentity)
             );
         };
+        const hsbcStatementCashClosings = buildHsbcStatementCashClosings(
+            orderedTransactions,
+            window.WORTHWARD_INVESTMENT_DATA?.source_artifacts,
+            hasConflictingHsbcDirectCashEvidence,
+        );
         const hsbcSettlementDatesWithSameDayPosting = new Set();
         orderedTransactions.forEach((txn) => {
             if (runtime.normalizeInvestmentBroker(runtime.getTransactionBrokerCode(txn)) !== 'hsbc') return;
@@ -679,13 +700,15 @@ async function renderTransactionTable(transactions, {
             }
             const ledgerDate = runtime.normalizeLedgerDate(txn?.date);
             if (!ledgerDate) return;
-            const valuationTickers = new Set([
-                ...Object.keys(authoritativeSnapshot),
-                txn?.ticker,
-            ]);
+            const valuationTickers = new Set(Object.keys(authoritativeSnapshot).filter(
+                (ticker) => !runtime.isFlatPosition(authoritativeSnapshot[ticker]?.quantity),
+            ));
+            if (positionDirection(runtime.getNormalizedTransactionType(txn))) valuationTickers.add(txn?.ticker);
             valuationTickers.forEach((ticker) => {
                 const normalizedTicker = runtime.getInvestmentCanonicalTicker(ticker);
-                if (!normalizedTicker || runtime.isForexPairTicker(normalizedTicker)) return;
+                if (!normalizedTicker || runtime.isForexPairTicker(normalizedTicker)
+                    || moneyMarketTickers.has(normalizedTicker)
+                    || runtime.isSyntheticCashEquivalentTicker(normalizedTicker)) return;
                 if (!transactionIntradayDaysByTicker.has(normalizedTicker)) {
                     transactionIntradayDaysByTicker.set(normalizedTicker, new Set());
                 }
@@ -753,7 +776,7 @@ async function renderTransactionTable(transactions, {
             }
             applyHoldingStateUpdate(brokerLedgerState, txn, normalizedType, valuationQty, price);
 
-            if (runtime.shouldTrackHoldingTicker(txn) && price !== null && Number.isFinite(price) && price > 0) {
+            if (positionDirection(normalizedType) && runtime.shouldTrackHoldingTicker(txn) && Number.isFinite(price) && price > 0) {
                 const priceTicker = runtime.getInvestmentCanonicalTicker(txn.ticker);
                 if (priceTicker) {
                     lastKnownTickerPrices[priceTicker] = price;
@@ -779,14 +802,15 @@ async function renderTransactionTable(transactions, {
                     ? 0
                     : Number(pendingSettlementCashByIndex[processedIndex]) || 0
             );
+            const statementClosing = hsbcStatementCashClosings.get(txn);
             const cashBoundary = hasDirectCashEvidenceConflict
                 ? null
-                : runtime.getInvestmentCashBalanceBoundary(txn);
-            applyCashStateUpdate(brokerLedgerState, transactionCurrency, cashDelta, ledgerDate, txn);
+                : statementClosing ?? runtime.getInvestmentCashBalanceBoundary(txn);
+            applyCashStateUpdate(brokerLedgerState, transactionCurrency, cashDelta, ledgerDate, cashBoundary);
             if (cashBoundary) {
                 rebuildAggregateCashState(ledgerDate);
             } else {
-                applyCashStateUpdate(aggregateLedgerState, transactionCurrency, cashDelta, ledgerDate, txn);
+                applyCashStateUpdate(aggregateLedgerState, transactionCurrency, cashDelta, ledgerDate);
             }
             aggregateLedgerState.pendingSettlementCash += pendingSettlementDelta;
             brokerLedgerState.pendingSettlementCash += pendingSettlementDelta;
@@ -895,6 +919,7 @@ async function renderTransactionTable(transactions, {
                 ...txn,
                 type: normalizedType === 'cash_reward' ? 'cash_reward' : txn.type,
                 cash_balance_evidence_conflict: hasDirectCashEvidenceConflict,
+                broker_cash_balance_source: statementClosing ? 'hsbc_statement_day_close' : undefined,
                 broker: brokerCode,
                 ledger_no: processedIndex + 1,
                 running_cash: aggregateLedgerState.runningCash,
@@ -954,31 +979,46 @@ async function renderTransactionTable(transactions, {
             });
         });
 
-        const authoritativePositionSnapshot = runtime.getAuthoritativePositionSnapshotForTransactions(
-            orderedTransactions,
-            {brokerScope: 'all'},
+        const latestPrices = {...lastKnownTickerPrices};
+        Object.entries(tickerPriceIndex).forEach(([ticker, {dates, closes}]) => {
+            if (dates.length) latestPrices[ticker] = closes[dates.at(-1)];
+        });
+        const targetDay = runtime.normalizeLedgerDate(
+            window.WORTHWARD_INVESTMENT_DATA?.section_freshness?.target_trading_day,
         );
-        // Get latest price from parquet (last available close) for final valuation
-        const latestPrices = {};
-        Object.entries(tickerClosePrices).forEach(([ticker, dateMap]) => {
-            const dates = Object.keys(dateMap).sort();
-            if (dates.length > 0) {
-                latestPrices[ticker] = dateMap[dates[dates.length - 1]];
-            }
-        });
-        Object.entries(lastKnownTickerPrices).forEach(([ticker, price]) => {
-            if (!Number.isFinite(latestPrices[ticker]) && Number.isFinite(price)) {
-                latestPrices[ticker] = price;
-            }
-        });
-        if (authoritativePositionSnapshot !== null) {
-            Object.entries(authoritativePositionSnapshot).forEach(([ticker, snapshot]) => {
-                const snapshotLastPrice = Number(snapshot?.lastPrice);
-                if (Number.isFinite(snapshotLastPrice) && snapshotLastPrice > 0) {
-                    latestPrices[ticker] = snapshotLastPrice;
+        const snapshotQuotes = new Map();
+        function collectSnapshotQuotes(positions, snapshotDate) {
+            Object.entries(positions || {}).forEach(([rawTicker, snapshot]) => {
+                const ticker = runtime.getInvestmentCanonicalTicker(rawTicker);
+                const price = Number(snapshot?.lastPrice);
+                if (!ticker || !Number.isFinite(price) || price <= 0) return;
+                const asOf = runtime.normalizeLedgerDate(snapshot?.asOf) || snapshotDate;
+                const previous = snapshotQuotes.get(ticker);
+                if (!previous || asOf > previous.asOf) {
+                    snapshotQuotes.set(ticker, {asOf, price});
+                } else if (asOf === previous.asOf && price !== previous.price) {
+                    // Conflicting marks must not depend on the broker iteration order.
+                    previous.price = null;
                 }
             });
         }
+        if (runtime.getAuthoritativePositionSnapshot() !== null) {
+            collectSnapshotQuotes(
+                runtime.getAuthoritativePositionSnapshotForTransactions(orderedTransactions, {brokerScope: 'all'}),
+                runtime.getInvestmentPositionSnapshotAsOf(),
+            );
+        } else {
+            // A broker quote can be valid even without full portfolio position coverage.
+            authoritativeBrokerPositionSnapshots.forEach((positions, broker) => {
+                collectSnapshotQuotes(positions, runtime.getInvestmentBrokerPositionSnapshotAsOf(broker));
+            });
+        }
+        snapshotQuotes.forEach(({asOf, price}, ticker) => {
+            const closeDate = tickerPriceIndex[ticker]?.dates.at(-1);
+            // A statement may post after the latest completed trading day.
+            if (closeDate && (!asOf || closeDate >= asOf || (targetDay && closeDate >= targetDay))) return;
+            if (price !== null) latestPrices[ticker] = price;
+        });
 
         // 2. For each transaction, get the closest available close price on or before the transaction date
         //    and calculate total equity = cash + sum(holdings * historical close price)
@@ -988,6 +1028,7 @@ async function renderTransactionTable(transactions, {
             let isComplete = true;
             const valuationMissingTickers = new Set();
             Object.entries(holdingsSnapshot || {}).forEach(([ticker, quantity]) => {
+                if (Math.abs(quantity) < 1e-9) return;
                 const normalizedTicker = String(ticker).trim().toUpperCase();
                 if (runtime.isForexPairTicker(normalizedTicker)) return;
                 const isMoneyMarketTicker = (
@@ -1018,13 +1059,19 @@ async function renderTransactionTable(transactions, {
                     return;
                 }
                 const quoteCurrency = runtime.getTickerQuoteCurrency(ticker);
-                marketValue += runtime.convertAmountToBaseCurrency(
+                const converted = runtime.convertAmountToBaseCurrency(
                     quantity * closePrice,
                     quoteCurrency,
                     valuationDate,
                     fxTimeline,
                     baseCurrency,
                 );
+                if (!Number.isFinite(converted)) {
+                    // A known native price with missing FX is a different gap from a missing quote.
+                    isComplete = false;
+                    return;
+                }
+                marketValue += converted;
             });
             return {
                 marketValue,
@@ -1033,6 +1080,8 @@ async function renderTransactionTable(transactions, {
             };
         }
 
+        // Resolve quantities before recording valuations and their missing-price diagnostics.
+        applyAuthoritativeBrokerPositionSnapshots(processed);
         processed.forEach((txn) => {
             const aggregateHoldings = txn.aggregate_holdings || txn.holdings || {};
             const aggregateMoneyMarketAnchors = txn.aggregate_money_market_anchors || txn.money_market_anchors || {};
@@ -1071,7 +1120,8 @@ async function renderTransactionTable(transactions, {
             ])).sort();
         });
         function reverseBrokerPositionForTransaction(holdings, txn) {
-            const normalizedType = runtime.getNormalizedTransactionType(txn);
+            const direction = positionDirection(runtime.getNormalizedTransactionType(txn));
+            if (!direction) return;
             const isSyntheticFractional = runtime.isUsmartHkFractionalSharesTransaction(txn);
             if (!txn?.ticker && !isSyntheticFractional) return;
             const rawTicker = isSyntheticFractional
@@ -1083,14 +1133,7 @@ async function renderTransactionTable(transactions, {
                 runtime.getTransactionValuationQuantity(txn, tickerPriceIndex, renderedSplitFactorHints),
             );
             if (!Number.isFinite(quantity) || Math.abs(quantity) < 1e-9) return;
-            let positionDelta = 0;
-            if (['buy', 'dividend_reinvestment', 'grant', 'transfer_in'].includes(normalizedType)) {
-                positionDelta = -quantity;
-            } else if (['sell', 'transfer_out'].includes(normalizedType)) {
-                positionDelta = quantity;
-            }
-            if (Math.abs(positionDelta) < 1e-9) return;
-            const nextQuantity = (Number(holdings[normalizedTicker]) || 0) + positionDelta;
+            const nextQuantity = (Number(holdings[normalizedTicker]) || 0) - direction * quantity;
             if (Math.abs(nextQuantity) < 1e-9) {
                 delete holdings[normalizedTicker];
             } else {
@@ -1127,22 +1170,7 @@ async function renderTransactionTable(transactions, {
                         && runtime.isHsbcSettlementActuallyPending(txn?.source)
                     );
                     if (txn === latestBrokerRow || isPendingSettlementRow) {
-                        const virtualHoldings = { ...holdings };
-                        const valuation = calculateTransactionMarketValue(
-                            txn,
-                            virtualHoldings,
-                            txn.broker_money_market_anchors || {},
-                        );
-                        const marketValue = valuation.isComplete ? valuation.marketValue : null;
-                        txn.broker_holdings = virtualHoldings;
-                        txn.broker_market_value = marketValue;
-                        const displayCash = Number(
-                            txn.broker_display_cash
-                            ?? txn.broker_running_cash,
-                        );
-                        if (Number.isFinite(displayCash) && Number.isFinite(marketValue)) {
-                            txn.broker_total_equity = displayCash + marketValue;
-                        }
+                        txn.broker_holdings = {...holdings};
                         txn.broker_balance_source = isPendingSettlementRow
                             ? 'hsbc_authoritative_position_snapshot_pending_projection'
                             : 'authoritative_position_snapshot';
@@ -1176,34 +1204,12 @@ async function renderTransactionTable(transactions, {
             const latestProcessed = processedTransactions[processedTransactions.length - 1];
             latestProcessed.holdings = {...aggregateHoldings};
             latestProcessed.aggregate_holdings = {...aggregateHoldings};
-            const aggregateValuation = calculateTransactionMarketValue(
-                latestProcessed,
-                aggregateHoldings,
-                latestProcessed.aggregate_money_market_anchors || {},
-            );
-            latestProcessed.market_value = aggregateValuation.isComplete
-                ? aggregateValuation.marketValue
-                : null;
-            latestProcessed.aggregate_market_value = latestProcessed.market_value;
-            const aggregateDisplayCash = Number(
-                latestProcessed.aggregate_display_cash
-                ?? latestProcessed.aggregate_running_cash
-                ?? latestProcessed.running_cash,
-            );
-            latestProcessed.total_equity = (
-                Number.isFinite(aggregateDisplayCash)
-                && Number.isFinite(latestProcessed.market_value)
-            )
-                ? aggregateDisplayCash + latestProcessed.market_value
-                : null;
-            latestProcessed.aggregate_total_equity = latestProcessed.total_equity;
             if (isSingleBrokerPortfolio) {
                 latestProcessed.broker_holdings = {...aggregateHoldings};
             }
         }
 
         runtime.applyAuthoritativeBrokerEndingCashBalances(processed);
-        applyAuthoritativeBrokerPositionSnapshots(processed);
         runtime.applyInvestmentInternalTransferBindings(processed);
         applyHsbcHistoryPresentationProjection(processed);
         applyIbkrHistoryPresentationProjection(processed);
@@ -1301,10 +1307,12 @@ async function renderTransactionTable(transactions, {
         if (!preserveHistoryPage) {
             runtime.initializeInvestmentBrokerFilterSelection();
         }
-        runtime.mountInvestmentBrokerFilterHeaders();
-        runtime.mountInvestmentSideFilterHeaders();
-        runtime.mountInvestmentCurrencyFilterHeaders();
-        runtime.mountInvestmentDescriptionBindingFilterHeaders();
+        if (!deferHistoryRender) {
+            runtime.mountInvestmentBrokerFilterHeaders();
+            runtime.mountInvestmentSideFilterHeaders();
+            runtime.mountInvestmentCurrencyFilterHeaders();
+            runtime.mountInvestmentDescriptionBindingFilterHeaders();
+        }
 
         // 4. Update dashboard with latest total equity
         const dashboardChartPoints = runtime.updateDashboardWithEquity(
@@ -1315,11 +1323,13 @@ async function renderTransactionTable(transactions, {
             chartPoints,
             tickerClosePrices,
         );
-        runtime.renderInvestmentHistoryTableRows(
-            processed,
-            chartPoints,
-            {resetPage: !preserveHistoryPage, scrollToTop},
-        );
+        if (!deferHistoryRender) {
+            runtime.renderInvestmentHistoryTableRows(
+                processed,
+                chartPoints,
+                {resetPage: !preserveHistoryPage, scrollToTop},
+            );
+        }
         if (!aggregateSecurityTransferState.blocked) {
             runtime.restartInvestmentRealtimeQuotePolling();
         }

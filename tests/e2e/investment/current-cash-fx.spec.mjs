@@ -1,4 +1,4 @@
-/* Code version: v1.0.0
+/* Code version: v1.1.1
  * Current cash requires daily market FX while dated rewards retain their own FX.
  */
 import {expect, test} from '@playwright/test';
@@ -19,7 +19,7 @@ const rewardsCard = (page) => page.locator(
     '#investment_metrics_panel:not([hidden]) [data-metric-key="coupon-rebates-cash-rewards"]',
 );
 
-async function mockCurrentCash(page, {missingMarketFx = false} = {}) {
+async function mockCurrentCash(page, {missingMarketFx = false, pending = 0} = {}) {
     const writes = [];
     const errors = [];
     page.on('pageerror', (error) => errors.push(error.message));
@@ -85,7 +85,7 @@ async function mockCurrentCash(page, {missingMarketFx = false} = {}) {
                 hsbc_cash_component_post_dates: {
                     'USD:SAVINGS': VALUATION_DATE, 'HKD:SAVINGS': VALUATION_DATE,
                 },
-                hsbc_pending_settlement_cash: '0.00', hsbc_pending_settlement_order_count: 0,
+                hsbc_pending_settlement_cash: String(pending), hsbc_pending_settlement_order_count: pending ? 1 : 0,
             },
             ibkr: {
                 broker: 'ibkr', account: 'IBKR-TEST-001',
@@ -123,15 +123,22 @@ async function assertHistoricalAndNativeEvidence(page) {
     await expect(rewardsCard(page).locator('.trade-metric-value')).toHaveText('2.00');
 }
 
-async function assertHoldingsCash(page, expected) {
+async function assertHoldingsCash(page, expected, {pending = false} = {}) {
     await page.locator('label[for="investment_view_holdings"]').click();
     for (const field of ['summary_cash_balance', 'summary_total_equity']) {
         const value = holdingsValue(page, field);
-        await expect(value).toHaveText(expected);
+        const display = pending && field === 'summary_cash_balance' ? `*${expected}` : expected;
+        await expect(value).toHaveText(display);
+        await expect(value).toHaveAttribute('data-investment-live-display', display);
         if (expected === '-') {
             await expect(value).not.toHaveAttribute('data-investment-live-number', /./);
         }
     }
+    await expect(holdingsValue(page, 'summary_cash_settled')).toHaveCount(0);
+    await expect(holdingsValue(page, 'summary_cash_pending')).toHaveCount(0);
+    const cashLabel = holdingsValue(page, 'summary_cash_balance').locator('..')
+        .locator('.investment-holdings-summary-metric-label');
+    await expect(cashLabel).toHaveText('Cash');
     const rewards = page.locator(
         '#investment_holdings_panel .investment-holdings-table-scroll [data-investment-broker-rewards-row]',
     );
@@ -165,6 +172,54 @@ test('daily market FX values HSBC Metrics and All Holdings without reusing an ol
     }
     expect(writes).toEqual([]);
     expect(errors).toEqual([]);
+});
+
+for (const [pending, expected] of [[-15.5, '89.50'], [12_240.67, '12,345.67']]) {
+    test(`Holdings marks pending cash of ${pending} once without changing equity`, async ({page}) => {
+        await page.setViewportSize({width: 912, height: 994});
+        const {writes, errors} = await mockCurrentCash(page, {pending});
+        await assertAllMetrics(page, expected);
+        await assertHoldingsCash(page, expected, {pending: true});
+        const cash = holdingsValue(page, 'summary_cash_balance');
+        expect(Number(await cash.getAttribute('data-investment-live-number'))).toBeCloseTo(105 + pending, 8);
+        const cashLabel = cash.locator('..').locator('.investment-holdings-summary-metric-label');
+        await expect(cashLabel).toHaveAttribute('title', /HSBC, IBKR.*pending settlement/);
+        await expect(holdingsValue(page, 'summary_cash_equivalents')).toHaveText(expected);
+        await page.reload();
+        await expect(cash).toHaveText(`*${expected}`);
+        expect(writes).toEqual([]);
+        expect(errors).toEqual([]);
+    });
+}
+
+test('the selected broker and All brokers reprice snapshot holdings at the same close', async ({page}) => {
+    const broker = 'schwab';
+    const account = 'TEST';
+    const date = '2026-03-05';
+    await mockInvestmentReadApis(page, {
+        startingCash: 0, brokers: [broker],
+        transactions: [{
+            broker, account, date, ticker: 'XYZ', type: 'buy', currency: 'USD', quantity_abs: '2',
+            normalized: {position_quantity: '2', unit_price: '10', net_amount: '-20'},
+        }],
+        brokerSummaries: {schwab: {
+            broker, account, position_snapshot_authoritative: true, position_snapshot_as_of: date,
+            position_snapshot: {XYZ: {
+                quantity: '2', cost_price: '10', cost_basis_status: 'known',
+                last_price: '11', market_value: '22', as_of: date,
+            }},
+            ending_cash_by_currency: {USD: '80'}, cash_snapshot_authoritative: true, cash_snapshot_as_of: date,
+        }},
+        priceHistoryByTicker: {XYZ: [{date, close: 12}]},
+        intradayRows: () => [],
+    });
+    for (const scope of ['schwab', 'all']) {
+        await page.goto(`/trade/investment?view=metrics&metrics-broker=${scope}`);
+        await expect(metricsValue(page, 'metrics_cash')).toHaveText('80.00');
+        await expect(metricsValue(page, 'metrics_market_value')).toHaveText('24.00');
+        await expect(metricsValue(page, 'metrics_total_equity')).toHaveText('104.00');
+        await expect(metricsValue(page, 'metrics_unrealized_pnl')).toHaveAttribute('data-investment-live-number', '4');
+    }
 });
 
 test('missing daily market FX withholds current cash and equity while dated RewardCash remains available', async ({page}) => {

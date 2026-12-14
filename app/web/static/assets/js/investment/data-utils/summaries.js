@@ -1,7 +1,11 @@
 /**
  * Daily equity and ticker-summary composition utilities.
  *
- * Code version: v1.4.2
+ * Code version: v1.5.0
+ * - Added: Capture posting-day positions before current snapshot overrides.
+ * - Changed: Index account activity once for replay coverage and disposal dates.
+ * - Fixed: Current marks, scoped FX, and cost basis agree across broker views.
+ * - Added: Separate undated realized amounts from daily evidence.
  * - Added: Overview can request independently verified transaction-level realized amounts.
  * - Changed: Realized reconciliation and current unrealized valuation have independent coverage.
  * - Added: Current broker/all-account snapshot scope is explicit.
@@ -149,6 +153,7 @@ export function createInvestmentSummaryUtils(runtime) {
                 ledgerDate,
                 fxTimeline,
                 baseCurrency,
+                txn,
             );
             if (!Number.isFinite(transactionAmount) || transactionAmount <= 1e-9) return;
             if (
@@ -361,6 +366,7 @@ export function createInvestmentSummaryUtils(runtime) {
             valuationDate = '',
             snapshotBrokerScope = '',
             includeRealizedPnlTransactions = false,
+            dailyPositions = null,
         } = {},
     ) {
         const tickerMap = new Map();
@@ -370,6 +376,15 @@ export function createInvestmentSummaryUtils(runtime) {
         const renderedSplitFactorHints = buildRenderedSplitFactorHints(orderedTransactions, tickerPriceIndex);
         const baseCurrency = getInvestmentBaseCurrency();
         const fxTimeline = buildInvestmentFxRateTimeline(orderedTransactions, baseCurrency);
+        dailyPositions?.begin(
+            orderedTransactions, runtime.INVESTMENT_REPLAY_ORDER_SYMBOL,
+            renderedSplitFactorHints, fxTimeline, tickerPriceIndex,
+        );
+        // A current security mark has one market FX rate in every broker view.
+        // Execution and statement rates belong to the dated cash and realized ledgers.
+        const valuationFx = snapshotBrokerScope
+            ? {baseCurrency, ratesByCurrency: fxTimeline.marketRatesByCurrency}
+            : fxTimeline;
         const authoritativePositionSnapshot = allowAuthoritativePositionSnapshot
             ? getAuthoritativePositionSnapshotForTransactions(orderedTransactions, {brokerScope: snapshotBrokerScope})
             : null;
@@ -508,6 +523,7 @@ export function createInvestmentSummaryUtils(runtime) {
                     },
                 );
             }
+            dailyPositions?.record(ledgerDate, ticker, lotScopeKey, scopedState);
             const scopedRealizedPnlDelta = (
                 Number(scopedState.realizedPnl) || 0
             ) - scopedRealizedPnlBeforeTransaction;
@@ -578,7 +594,18 @@ export function createInvestmentSummaryUtils(runtime) {
         });
 
         const realizedAccountResultsByTicker = new Map();
-        lotScopeMap.forEach((scopeState) => {
+        const reconstructionKey = (scope) => [
+            scope.broker, scope.accountToken, scope.ticker, scope.currency,
+        ].join('|');
+        // Reconciliation deliberately spans security IDs and account types.
+        // Retain the original ledger order and the transaction's own ticker.
+        const activityByScope = new Map();
+        for (const txn of orderedTransactions) {
+            const key = reconstructionKey(getTransactionLotScope(txn));
+            if (!activityByScope.has(key)) activityByScope.set(key, []);
+            activityByScope.get(key).push(txn);
+        }
+        lotScopeMap.forEach((scopeState, lotScopeKey) => {
             const scope = scopeState.lotScope;
             const authoritativeSnapshot = authoritativeBrokerPerformanceSnapshots.find((entry) => (
                 entry.broker === scope.broker
@@ -590,12 +617,8 @@ export function createInvestmentSummaryUtils(runtime) {
                 && entry.accountId
                 && entry.accountToken === scope.accountToken
             ));
-            const supplementalCacheKey = [
-                scope.broker,
-                scope.accountToken,
-                scope.ticker,
-                scope.currency,
-            ].join('|');
+            const supplementalCacheKey = reconstructionKey(scope);
+            const scopedActivity = activityByScope.get(supplementalCacheKey) || [];
             if (
                 (performanceEntry || authoritativePositionSnapshot)
                 && !supplementalBrokerRealizedPnlCache.has(supplementalCacheKey)
@@ -621,7 +644,7 @@ export function createInvestmentSummaryUtils(runtime) {
             const replayCoverage = getInvestmentBrokerPerformanceReplayCoverage(
                 scope,
                 performanceAsOf,
-                orderedTransactions,
+                scopedActivity,
             );
             const reconciliationSeed = getBrokerRealizedPnlReconciliationSeed(
                 authoritativePositionSnapshot,
@@ -691,7 +714,7 @@ export function createInvestmentSummaryUtils(runtime) {
                 status,
                 source,
                 sourceCurrency,
-                transactions: orderedTransactions,
+                transactions: scopedActivity,
             });
             if (reconciliation.coverageStatus !== 'complete') {
                 if (status === 'complete') status = 'unavailable';
@@ -705,6 +728,7 @@ export function createInvestmentSummaryUtils(runtime) {
                     sourceCurrency,
                     fxTimeline,
                     baseCurrency,
+                    scope,
                 );
             if (realizedPnl !== null && !Number.isFinite(realizedPnl)) {
                 status = 'unavailable';
@@ -715,7 +739,7 @@ export function createInvestmentSummaryUtils(runtime) {
                     || !scopeState.hasPartialTaxLotHistory
                     || verifiedTaxLotHistory);
             const realizedPnlBaseRate = includeRealizedPnlTransactions
-                ? convertAmountToBaseCurrencyAtLatestRate(1, sourceCurrency, fxTimeline, baseCurrency)
+                ? convertAmountToBaseCurrencyAtLatestRate(1, sourceCurrency, fxTimeline, baseCurrency, scope)
                 : null;
             const accountResult = {
                 ...scope,
@@ -835,21 +859,28 @@ export function createInvestmentSummaryUtils(runtime) {
                     : Math.abs(shares) * snapshotCostPrice)
                 : (costBasisUnavailable ? null : summary.totalCost);
             let reconstructedCostBasisApplied = false;
-            const reconstructedPositionResults = realizedPnlAccounts.filter((result) => (
-                result.reconstructedPositionShares !== null
-                && result.reconstructedPositionCostBasis !== null
-                && Number.isFinite(Number(result.reconstructedPositionShares))
+            // Income and security rows may have distinct account types but use the
+            // same position replay. Count its basis once without merging income.
+            const uniqueReconstructions = new Map();
+            realizedPnlAccounts.forEach((result) => {
+                if (result.reconstructedPositionShares === null || result.reconstructedPositionCostBasis === null) return;
+                uniqueReconstructions.set(reconstructionKey(result), result);
+            });
+            const reconstructedPositionResults = Array.from(uniqueReconstructions.values()).filter((result) => (
+                Number.isFinite(Number(result.reconstructedPositionShares))
                 && Number.isFinite(Number(result.reconstructedPositionCostBasis))
             ));
             if (reconstructedPositionResults.length && Number.isFinite(totalCost)) {
                 if (
                     snapshotEntry
-                    && reconstructedPositionResults.length === 1
-                    && Math.abs(
-                        Number(reconstructedPositionResults[0].reconstructedPositionShares) - shares,
-                    ) <= 1e-7
+                    && !isFlatPosition(shares)
+                    && Math.abs(reconstructedPositionResults.reduce(
+                        (sum, result) => sum + Number(result.reconstructedPositionShares), 0,
+                    ) - shares) <= 1e-7
                 ) {
-                    totalCost = Number(reconstructedPositionResults[0].reconstructedPositionCostBasis);
+                    totalCost = reconstructedPositionResults.reduce(
+                        (sum, result) => sum + Number(result.reconstructedPositionCostBasis), 0,
+                    );
                     reconstructedCostBasisApplied = true;
                 } else {
                     let replacedScopeCost = 0;
@@ -860,6 +891,7 @@ export function createInvestmentSummaryUtils(runtime) {
                             && candidate.lotScope?.accountToken === result.accountToken
                             && candidate.lotScope?.ticker === result.ticker
                             && candidate.lotScope?.currency === result.currency
+                            && Math.abs(candidate.shares - result.reconstructedPositionShares) <= 1e-7
                         ));
                         if (!scopeState) return;
                         replacedScopeCost += Number(scopeState.totalCost) || 0;
@@ -881,18 +913,20 @@ export function createInvestmentSummaryUtils(runtime) {
                 ? snapshotEntry.marketValue
                 : null;
             const snapshotLastPrice = snapshotEntry && Number.isFinite(snapshotEntry.lastPrice)
-                ? snapshotEntry.lastPrice
-                : null;
+                && snapshotEntry.lastPrice > 0 ? snapshotEntry.lastPrice : null;
             const computedLastPrice = isSyntheticCashEquivalentTicker(summary.ticker)
                 ? 1
-                : (latestPrices[summary.ticker] ?? null);
-            const lastPrice = snapshotLastPrice !== null
-                ? snapshotLastPrice
-                : (computedLastPrice !== null
-                    ? computedLastPrice
-                    : (marketValueFromSnapshot !== null && Math.abs(shares) > 1e-9
-                        ? marketValueFromSnapshot / shares
-                        : null));
+                : getAuthoritativeSnapshotFiniteNumber(latestPrices[summary.ticker]);
+            // Current scopes share the quote selected by the transaction and live caches.
+            // An unscoped historical replay keeps its original snapshot boundary.
+            const selectedPrice = computedLastPrice > 0 ? computedLastPrice : null;
+            const hasCurrentPrice = Boolean(snapshotBrokerScope) && selectedPrice !== null;
+            const impliedPrice = marketValueFromSnapshot !== null && hasOpenPosition
+                ? marketValueFromSnapshot / shares
+                : null;
+            const lastPrice = hasCurrentPrice
+                ? selectedPrice
+                : (snapshotLastPrice ?? selectedPrice ?? impliedPrice);
             const quoteCurrency = getTickerQuoteCurrency(summary.ticker);
             const lastLedgerDate = normalizeLedgerDate(orderedTransactions[orderedTransactions.length - 1]?.date || '');
             const resolvedValuationDate = normalizeLedgerDate(valuationDate) || lastLedgerDate;
@@ -943,7 +977,7 @@ export function createInvestmentSummaryUtils(runtime) {
             const marketValueLocal = hasMixedPositionCurrencies
                 ? null
                 : (hasOpenPosition
-                ? (marketValueFromSnapshot !== null
+                ? (!hasCurrentPrice && marketValueFromSnapshot !== null
                     ? marketValueFromSnapshot
                     : (lastPrice !== null ? shares * lastPrice : null))
                 : 0);
@@ -953,7 +987,7 @@ export function createInvestmentSummaryUtils(runtime) {
                     marketValueLocal,
                     quoteCurrency,
                     resolvedValuationDate,
-                    fxTimeline,
+                    valuationFx,
                     baseCurrency,
                 );
             const unrealizedPnlLocal = hasOpenPosition && lastPrice !== null && averagePrice !== null
@@ -967,7 +1001,7 @@ export function createInvestmentSummaryUtils(runtime) {
                     unrealizedPnlLocal,
                     quoteCurrency,
                     resolvedValuationDate,
-                    fxTimeline,
+                    valuationFx,
                     baseCurrency,
                 );
             const missingRealizedFxRate = realizedPnlAccounts.some(
@@ -1022,7 +1056,7 @@ export function createInvestmentSummaryUtils(runtime) {
                 completeRealizedPnlAccounts.forEach((result) => {
                     Object.entries(result.reconciliation?.realizedPnlByDateLocal || {}).forEach(([date, amount]) => {
                         const converted = convertAmountToBaseCurrencyAtLatestRate(
-                            amount, result.reconciliation.currency, fxTimeline, baseCurrency,
+                            amount, result.reconciliation.currency, fxTimeline, baseCurrency, result,
                         );
                         realizedPnlByDate[date] = (realizedPnlByDate[date] || 0) + converted;
                     });
@@ -1072,9 +1106,16 @@ export function createInvestmentSummaryUtils(runtime) {
                 : realizedPnlLocal - (
                     summaryBaselineRealizedPnlLocal + summaryIncrementalRealizedPnlLocal
                 );
+            const undatedAccounts = completeAccountReconciliations.filter(
+                (account) => account.timelineCoverage === 'latest_only',
+            );
+            const undatedRealizedPnlLocal = undatedAccounts.reduce((total, account) => (
+                total + account.realizedPnlLocal - sumInvestmentRealizedPnlByDate(account.realizedPnlByDateLocal)
+            ), 0);
             const summaryTimelineDifference = realizedPnlLocal === null
                 ? null
-                : sumInvestmentRealizedPnlByDate(scopedRealizedPnlByDateLocal) - realizedPnlLocal;
+                : sumInvestmentRealizedPnlByDate(scopedRealizedPnlByDateLocal)
+                    + undatedRealizedPnlLocal - realizedPnlLocal;
             const summaryReconciliation = {
                 schemaVersion: 'v1',
                 broker: '',
@@ -1107,6 +1148,10 @@ export function createInvestmentSummaryUtils(runtime) {
                 realizedPnlByDateLocal: {...realizedPnlByDateLocal},
                 realizedPnlByDate: {...realizedPnlByDate},
                 accounts: accountReconciliations,
+                timelineCoverage: summaryCoverageStatus === 'complete'
+                    ? (undatedAccounts.length ? 'latest_only' : 'complete')
+                    : summaryCoverageStatus,
+                undatedRealizedPnlLocal: realizedPnlUnavailable ? null : Number(undatedRealizedPnlLocal.toFixed(12)),
                 arithmeticCheck: {
                     valid: summaryCoverageStatus === 'complete'
                         && Number.isFinite(summaryArithmeticDifference)

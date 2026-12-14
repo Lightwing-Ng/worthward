@@ -1,7 +1,8 @@
 /**
  * Workspace navigation, segmented controls, and responsive layout.
  *
- * Code version: v1.5.4
+ * Code version: v1.5.5
+ * - Optimized: Bound transfer searches by booking date and order confirmed pairs in one pass.
  * - Fixed: Source reattribution refreshes carried lot allocations before replay.
  * - Fixed: Current aggregate cash cannot reuse historical execution FX when market FX is missing.
  * - Fixed: Current Metrics retains foreign cash beside pending USD history,
@@ -585,7 +586,23 @@ function buildInvestmentInternalTransferContext(processedTransactions = []) {
         const claimedTargetKeys = new Set();
         const ignoredSourceKeys = runtime.readInvestmentInternalTransferIgnoredSourceKeys();
         const sourceTransactions = [];
-        const targetTransactions = [];
+        const targetsByDay = new Map();
+        const maxCashWindow = Math.max(
+            runtime.INVESTMENT_INTERNAL_TRANSFER_LINK_WINDOW_DAYS,
+            runtime.INVESTMENT_LONGBRIDGE_HK_CASH_TRANSFER_LINK_WINDOW_DAYS,
+        );
+        const ledgerDay = (date) => parseInvestmentLedgerDateUtc(date)?.getTime() / 86400000;
+        function nearbyTargets(sourceDate, kind) {
+            const day = ledgerDay(sourceDate);
+            if (!Number.isFinite(day)) return [];
+            if (kind === 'security') return targetsByDay.get(day) || [];
+            const targets = [];
+            for (let offset = -maxCashWindow; offset <= maxCashWindow; offset += 1) {
+                const rows = targetsByDay.get(day + offset);
+                if (rows) targets.push(...rows);
+            }
+            return targets;
+        }
         const storedBindings = runtime.readInvestmentInternalTransferBindings();
         // Keep persisted target ownership even when the owning broker is hidden
         // or its imported source identity is awaiting migration.
@@ -621,7 +638,11 @@ function buildInvestmentInternalTransferContext(processedTransactions = []) {
                 (normalizedType === 'withdrawal' && Math.abs(Number(runtime.getTransactionAmount(txn)) || 0) > 1e-9)
                 || (normalizedType === 'transfer_in' && Math.abs(Number(runtime.getTransactionQuantity(txn)) || 0) > 1e-9)
             ) {
-                targetTransactions.push(txn);
+                const day = ledgerDay(runtime.normalizeLedgerDate(txn?.date));
+                if (Number.isFinite(day)) {
+                    if (!targetsByDay.has(day)) targetsByDay.set(day, []);
+                    targetsByDay.get(day).push(txn);
+                }
                 if (ambiguousTargetKeys.has(transactionKey)) return;
                 if (targetByKey.has(transactionKey)) {
                     targetByKey.delete(transactionKey);
@@ -684,7 +705,7 @@ function buildInvestmentInternalTransferContext(processedTransactions = []) {
             )
                 ? selectedTargetCandidate
                 : null;
-            const options = targetTransactions
+            const options = nearbyTargets(sourceDate, transferKind)
                 .filter((targetTxn) => {
                     const targetKey = String(targetTxn?.manual_internal_transfer_key || '').trim();
                     if (!targetKey) return false;
@@ -874,7 +895,7 @@ function reorderInvestmentTransactionsForBoundTransfers(
             return transactions;
         }
 
-        const originalIndex = new Map(transactions.map((txn, index) => [txn, index]));
+        const ledgerRows = new Set(transactions);
         const predecessors = new Map();
         resolvedBindings.forEach((binding) => {
             const sourceTxn = binding?.sourceTxn;
@@ -919,62 +940,26 @@ function reorderInvestmentTransactionsForBoundTransfers(
                 return;
             }
 
-            if (
-                !Number.isInteger(originalIndex.get(predecessorTxn))
-                || !Number.isInteger(originalIndex.get(successorTxn))
-            ) {
-                return;
-            }
+            if (!ledgerRows.has(predecessorTxn) || !ledgerRows.has(successorTxn)) return;
             // A confirmed binding is an explicit ordering constraint. Keep it
             // even when the imported source row number sorts after its receipt.
             predecessors.set(successorTxn, predecessorTxn);
         });
         if (!predecessors.size) return transactions;
 
-        const indegree = new Map();
-        const successors = new Map();
-        predecessors.forEach((sourceTxn, targetTxn) => {
-            if (sourceTxn === targetTxn) return;
-            indegree.set(targetTxn, (indegree.get(targetTxn) || 0) + 1);
-            const targetList = successors.get(sourceTxn) || [];
-            targetList.push(targetTxn);
-            successors.set(sourceTxn, targetList);
-        });
-
-        const ready = transactions.filter((txn) => (indegree.get(txn) || 0) === 0);
-        const earliestConstrainedIndex = new Map(
-            transactions.map((txn) => [txn, originalIndex.get(txn)]),
-        );
-        for (let iteration = 0; iteration < transactions.length; iteration += 1) {
-            let changed = false;
-            successors.forEach((targetList, sourceTxn) => {
-                const nextIndex = Math.min(
-                    earliestConstrainedIndex.get(sourceTxn),
-                    ...targetList.map((targetTxn) => earliestConstrainedIndex.get(targetTxn)),
-                );
-                if (nextIndex < earliestConstrainedIndex.get(sourceTxn)) {
-                    earliestConstrainedIndex.set(sourceTxn, nextIndex);
-                    changed = true;
-                }
-            });
-            if (!changed) break;
-        }
+        // A withdrawal or transfer_out can precede a receipt, but cannot itself
+        // be a receipt. Emit its row at the earlier of the two original slots.
         const reordered = [];
         const emitted = new Set();
-        while (ready.length) {
-            ready.sort((left, right) => (
-                earliestConstrainedIndex.get(left) - earliestConstrainedIndex.get(right)
-                || originalIndex.get(left) - originalIndex.get(right)
-            ));
-            const txn = ready.shift();
+        for (const txn of transactions) {
             if (emitted.has(txn)) continue;
-            emitted.add(txn);
+            const predecessor = predecessors.get(txn);
+            if (predecessor && !emitted.has(predecessor)) {
+                reordered.push(predecessor);
+                emitted.add(predecessor);
+            }
             reordered.push(txn);
-            (successors.get(txn) || []).forEach((successor) => {
-                const nextIndegree = (indegree.get(successor) || 0) - 1;
-                indegree.set(successor, nextIndegree);
-                if (nextIndegree === 0) ready.push(successor);
-            });
+            emitted.add(txn);
         }
 
         // A malformed binding graph must never suppress transactions from the ledger.

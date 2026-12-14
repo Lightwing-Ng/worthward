@@ -1,4 +1,4 @@
-/* Code version: v1.0.7 */
+/* Code version: v1.0.8 */
 import {
     expect,
     test,
@@ -282,7 +282,7 @@ test('reuses Frosted Glass Overview Tooltip DOM on one valuation point', async (
         textAlign: 'center',
     });
 
-    // The first hover resolves its P&L asynchronously and schedules one positioning draw.
+    // Wait for the initial tooltip layout before measuring reuse.
     await expect(tooltip).toHaveAttribute('data-investment-pnl-state', 'ready');
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 
@@ -594,8 +594,92 @@ test('Overview hover recognizes timed sales during the session and date-only sal
     });
 });
 
-test('defers uncached 3M historical P&L replay until chart pointer movement settles', async ({page}) => {
+test('shows daily 3M P&L on the first hover and when revisiting earlier dates', async ({page}) => {
+    await page.clock.setFixedTime(new Date('2026-08-03T18:00:00Z'));
     await mockInvestmentReadApis(page, {
+        transactions: [
+            {broker: 'ibkr', ledger_no: 1, date: '2026-05-01', type: 'buy', ticker: 'QQQ', currency: 'USD', quantity: 10, price: 100, amount: -1_000},
+            {broker: 'ibkr', ledger_no: 2, date: '2026-06-01', type: 'sell', ticker: 'QQQ', currency: 'USD', quantity: 2, price: 120, amount: 240},
+        ],
+        priceHistoryByTicker: {
+            QQQ: [
+                {date: '2026-05-01', close: 105},
+                {date: '2026-06-01', close: 120},
+                {date: '2026-07-01', close: 130},
+                {date: '2026-08-01', close: 140},
+            ],
+        },
+    });
+    await page.goto('/trade/investment?view=holdings&summary=expanded&summary-range=3m');
+    await expect(page.locator('#workspace_modal_overlay')).toBeHidden();
+    await expect(page.locator('#investment_equity_range_3m')).toBeChecked();
+    const summaryCanvas = page.locator(
+        '#investment_equity_chart canvas#investmentEquityChart',
+    );
+    await expect(summaryCanvas).toBeVisible();
+    await expect(summaryCanvas).toHaveAttribute('data-investment-chart-ready', '1');
+
+    const hoverSweep = await page.evaluate(() => {
+        const chart = window.Chart?.getChart(document.querySelector('#investmentEquityChart'));
+        const metaPoints = chart?.getDatasetMeta(0)?.data || [];
+        const labels = chart?.data?.labels || [];
+        if (!chart || metaPoints.length < 3) return null;
+
+        const targetDates = ['2026-05-15', '2026-06-15', '2026-07-15'];
+        const indexes = targetDates.map((day) => labels.findIndex((label) => String(label).startsWith(day)));
+        if (indexes.some((index) => index < 0)) return null;
+
+        const sequence = [indexes[0], indexes[1], indexes[2], indexes[1], indexes[0], indexes[2]];
+        let rowMutations = 0;
+        let observer = null;
+        const snapshots = [];
+
+        sequence.forEach((index, stepIndex) => {
+            const center = metaPoints[index].getCenterPoint();
+            chart.setActiveElements([{datasetIndex: 0, index}]);
+            chart.tooltip?.setActiveElements(
+                [{datasetIndex: 0, index}],
+                {x: center.x, y: center.y},
+            );
+            chart.update('none');
+            const tooltip = document.querySelector('[data-investment-chart-tooltip="1"]');
+            const list = tooltip?.querySelector('.chart-tooltip-list');
+            if (stepIndex === 0 && list) {
+                observer = new MutationObserver((records) => {
+                    rowMutations += records.filter((record) => record.type === 'childList').length;
+                });
+                observer.observe(list, {childList: true});
+            }
+            const pnlRows = Array.from(tooltip?.querySelectorAll('[data-investment-tooltip-pnl]') || []);
+            snapshots.push({
+                label: labels[index],
+                pnlState: tooltip?.dataset.investmentPnlState || '',
+                pnlValues: pnlRows.map((row) => row.querySelector('.chart-tooltip-value')?.textContent || ''),
+            });
+        });
+        observer?.disconnect();
+        return {rowMutations, snapshots};
+    });
+
+    expect(hoverSweep).not.toBeNull();
+    expect(hoverSweep.rowMutations).toBe(0);
+    for (const snapshot of hoverSweep.snapshots) {
+        expect(snapshot.pnlState).toBe('ready');
+        expect(snapshot.pnlValues).not.toContain('--');
+        const numeric = snapshot.pnlValues.map((text) => Number(text.replace(/[^0-9.-]/g, '')));
+        expect(numeric[2]).toBe(Number((numeric[0] + numeric[1]).toFixed(2)));
+    }
+    expect(hoverSweep.snapshots[0].pnlValues).toEqual(['0.00', '50.00', '50.00']);
+    expect(hoverSweep.snapshots[1].pnlValues).toEqual(['40.00', '160.00', '200.00']);
+    expect(hoverSweep.snapshots[2].pnlValues).toEqual(['40.00', '240.00', '280.00']);
+    expect(hoverSweep.snapshots[3].pnlValues).toEqual(hoverSweep.snapshots[1].pnlValues);
+    expect(hoverSweep.snapshots[4].pnlValues).toEqual(hoverSweep.snapshots[0].pnlValues);
+    expect(hoverSweep.snapshots[5].pnlValues).toEqual(hoverSweep.snapshots[2].pnlValues);
+});
+
+test('defers a 3M replay when a later split can change earlier quantities', async ({page}) => {
+    await page.clock.setFixedTime(new Date('2026-08-03T18:00:00Z'));
+        await mockInvestmentReadApis(page, {
         transactions: [
             {broker: 'ibkr', date: '2026-05-01', type: 'buy', ticker: 'QQQ', currency: 'USD', quantity: 10, price: 100, amount: -1_000},
             {broker: 'ibkr', date: '2026-06-01', type: 'sell', ticker: 'QQQ', currency: 'USD', quantity: 2, price: 120, amount: 240},
@@ -603,7 +687,7 @@ test('defers uncached 3M historical P&L replay until chart pointer movement sett
         priceHistoryByTicker: {
             QQQ: [
                 {date: '2026-05-01', close: 105},
-                {date: '2026-06-01', close: 120},
+                {date: '2026-06-01', close: 60},
                 {date: '2026-07-01', close: 130},
                 {date: '2026-08-01', close: 140},
             ],

@@ -1,7 +1,9 @@
 /**
  * Investment transaction-history cash projection and broker-boundary helpers.
  *
- * Code version: v1.4.3
+ * Code version: v1.4.4
+ * - Fixed: Pasted cash row numbers remain independent of statement evidence.
+ *   Current broker history preserves missing market values.
  * - Fixed: Intervening cash rebases outstanding settlement accruals once.
  * - Fixed: Pending HSBC history keeps each row's native foreign cash and
  *   converts it once beside the USD boundary and signed pending amount.
@@ -15,19 +17,26 @@
 
 import {
     createHsbcHistoryEvidenceUtils,
-} from './history-evidence.js?v=investment-history-evidence-v1.2.0';
+} from './history-evidence.js?v=investment-history-evidence-v1.3.0';
+import {
+    buildHsbcStatementCashClosings,
+} from './history-statement-balances.js?v=investment-history-statement-balances-v1.0.0';
 import {
     createHsbcOpeningCashCorroborationMatcher,
 } from './history-cash-corroboration.js?v=investment-history-cash-corroboration-v1.0.1';
 import {
+    applyCurrentBrokerHistoryBoundary,
+    projectBrokerHistoryCash,
+    roundInvestmentHistoryCash,
     projectHsbcPendingHistoryCash,
     createHsbcSettlementAccrualTracker,
     rebaseHsbcUnsettledHistoryCash,
     projectHsbcBoundaryToOwner,
     retireAnchoredHsbcSettlementCorrections,
-} from './history-cash-anchors.js?v=investment-history-cash-anchors-v1.2.0';
+} from './history-cash-anchors.js?v=investment-history-cash-anchors-v1.3.0';
 
 export function createInvestmentHistoryProjectionRuntime(runtime, context) {
+const evidence = createHsbcHistoryEvidenceUtils(runtime, context);
 const {
             getHsbcCashEvidenceState,
             getHsbcCashScopeDescriptor,
@@ -44,7 +53,7 @@ const {
             normalizeHsbcEvidenceDate,
             parseFiniteNonBlankHsbcNumber,
             parseHsbcPositiveSequenceNumber,
-        } = createHsbcHistoryEvidenceUtils(runtime, context);
+        } = evidence;
 
 function getHsbcSettlementScopeKey(txn) {
             const source = txn?.source && typeof txn.source === 'object' ? txn.source : {};
@@ -1792,7 +1801,16 @@ function applyHsbcHistoryPresentationProjection(processedTransactions) {
                             physicalIdentity,
                         )
                     );
-                    if (hasInconsistentCashEvidence) {
+                    if (
+                        txn.broker_cash_balance_source === 'hsbc_statement_day_close'
+                        && !settlementBoundariesByCashScope.has(cashDescriptor.cashScopeKey)
+                        && !historyCorrectionsByCashScope.has(cashDescriptor.cashScopeKey)
+                    ) {
+                        // An independently reconciled day closes only its own
+                        // native scope. It cannot authorize a settlement leg.
+                        ambiguousCashScopes.delete(cashDescriptor.cashScopeKey);
+                        hasInconsistentCashEvidence = false;
+                    } else if (hasInconsistentCashEvidence) {
                         historyCorrectionsByCashScope.delete(
                             cashDescriptor.cashScopeKey,
                         );
@@ -1852,7 +1870,6 @@ function applyHsbcHistoryPresentationProjection(processedTransactions) {
                         ledgerDate,
                     );
                 }
-                const brokerMarketValue = Number(txn?.broker_market_value ?? txn?.market_value) || 0;
                 const cashScopeKey = settlementBoundary?.cashScopeKey
                     || getHsbcCashScopeDescriptor(txn).cashScopeKey;
                 const hasAmbiguousCashSequence = ambiguousCashScopes.has(cashScopeKey);
@@ -1860,8 +1877,7 @@ function applyHsbcHistoryPresentationProjection(processedTransactions) {
                     || hasAmbiguousCashSequence
                     || hasInconsistentCashEvidence
                     || Boolean(anchorConflictReason);
-                txn.history_broker_cash = historyCash;
-                txn.history_broker_equity = historyCash + brokerMarketValue;
+                projectBrokerHistoryCash(txn, historyCash);
                 txn.history_cash_is_provisional = isProvisional;
                 txn.history_equity_is_provisional = isProvisional;
                 txn.history_balance_provisional_reason = hasInconsistentCashEvidence
@@ -1872,13 +1888,6 @@ function applyHsbcHistoryPresentationProjection(processedTransactions) {
                         ? 'An earlier or current HSBC order in this account has not reached a matched SEC cash settlement. Cash and Equity are provisional until HSBC posts every settlement leg.'
                         : '')));
             });
-        }
-
-function roundInvestmentHistoryCash(value) {
-            const numericValue = Number(value);
-            return Number.isFinite(numericValue)
-                ? Number(numericValue.toFixed(2))
-                : null;
         }
 
 function getInvestmentHistoryCashScopeKey(txn) {
@@ -1935,29 +1944,14 @@ function applyIbkrHistoryPresentationProjection(processedTransactions) {
 
                 previousCashByScope.set(scopeKey, historyCash);
                 if (Math.abs(historyCash - roundedRawCash) <= 1e-9) return;
-                const brokerMarketValue = Number(txn?.broker_market_value ?? txn?.market_value) || 0;
-                txn.history_broker_cash = historyCash;
-                txn.history_broker_equity = historyCash + brokerMarketValue;
-            });
-        }
-
-function applyAuthoritativeCurrentBrokerHistoryBoundary(processedTransactions) {
-            const latestByBroker = new Map();
-            (Array.isArray(processedTransactions) ? processedTransactions : []).forEach((txn) => {
-                const brokerCode = runtime.normalizeInvestmentBroker(runtime.getTransactionBrokerCode(txn));
-                if (brokerCode) latestByBroker.set(brokerCode, txn);
-            });
-            latestByBroker.forEach((txn) => {
-                if (txn?.broker_cash_balance_source !== 'authoritative_current_cash_snapshot') return;
-                const displayCash = Number(txn?.broker_display_cash);
-                const marketValue = Number(txn?.broker_market_value);
-                if (!Number.isFinite(displayCash) || !Number.isFinite(marketValue)) return;
-                txn.history_broker_cash = displayCash;
-                txn.history_broker_equity = displayCash + marketValue;
+                projectBrokerHistoryCash(txn, historyCash);
             });
         }
 
     return {
+        buildHsbcStatementCashClosings: (transactions, artifacts, hasConflict) => (
+            buildHsbcStatementCashClosings(transactions, artifacts, hasConflict, evidence)
+        ),
         getHsbcSettlementScopeKey,
         isAuthoritativeHsbcCashTransaction,
         getHsbcDirectCashPhysicalEvidenceIdentity,
@@ -1974,6 +1968,6 @@ function applyAuthoritativeCurrentBrokerHistoryBoundary(processedTransactions) {
         roundInvestmentHistoryCash,
         getInvestmentHistoryCashScopeKey,
         applyIbkrHistoryPresentationProjection,
-        applyAuthoritativeCurrentBrokerHistoryBoundary,
+        applyAuthoritativeCurrentBrokerHistoryBoundary: (rows) => applyCurrentBrokerHistoryBoundary(rows, runtime),
     };
 }

@@ -1,7 +1,8 @@
 /**
  * Export formatting and history-table presentation.
  *
- * Code version: v1.5.1
+ * Code version: v1.5.2
+ * - Fixed: Preserve unavailable broker valuations in history rows and exports.
  * - Fixed: Holdings disclosure rows do not enter Markdown exports or table measurement.
  * - Added: HSBC dividend matching in Description, excluded from exports.
  * - Changed: The unresolved HSBC order reference is the sole visible `*`
@@ -387,43 +388,36 @@ function formatInvestmentHistoryCashProjection(value, isProvisional = false) {
 function formatInvestmentCurrentCash(value, isApproximate = false) {
         const numericValue = runtime.getOptionalInvestmentNumber(value);
         if (numericValue === null) return '-';
-        // The pending order reference owns the single visible asterisk. The
-        // current-cash projection remains numerically identical and continues
-        // to expose its evidence status through the surrounding UI copy.
+        // Holdings adds its settlement marker separately. Metrics stays numeric.
         void isApproximate;
         return runtime.formatHoldingsMoney(numericValue);
 }
 
 function renderInvestmentHistoryRowMarkup(txn, {includeProvisionalMarker = true, includeAttributionControls = true} = {}) {
         const description = runtime.formatTransactionDescription(txn);
-        const brokerMarketValue = runtime.getOptionalInvestmentNumber(
-            txn?.broker_market_value ?? txn?.market_value,
+        const brokerNumber = (field, legacyField) => runtime.getOptionalInvestmentNumber(
+            txn?.[field] !== undefined ? txn[field] : txn?.[legacyField],
         );
-        const brokerRunningCash = Number(txn?.broker_running_cash ?? txn?.running_cash) || 0;
+        const brokerMarketValue = brokerNumber('broker_market_value', 'market_value');
+        const brokerRunningCash = brokerNumber('broker_running_cash', 'running_cash');
         const brokerPendingSettlementCash = Number(txn?.broker_pending_settlement_cash) || 0;
-        const brokerDisplayCash = Number(txn?.broker_display_cash);
-        const brokerTotalEquity = runtime.getOptionalInvestmentNumber(
-            txn?.broker_total_equity ?? txn?.total_equity,
-        );
-        const historyBrokerCash = Number(txn?.history_broker_cash);
-        const historyBrokerEquity = Number(txn?.history_broker_equity);
         const brokerCode = runtime.normalizeInvestmentBroker(txn?.broker || runtime.getTransactionBrokerCode(txn));
         const shouldShowPendingSettlementCash = (
             brokerCode === 'hsbc'
             && runtime.isHsbcSettlementActuallyPending(txn?.source)
             && Math.abs(brokerPendingSettlementCash) > 1e-9
         );
-        const brokerCashForDisplay = Number.isFinite(brokerDisplayCash)
-            ? brokerDisplayCash
-            : (shouldShowPendingSettlementCash
+        const brokerCashForDisplay = txn.broker_display_cash !== undefined
+            ? runtime.getOptionalInvestmentNumber(txn.broker_display_cash)
+            : (shouldShowPendingSettlementCash && brokerRunningCash !== null
                 ? brokerRunningCash + brokerPendingSettlementCash
                 : brokerRunningCash);
-        const brokerCashProjection = Number.isFinite(historyBrokerCash)
-            ? historyBrokerCash
+        const brokerCashProjection = txn.history_broker_cash !== undefined
+            ? runtime.getOptionalInvestmentNumber(txn.history_broker_cash)
             : brokerCashForDisplay;
-        const brokerEquityProjection = Number.isFinite(historyBrokerEquity)
-            ? historyBrokerEquity
-            : (Number.isFinite(brokerTotalEquity) ? brokerTotalEquity : null);
+        const brokerEquityProjection = txn.history_broker_equity !== undefined
+            ? runtime.getOptionalInvestmentNumber(txn.history_broker_equity)
+            : brokerNumber('broker_total_equity', 'total_equity');
         const cashIsProvisional = includeProvisionalMarker
             && txn?.history_cash_is_provisional === true;
         const equityIsProvisional = includeProvisionalMarker

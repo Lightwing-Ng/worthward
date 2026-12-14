@@ -1,4 +1,4 @@
-/* Investment history-projection regressions. Code version: v1.4.2
+/* Investment history-projection regressions. Code version: v1.4.3
  * Added: Pending orders preserve row-projected foreign balances and add their
  *   signed pending amount once beside the authoritative native USD boundary.
  * Added: Dated native-currency anchors retire same-currency settlement
@@ -1497,6 +1497,21 @@ test('an inactive anchor no longer retires later settlement corrections', () => 
     applyHsbcHistoryPresentationProjection([retiredAnchor, sell, afterSell]);
 
     assert.equal(afterSell.history_broker_cash, 1_210);
+});
+
+test('a missing broker market value cannot become cash-only or aggregate equity', () => {
+    const projection = createHistoryProjection();
+    const row = {
+        ...makeSettlementSell(), broker_display_cash: 150,
+        broker_cash_balance_source: 'authoritative_current_cash_snapshot',
+        broker_market_value: null, market_value: 500, total_equity: 650,
+    };
+    projection.applyAuthoritativeCurrentBrokerHistoryBoundary([row]);
+    assert.equal(row.history_broker_cash, 150);
+    assert.equal(row.history_broker_equity, null);
+    row.broker_market_value = 0;
+    projection.applyAuthoritativeCurrentBrokerHistoryBoundary([row]);
+    assert.equal(row.history_broker_equity, 150);
 });
 
 test('pending sale keeps USD 100 and HKD 780 plus USD 20 before the final HSBC row', () => {

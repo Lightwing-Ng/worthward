@@ -1,7 +1,9 @@
 /**
  * Metrics rendering and import request lifecycle.
  *
- * Code version: v1.7.5
+ * Code version: v1.8.1
+ * - Optimized: Defer the initial history rows until the URL view is applied.
+ * - Fixed: Compute equity from the same current positions and cash as the cards.
  * - Fixed: Realized and unrealized cards use their own availability and coverage.
  * - Fixed: Unavailable current broker equity cannot become a numeric zero.
  * - Fixed: Card progress and saved feedback synchronize the action note and field icon.
@@ -240,7 +242,9 @@ function renderMetricCards(metricDefinitions, metricValues, { keyPrefix = '' } =
                             : (typeof definition.valueClass === 'function'
                             ? definition.valueClass(metricValues)
                             : (definition.valueClass || '')),
-                        summary: definition.summary,
+                        summary: definition.key === 'cash' && metricValues?.cashScope
+                            ? `${definition.summary} ${metricValues.cashScope}`
+                            : definition.summary,
                         rows: pnlUnavailable ? [] : metricValues?.[definition.rowsKey],
                         liveField: pnlUnavailable && metricValues?.creditCardRewardUnavailable !== true ? '' : definition.liveField,
                         liveNumber: pnlUnavailable ? null : (definition.liveNumberKey
@@ -312,26 +316,37 @@ function getInvestmentBrokerSummaryTransactions(brokerCode = runtime.getInvestme
         ));
     }
 
-function getInvestmentBrokerSummaryTotalEquity(brokerCode) {
-        const normalizedBrokerCode = runtime.normalizeInvestmentBroker(brokerCode);
-        if (!normalizedBrokerCode) return 0;
-        const latestProcessed = [...runtime.state.investmentProcessedTransactionsCache].reverse().find((txn) => (
-            runtime.normalizeInvestmentBroker(runtime.getTransactionBrokerCode(txn)) === normalizedBrokerCode
-        ));
-        if (!latestProcessed) return 0;
-        const currentCash = resolveInvestmentMetricsCurrentCash(
-            getInvestmentBrokerSummaryTransactions(normalizedBrokerCode), normalizedBrokerCode,
-        ).cash;
-        if (!Number.isFinite(currentCash)) return NaN;
-        const hasCurrentEquity = Object.hasOwn(latestProcessed, 'broker_current_total_equity');
-        const brokerTotalEquity = runtime.getOptionalInvestmentNumber(hasCurrentEquity
-            ? latestProcessed.broker_current_total_equity : latestProcessed.broker_total_equity);
-        if (brokerTotalEquity === null) return NaN;
-        if (hasCurrentEquity) return brokerTotalEquity;
-        const replayCash = runtime.getOptionalInvestmentNumber(
-            latestProcessed.broker_display_cash ?? latestProcessed.broker_running_cash,
-        );
-        return replayCash === null ? NaN : brokerTotalEquity - replayCash + currentCash;
+function getInvestmentBrokerSummaryTotalEquity(brokerCode, {
+        transactions = getInvestmentBrokerSummaryTransactions(brokerCode),
+        tickerSummaries = null,
+        cash = resolveInvestmentMetricsCurrentCash(transactions, brokerCode).cash,
+        valuationDate = runtime.state.investmentChartPointsCache?.at(-1)?.date
+            || runtime.state.investmentProcessedTransactionsCache?.at(-1)?.date,
+    } = {}) {
+        const code = runtime.normalizeInvestmentBroker(brokerCode);
+        if (!code || !Number.isFinite(cash)) return NaN;
+        if (!tickerSummaries) {
+            const latest = runtime.state.investmentProcessedTransactionsCache.findLast((txn) => (
+                runtime.normalizeInvestmentBroker(runtime.getTransactionBrokerCode(txn)) === code
+            ));
+            if (latest?.broker_current_total_equity === null) return NaN;
+            tickerSummaries = runtime.buildTickerSummaries(
+                transactions, runtime.state.investmentLatestPricesCache || {}, null,
+                runtime.state.investmentTickerClosePricesCache || {},
+                {snapshotBrokerScope: code, valuationDate},
+            );
+        }
+        const baseCurrency = runtime.getInvestmentBaseCurrency();
+        const interestAccrual = runtime.getInvestmentInterestAccrualOnDate(valuationDate, {
+            brokerCodes: code === 'all'
+                ? new Set(transactions.map((txn) => runtime.getTransactionBrokerCode(txn)))
+                : [code],
+            fxTimeline: runtime.buildInvestmentFxRateTimeline(transactions, baseCurrency),
+            baseCurrency,
+        });
+        return runtime.computeInvestmentCurrentHoldingsTotalEquity(
+            tickerSummaries, cash, interestAccrual,
+        ) ?? NaN;
     }
 
 function resolveInvestmentMetricsCurrentCash(transactions, brokerCode = 'all', currentCash = null) {
@@ -465,16 +480,9 @@ function renderInvestmentMetricsPanel({
                 : {}),
             ...(latestPrices && typeof latestPrices === 'object' ? latestPrices : {}),
         };
-        const suppliedTotalEquity = runtime.getOptionalInvestmentNumber(totalEquity);
-        const aggregateCash = isAllBrokersSelected
-            ? resolveInvestmentMetricsCurrentCash(scopedTransactions, 'all').cash : null;
-        const resolvedTotalEquity = isAllBrokersSelected && !Number.isFinite(aggregateCash)
-            ? NaN
-            : isAllBrokersSelected && suppliedTotalEquity !== null
-            ? suppliedTotalEquity
-            : isAllBrokersSelected
-                ? runtime.getLatestDashboardEquity(runtime.state.investmentProcessedTransactionsCache, runtime.state.investmentChartPointsCache)
-                : getInvestmentBrokerSummaryTotalEquity(selectedBrokerCode);
+        const resolvedTotalEquity = isAllBrokersSelected && totalEquity !== null
+            ? totalEquity
+            : undefined;
         const baseBrokerBenefitMetrics = isAllBrokersSelected && brokerBenefitMetrics
             ? brokerBenefitMetrics
             : runtime.getBrokerBenefitMetrics(scopedTransactions, mergedLatestPrices, resolvedTotalEquity);
@@ -518,6 +526,7 @@ function resetInvestmentDashboard() {
 
         runtime.state.selectedInvestmentStockTicker = '';
         runtime.state.investmentRawTransactionsCache = [];
+        runtime.state.investmentDailyChartValuation = null;
         runtime.state.investmentProcessedTransactionsCache = [];
         runtime.state.investmentReplaySnapshotsCache = [];
         runtime.state.investmentTickerSummariesCache = [];
@@ -972,6 +981,7 @@ async function fetchInvestmentData({ expectedStoreVersion = '', onProgress = nul
         let valuationStatus;
         try {
             valuationStatus = await runtime.renderTransactionTable(data.transactions || [], {
+                deferHistoryRender: true,
                 assertActive,
                 onLoadingStep: typeof onProgress === 'function' ? reportProgress : null,
             });

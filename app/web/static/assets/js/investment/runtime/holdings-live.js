@@ -1,7 +1,10 @@
 /**
  * Holdings live values and Stock-details panel rendering.
  *
- * Code version: v1.9.0
+ * Code version: v1.9.3
+ * - Changed: Index each loaded close history once and accept a quote batch's valuation.
+ * - Changed: Keep the pending settlement marker on Holdings cash during quote updates.
+ * - Fixed: Share the current valuation with Metrics and preserve unavailable cash.
  * - Added: Unrealized P&L and daily changes opt into shared spring digits.
  * - Added: Rewards category details refresh without closing their disclosure.
  * - Changed: Stock details shows compact total-equity allocation and personal chips.
@@ -22,6 +25,8 @@
  */
 
 export function createInvestmentHoldingsLiveRuntime(runtime) {
+    // Each dashboard load replaces the close history. Live prices are stored separately.
+    const closeIndexes = new WeakMap();
 function normalizeShareHoldingsMoneyText(value) {
         return String(value || '').replace(/([+-]?)\$\s*/g, '$1').trim();
     }
@@ -102,6 +107,17 @@ function renderHoldingsDualCurrencyValue(usdValue, localValue, currency, { value
                 <span class="investment-holdings-dual-currency-secondary">${runtime.escapeHtml(localDisplay)}</span>
             </span>
         `;
+    }
+
+function formatInvestmentHoldingsCash(value) {
+        if (!Number.isFinite(value)) return '-';
+        const snapshot = runtime.state.investmentProcessedTransactionsCache?.at(-1);
+        const pending = snapshot?.aggregate_pending_settlement_cash;
+        // The broker flag also covers open settlements that net to zero.
+        const hasPending = snapshot?.aggregate_current_cash_is_approximate === true
+            || (Number.isFinite(pending) && Math.abs(pending) >= 0.005);
+        const amount = runtime.formatInvestmentCurrentCash(value);
+        return hasPending ? `*${amount}` : amount;
     }
 
 function renderInvestmentLiveValue(field, value, {
@@ -439,10 +455,17 @@ function computeHoldingsCashEquivalents(summaries, aggregateCash) {
         return Number.isFinite(cashEquivalentMarketValue) ? cash + cashEquivalentMarketValue : null;
     }
 
+function getHoldingsClosePriceIndex() {
+        const closes = runtime.state.investmentTickerClosePricesCache;
+        if (!closes || typeof closes !== 'object') return {};
+        if (!closeIndexes.has(closes)) closeIndexes.set(closes, runtime.buildTickerPriceIndex(closes));
+        return closeIndexes.get(closes);
+    }
+
 function resolveInvestmentTickerReferenceClose(ticker) {
         const normalizedTicker = runtime.normalizeInvestmentTicker(ticker);
         if (!normalizedTicker) return null;
-        const tickerPriceIndex = runtime.buildTickerPriceIndex(runtime.state.investmentTickerClosePricesCache);
+        const tickerPriceIndex = getHoldingsClosePriceIndex();
         const latestLedgerDate = runtime.normalizeLedgerDate(
             runtime.state.investmentProcessedTransactionsCache[runtime.state.investmentProcessedTransactionsCache.length - 1]?.date
         );
@@ -474,7 +497,7 @@ function resolveInvestmentTickerPreviousClose(ticker, sessionDate) {
         const normalizedTicker = runtime.normalizeInvestmentTicker(ticker);
         const normalizedSessionDate = runtime.normalizeLedgerDate(sessionDate);
         if (!normalizedTicker || !normalizedSessionDate) return null;
-        const tickerPriceIndex = runtime.buildTickerPriceIndex(runtime.state.investmentTickerClosePricesCache);
+        const tickerPriceIndex = getHoldingsClosePriceIndex();
         const priceRecord = tickerPriceIndex[normalizedTicker];
         if (!priceRecord) return null;
         const priorDates = priceRecord.dates.filter((date) => date < normalizedSessionDate);
@@ -555,10 +578,11 @@ function getInvestmentHoldingsRealtimeState() {
             runtime.state.investmentRawTransactionsCache,
         );
         const latestSnapshot = runtime.state.investmentProcessedTransactionsCache[runtime.state.investmentProcessedTransactionsCache.length - 1];
-        const rawAggregateCash = Number(latestSnapshot?.aggregate_display_cash);
-        const aggregateCash = Number.isFinite(rawAggregateCash)
-            ? rawAggregateCash
-            : Number(latestSnapshot?.aggregate_running_cash ?? latestSnapshot?.running_cash);
+        const aggregateCash = runtime.getOptionalInvestmentNumber(
+            latestSnapshot?.aggregate_display_cash !== undefined
+                ? latestSnapshot.aggregate_display_cash
+                : (latestSnapshot?.aggregate_running_cash ?? latestSnapshot?.running_cash),
+        ) ?? NaN;
         const latestChartPoint = Array.isArray(runtime.state.investmentChartPointsCache) && runtime.state.investmentChartPointsCache.length
             ? runtime.state.investmentChartPointsCache[runtime.state.investmentChartPointsCache.length - 1]
             : null;
@@ -586,54 +610,9 @@ function getInvestmentHoldingsRealtimeState() {
                 runtime.state.investmentLatestPricesCache,
                 safeTotalEquity,
                 runtime.state.investmentTickerClosePricesCache,
-                {snapshotBrokerScope: 'all'},
+                {snapshotBrokerScope: 'all', valuationDate},
             ),
-        ).map((summary) => {
-            const nextSummary = { ...summary };
-            const livePrice = Number(runtime.state.investmentLatestPricesCache[nextSummary.ticker]);
-            if (Number.isFinite(livePrice) && livePrice > 0) {
-                nextSummary.lastPrice = livePrice;
-            }
-            if (!nextSummary.hasOpenPosition || !Number.isFinite(livePrice) || livePrice <= 0) {
-                return nextSummary;
-            }
-            const quoteCurrency = runtime.getTickerQuoteCurrency(nextSummary.ticker);
-            const marketValueLocal = Number(nextSummary.shares) * livePrice;
-            const unrealizedPnlLocal = runtime.isInvestmentUnrealizedPnlUnavailable(nextSummary)
-                || nextSummary.averagePrice === null
-                || !Number.isFinite(Number(nextSummary.averagePrice))
-                ? null
-                : (
-                    Number(nextSummary.shares) >= 0
-                        ? (livePrice - nextSummary.averagePrice) * Number(nextSummary.shares)
-                        : (nextSummary.averagePrice - livePrice) * Math.abs(Number(nextSummary.shares))
-                );
-            const marketValue = runtime.convertAmountToBaseCurrency(
-                marketValueLocal,
-                quoteCurrency,
-                valuationDate,
-                fxTimeline,
-                baseCurrency,
-            );
-            const unrealizedPnl = unrealizedPnlLocal === null
-                ? null
-                : runtime.convertAmountToBaseCurrency(
-                    unrealizedPnlLocal,
-                    quoteCurrency,
-                    valuationDate,
-                    fxTimeline,
-                    baseCurrency,
-                );
-            nextSummary.marketValue = marketValue;
-            nextSummary.unrealizedPnl = unrealizedPnl;
-            nextSummary.unrealizedPnlLocal = unrealizedPnlLocal;
-            nextSummary.positionWeight = Number.isFinite(safeTotalEquity)
-                && Number.isFinite(marketValue)
-                && Math.abs(safeTotalEquity) > runtime.INVESTMENT_LIVE_DIGIT_EPSILON
-                ? (marketValue / safeTotalEquity) * 100
-                : null;
-            return nextSummary;
-        });
+        );
         // A dated accrual is authoritative only on its own as-of date; it is
         // never cash and is not carried to a later valuation date.
         const interestAccrual = runtime.getInvestmentInterestAccrualOnDate(valuationDate, {
@@ -665,8 +644,7 @@ function getInvestmentHoldingsRealtimeState() {
         };
     }
 
-function syncInvestmentHoldingsRealtimeValues() {
-        const realtimeState = getInvestmentHoldingsRealtimeState();
+function syncInvestmentHoldingsRealtimeValues(realtimeState = getInvestmentHoldingsRealtimeState()) {
         if (!realtimeState) return;
         const {
             summaries,
@@ -840,7 +818,7 @@ function syncInvestmentHoldingsRealtimeValues() {
 
         runtime.updateInvestmentLiveValueNode(
             cashNode,
-            runtime.formatInvestmentCurrentCash(aggregateCash, cashIsApproximate),
+            formatInvestmentHoldingsCash(aggregateCash),
             aggregateCash,
         );
         runtime.updateInvestmentLiveValueNode(
@@ -1609,6 +1587,7 @@ function applyInvestmentUrlStateFromLocation({render = false} = {}) {
         formatHoldingsLocalCurrencyLine,
         shouldShowHoldingsLocalCurrencyLine,
         renderHoldingsDualCurrencyValue,
+        formatInvestmentHoldingsCash,
         renderInvestmentLiveValue,
         calculateHoldingsSummaryAllocation,
         getInvestmentHoldingsAllocationBadgeToneClass,

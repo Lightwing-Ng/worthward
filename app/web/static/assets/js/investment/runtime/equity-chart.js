@@ -1,7 +1,10 @@
 /**
  * Equity chart rendering and historical P&L state.
  *
- * Code version: v1.5.9
+ * Code version: v1.6.1
+ * - Changed: Share the current weighted Holdings replay with the realized P&L timeline.
+ * - Added: Resolve daily hover values from the existing account replay.
+ * - Fixed: Share current valuation dates and round chart totals after addition.
  * - Fixed: Realized P&L follows evidenced execution minutes in intraday hover.
  * - Fixed: Keeps finite live equity points within the daily value axis across markets.
  * - Fixed: Live equity markers share rendered point geometry and stay within the value axis.
@@ -25,14 +28,15 @@
  * - Added: Extracted from the Investment workspace composition root.
  */
 
+import {createInvestmentDailyPositions} from './daily-valuation.js?v=investment-daily-valuation-v1.0.0';
 import {
     isInvestmentRealizedPnlUnavailable,
     isInvestmentUnrealizedPnlUnavailable,
-} from '../data-utils.js?v=investment-data-utils-v1.127.5';
+} from '../data-utils.js?v=investment-data-utils-v1.128.0';
 import {
     createInvestmentEquityChartRealizedTimeline,
     getInvestmentChartAccountKey,
-} from './equity-chart-realized-timeline.js?v=investment-equity-chart-realized-timeline-v1.0.1';
+} from './equity-chart-realized-timeline.js?v=investment-equity-chart-realized-timeline-v1.0.2';
 
 import {
     getOrCreateInvestmentChartTooltip,
@@ -88,24 +92,29 @@ function updateDashboardWithEquity(
             ...(runtime.state.investmentLatestPricesCache && typeof runtime.state.investmentLatestPricesCache === 'object' ? runtime.state.investmentLatestPricesCache : {}),
         };
         const aggregateTransactions = runtime.getInvestmentAggregateOnlyTransactions(rawTransactions);
-        const rawAggregateDisplayCash = Number(last?.aggregate_display_cash);
-        const AGGREGATE_CASH = Number.isFinite(rawAggregateDisplayCash)
-            ? rawAggregateDisplayCash
-            : Number(last?.aggregate_running_cash ?? last?.running_cash);
+        const AGGREGATE_CASH = runtime.getOptionalInvestmentNumber(
+            last?.aggregate_display_cash !== undefined
+                ? last.aggregate_display_cash
+                : (last?.aggregate_running_cash ?? last?.running_cash),
+        ) ?? NaN;
+        const valuationDate = runtime.normalizeLedgerDate(chartPoints[chartPoints.length - 1]?.date)
+            || runtime.normalizeLedgerDate(last?.date);
         const chartTotalEquity = runtime.getLatestDashboardEquity(processed, chartPoints);
+        const dailyPositions = createInvestmentDailyPositions(runtime);
         const initialTickerSummaries = runtime.applyInvestmentAggregatePnlAvailability(
             runtime.buildTickerSummaries(
                 aggregateTransactions,
                 mergedLatestPrices,
                 chartTotalEquity,
                 tickerClosePrices,
-                {snapshotBrokerScope: 'all'},
+                {snapshotBrokerScope: 'all', valuationDate, dailyPositions, includeRealizedPnlTransactions: true},
             ),
         );
-        const valuationDate = runtime.normalizeLedgerDate(chartPoints[chartPoints.length - 1]?.date)
-            || runtime.normalizeLedgerDate(last?.date);
         const baseCurrency = runtime.getInvestmentBaseCurrency();
         const fxTimeline = runtime.buildInvestmentFxRateTimeline(aggregateTransactions, baseCurrency);
+        runtime.state.investmentDailyChartValuation = dailyPositions?.build(aggregateTransactions, fxTimeline);
+        runtime.state.investmentChartPnlMetricsByPoint = new WeakMap();
+        runtime.state.investmentChartPnlTickerPriceIndex = null;
         const interestAccrualBrokerCodes = new Set(
             aggregateTransactions
                 .map((txn) => runtime.normalizeInvestmentBroker(runtime.getTransactionBrokerCode(txn)))
@@ -149,7 +158,10 @@ function updateDashboardWithEquity(
             mergedLatestPrices,
             AGGREGATE_TOTAL_EQUITY,
             brokerBenefitMetrics,
-            { brokerCode: 'all', currentCash: AGGREGATE_CASH, includeRealizedPnlTransactions: true },
+            {
+                brokerCode: 'all', currentCash: AGGREGATE_CASH, valuationDate,
+                includeRealizedPnlTransactions: true, aggregateTickerSummaries: tickerSummaries,
+            },
         );
         refreshInvestmentChartPnlState(holdingsSummaryMetrics);
         if (runtime.state.investmentProcessedTransactionsCache !== processed) {
@@ -260,7 +272,7 @@ function buildInvestmentChartPnlMetrics(realizedValue, unrealizedValue) {
         return {
             realizedPnl,
             unrealizedPnl,
-            cumulativePnl: roundInvestmentChartCurrencyValue(realizedPnl + unrealizedPnl),
+            cumulativePnl: roundInvestmentChartCurrencyValue(Number(realizedValue) + Number(unrealizedValue)),
         };
     }
 
@@ -372,13 +384,18 @@ function getInvestmentChartPnlPointPrices(pointRecord) {
         return pointPrices;
     }
 
-function buildInvestmentHistoricalChartPnlMetrics(pointRecord) {
+function buildInvestmentHistoricalChartPnlMetrics(pointRecord, {indexedOnly = false} = {}) {
         const unavailableMetrics = {
             realizedPnl: null,
             unrealizedPnl: null,
             cumulativePnl: null,
         };
         if (!pointRecord || typeof pointRecord !== 'object') return unavailableMetrics;
+        const latestDate = runtime.normalizeLedgerDate(runtime.state.investmentChartPointsCache?.at(-1)?.date);
+        if (runtime.state.investmentChartPnlLatestDate !== latestDate) {
+            runtime.state.investmentChartPnlLatestDate = latestDate;
+            runtime.state.investmentChartPnlMetricsByPoint = new WeakMap();
+        }
         const cachedMetrics = runtime.state.investmentChartPnlMetricsByPoint.get(pointRecord);
         if (cachedMetrics) return cachedMetrics;
 
@@ -391,6 +408,17 @@ function buildInvestmentHistoricalChartPnlMetrics(pointRecord) {
             return unavailableMetrics;
         }
 
+        const daily = runtime.state.investmentDailyChartValuation?.(
+            pointRecord, pointDate, getInvestmentChartPnlPointPrices,
+        );
+        if (daily) {
+            const balance = getInvestmentChartTimelineRealizedPnl(pointDate);
+            const realized = balance === null ? null : balance + daily.extra;
+            const metrics = buildInvestmentChartPnlMetrics(realized, daily.unrealizedPnl);
+            runtime.state.investmentChartPnlMetricsByPoint.set(pointRecord, metrics);
+            return metrics;
+        }
+        if (indexedOnly) return null;
         const pointTransactions = getInvestmentChartPnlPointTransactions(pointRecord);
         const pointPrices = getInvestmentChartPnlPointPrices(pointRecord);
         const tickerSummaries = runtime.applyInvestmentAggregatePnlAvailability(
@@ -1430,7 +1458,7 @@ function renderEquityChartWithEquity(chartPoints) {
                     }
                     const cachedHistoricalPnl = useCurrentHoldingsPnl
                         ? null
-                        : runtime.state.investmentChartPnlMetricsByPoint.get(pointRecord);
+                        : buildInvestmentHistoricalChartPnlMetrics(pointRecord, {indexedOnly: true});
                     const pnlMetrics = useCurrentHoldingsPnl
                         ? resolveInvestmentChartPnlMetrics(pointRecord, {useCurrentHoldings: true})
                         : (cachedHistoricalPnl || buildInvestmentChartPnlMetrics(null, null));

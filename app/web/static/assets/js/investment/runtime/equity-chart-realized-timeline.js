@@ -1,10 +1,11 @@
 /**
  * Realized P&L attribution for daily and intraday equity chart points.
  *
- * Code version: v1.0.1
+ * Code version: v1.0.2
+ * - Fixed: Undated account balances enter the latest day after credited income.
  */
 
-import {isInvestmentRealizedPnlUnavailable} from '../data-utils.js?v=investment-data-utils-v1.127.5';
+import {isInvestmentRealizedPnlUnavailable} from '../data-utils.js?v=investment-data-utils-v1.128.0';
 
 export function getInvestmentChartAccountKey(ticker, account) {
     return JSON.stringify([ticker, account.broker, account.accountToken, account.currency]);
@@ -14,11 +15,9 @@ export function createInvestmentEquityChartRealizedTimeline(runtime) {
     function buildInvestmentChartRealizedPnlTimeline(tickerSummaries) {
         // Historical hover must agree with Holdings: every ticker contributes
         // exactly its Holdings realized P&L, split across the dates on which it
-        // was realized. Per-sale reconstruction dates are used as-is. An undated
-        // broker performance baseline, and any ticker-level remainder, is dated
-        // to the scope's last disposal on or before the baseline as-of date,
-        // the latest date by which that realized amount must have occurred. It
-        // is never dated to the performance artifact's own as-of date.
+        // was realized. Preserve per-sale dates and date a broker baseline
+        // only when its report supplies an as-of date. A disposal by itself
+        // cannot establish when an undated account balance was earned.
         if (!Array.isArray(tickerSummaries)) return null;
         const disposalDates = new Map();
         const addDisposalDate = (key, date) => {
@@ -54,14 +53,20 @@ export function createInvestmentEquityChartRealizedTimeline(runtime) {
                 const localPnl = Number(account?.realizedPnlLocal);
                 const basePnl = Number(account?.realizedPnl);
                 if (!Number.isFinite(localPnl) || !Number.isFinite(basePnl)) return null;
-                const localToBase = Math.abs(localPnl) > 1e-9 ? basePnl / localPnl : 1;
                 const intradayExchangeRate = account.realizedPnlBaseRate;
+                // Offsetting income and trading losses can net to zero while
+                // still requiring conversion at the individual posting dates.
+                const localToBase = Number.isFinite(intradayExchangeRate)
+                    ? intradayExchangeRate
+                    : (Math.abs(localPnl) > 1e-9 ? basePnl / localPnl : 1);
                 const byDateLocal = {...(account?.realizedPnlByDateLocal || {})};
                 const reconciliation = account?.reconciliation || {};
                 const baselineLocal = Number(reconciliation.baselineRealizedPnlLocal) || 0;
                 const performanceAsOf = runtime.normalizeLedgerDate(reconciliation.asOf?.performanceSnapshot);
-                if (!reconciliation.baselineDate && account?.source === 'broker_performance_snapshot' && Math.abs(baselineLocal) > 1e-9) {
-                    if (performanceAsOf && Number.isFinite(Number(byDateLocal[performanceAsOf]))) {
+                const latestOnly = reconciliation.timelineCoverage === 'latest_only'
+                    || (!performanceAsOf && account?.source === 'broker_performance_snapshot');
+                if (!latestOnly && !reconciliation.baselineDate && account?.source === 'broker_performance_snapshot' && Math.abs(baselineLocal) > 1e-9) {
+                    if (Number.isFinite(Number(byDateLocal[performanceAsOf]))) {
                         byDateLocal[performanceAsOf] = Number(byDateLocal[performanceAsOf]) - baselineLocal;
                     }
                     const broker = runtime.normalizeInvestmentBroker(account?.broker);
@@ -71,11 +76,13 @@ export function createInvestmentEquityChartRealizedTimeline(runtime) {
                         amount: baselineLocal * localToBase,
                     });
                 }
+                let datedPnl = 0;
                 Object.entries(byDateLocal).forEach(([date, value]) => {
                     const normalizedDate = runtime.normalizeLedgerDate(date);
                     const amountLocal = Number(value);
                     const amount = amountLocal * localToBase;
                     if (!normalizedDate || !Number.isFinite(amount)) return;
+                    datedPnl += amount;
                     const baselineOnDate = performanceAsOf && reconciliation.baselineDate === normalizedDate
                         ? baselineLocal : 0;
                     const transactions = account.realizedPnlTransactionsByDate?.[normalizedDate];
@@ -94,10 +101,16 @@ export function createInvestmentEquityChartRealizedTimeline(runtime) {
                         events.push({date: normalizedDate, amount});
                     }
                 });
+                // The account total already includes independently dated income.
+                // Keep the residual outside the ticker-level disposal fallback.
+                const residual = basePnl - datedPnl;
+                if (latestOnly && Math.abs(residual) > 1e-9) {
+                    events.push({date: '', amount: residual});
+                }
                 attributedPnl += basePnl;
             }
             const remainder = tickerRealizedPnl - attributedPnl;
-            if (Math.abs(remainder) > 0.005) {
+            if (Math.abs(remainder) > 1e-9) {
                 events.push({date: getLastDisposalDate(ticker), amount: remainder});
             }
         }

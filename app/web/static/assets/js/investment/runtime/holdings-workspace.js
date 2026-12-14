@@ -1,7 +1,9 @@
 /**
  * Holdings workspace rendering and navigation.
  *
- * Code version: v1.9.1
+ * Code version: v1.10.1
+ * - Changed: Show pending settlement on the single Cash amount.
+ * - Added: Disclose pending settlement and broker coverage in current cash.
  * - Fixed: Keep the clicked ticker row in view throughout expansion.
  * - Added: The expanded ticker toolbar can collapse its own detail row.
  * - Fixed: Keep the clicked ticker in place when another disclosure closes above it.
@@ -427,6 +429,8 @@ function renderHoldingsTable(
         const cashEquivalents = runtime.computeHoldingsCashEquivalents(summaries, AGGREGATE_CASH);
         const cashAllocation = runtime.calculateHoldingsSummaryAllocation(AGGREGATE_CASH, TOTAL_EQUITY);
         const cashEquivalentsAllocation = runtime.calculateHoldingsSummaryAllocation(cashEquivalents, TOTAL_EQUITY);
+        const cashTitle = [holdingsSummaryMetrics?.cashScope, '* indicates pending settlement.']
+            .filter(Boolean).join(' ');
         const cashClass = Number.isFinite(AGGREGATE_CASH) && AGGREGATE_CASH >= 0
             ? ' investment-holdings-value-positive'
             : ' investment-holdings-value-negative';
@@ -451,13 +455,11 @@ function renderHoldingsTable(
                         <span class="investment-holdings-summary-metrics">
                             <span class="investment-holdings-summary-metric-row">
                                 <span class="investment-holdings-summary-metric-values">
-                                    <span class="investment-holdings-summary-metric-label">Cash</span>
+                                    <span class="investment-holdings-summary-metric-label"
+                                          title="${runtime.escapeHtml(cashTitle)}">Cash</span>
                                     ${runtime.renderInvestmentLiveValue('summary_cash_balance', Number.isFinite(AGGREGATE_CASH) ? AGGREGATE_CASH : null, {
                                         className: `trade-metric-value investment-stock-details-metric-value investment-holdings-live-value${cashClass}`,
-                                        formatter: (nextValue) => runtime.formatInvestmentCurrentCash(
-                                            nextValue,
-                                            holdingsSummaryMetrics?.cashIsApproximate === true,
-                                        ),
+                                        formatter: runtime.formatInvestmentHoldingsCash,
                                         useSplitValue: true,
                                     })}
                                 </span>

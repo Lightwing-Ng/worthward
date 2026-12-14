@@ -1,7 +1,9 @@
 /**
  * HSBC history evidence normalization and immutable-identity helpers.
  *
- * Code version: v1.2.0
+ * Code version: v1.3.0
+ * - Fixed: A corroborating PDF digest cannot identify a pasted cash row.
+ *   Cash-field validation is available separately for statement reconciliation.
  * - Added: Signed cash rewards retain direct HSBC cash-balance evidence.
  * - Changed: A pasted USD Savings row may restate its producer order with a
  *   legacy `chronological` marker when its row and ledger sequence agree.
@@ -223,6 +225,20 @@ export function createHsbcHistoryEvidenceUtils(runtime, context) {
         );
     }
 
+    // Older merges left the corroborating PDF hash on a row numbered
+    // within a pasted page. That number has no meaning inside the PDF.
+    function hasOnlyHsbcCorroborationDigest(source) {
+        return [
+            'hsbc_multi_currency_cash_account_text',
+            'hsbc_usd_account_text',
+            'hsbc_usd_savings_csv',
+        ].includes(String(source.file_kind || '').trim().toLowerCase())
+            && !String(source.source_sequence_sha256 ?? '').trim()
+            && !String(source.source_file_sha256 ?? '').trim()
+            && !String(source.statement_pdf_source_row_number ?? '').trim()
+            && Boolean(String(source.statement_pdf_source_sha256 ?? '').trim());
+    }
+
     function getHsbcCashScopeDescriptor(txn, evidence = {}) {
         const source = txn?.source && typeof txn.source === 'object' ? txn.source : {};
         const brokerCode = normalizeBrokerCode(
@@ -273,7 +289,7 @@ export function createHsbcHistoryEvidenceUtils(runtime, context) {
             || evidence?.source_sequence_sha256
             || source.source_sequence_sha256
             || source.source_file_sha256
-            || source.statement_pdf_source_sha256
+            || (hasOnlyHsbcCorroborationDigest(source) ? '' : source.statement_pdf_source_sha256)
             || '',
         ).trim().toLowerCase();
         const rowNumber = parseHsbcPositiveSequenceNumber(
@@ -445,60 +461,64 @@ export function createHsbcHistoryEvidenceUtils(runtime, context) {
                     )
             )
         );
+        const hasValidCashFields = (
+            isHsbcCashEvidenceTransaction(txn)
+            && Boolean(descriptor.cashScopeKey)
+            && String(source.cash_balance_scope || '').trim().toLowerCase() === 'account'
+            && source.cash_balance_authoritative === expectedAuthoritativeFlag
+            && descriptor.rowNumber !== null
+            && descriptor.ledgerSequence !== null
+            && hasDirectSequenceIdentity
+            && hasConsistentTextValues(
+                [txn?.broker, source.broker],
+                normalizeBrokerCode,
+            )
+            && hasConsistentTextValues(
+                [txn?.account, source.account, source.account_number],
+                normalizeHsbcCashScopeToken,
+            )
+            && currencyCandidates.length > 0
+            && hasConsistentTextValues(
+                currencyCandidates,
+                normalizeCurrency,
+            )
+            && accountTypeCandidates.length > 0
+            && accountTypeCandidates.every((value) => (
+                value && value === accountTypeCandidates[0]
+            ))
+            && isHsbcCashFileKindAccountCompatible(
+                descriptor.sourceFileKind,
+                descriptor.currency,
+                descriptor.accountType,
+            )
+            && (!hasStatementRowAlias || (
+                statementRowNumber !== null
+                && statementRowNumber === descriptor.rowNumber
+            ))
+            && Boolean(normalizeHsbcEvidenceDate(txn?.date))
+            && amount.value !== null
+            && Math.abs(amount.value) > 1e-9
+            && amount.consistent
+            && hasCanonicalAmount
+            && hasExactHsbcDecimalAliases(amountAliases)
+            && typeAndSignAreValid
+            && balance.value !== null
+            && balance.consistent
+            && hasCanonicalBalance
+            && hasExactHsbcDecimalAliases(balanceAliases)
+        );
         return {
             amount: amount.value,
             balance: balance.value,
             descriptor,
+            hasValidCashFields,
             isConsistent: (
-                isHsbcCashEvidenceTransaction(txn)
-                && Boolean(descriptor.cashScopeKey)
-                && String(source.cash_balance_scope || '').trim().toLowerCase() === 'account'
-                && source.cash_balance_authoritative === expectedAuthoritativeFlag
-                && descriptor.rowNumber !== null
-                && descriptor.ledgerSequence !== null
-                && hasDirectSequenceIdentity
+                hasValidCashFields
                 && /^[0-9a-f]{64}$/.test(descriptor.sourceSequenceSha256)
-                && hasConsistentTextValues(
-                    [txn?.broker, source.broker],
-                    normalizeBrokerCode,
-                )
-                && hasConsistentTextValues(
-                    [txn?.account, source.account, source.account_number],
-                    normalizeHsbcCashScopeToken,
-                )
-                && currencyCandidates.length > 0
-                && hasConsistentTextValues(
-                    currencyCandidates,
-                    normalizeCurrency,
-                )
-                && accountTypeCandidates.length > 0
-                && accountTypeCandidates.every((value) => (
-                    value && value === accountTypeCandidates[0]
-                ))
-                && isHsbcCashFileKindAccountCompatible(
-                    descriptor.sourceFileKind,
-                    descriptor.currency,
-                    descriptor.accountType,
-                )
                 && shaCandidates.length > 0
                 && shaCandidates.every((value) => (
                     /^[0-9a-f]{64}$/.test(value) && value === shaCandidates[0]
                 ))
-                && (!hasStatementRowAlias || (
-                    statementRowNumber !== null
-                    && statementRowNumber === descriptor.rowNumber
-                ))
-                && Boolean(normalizeHsbcEvidenceDate(txn?.date))
-                && amount.value !== null
-                && Math.abs(amount.value) > 1e-9
-                && amount.consistent
-                && hasCanonicalAmount
-                && hasExactHsbcDecimalAliases(amountAliases)
-                && typeAndSignAreValid
-                && balance.value !== null
-                && balance.consistent
-                && hasCanonicalBalance
-                && hasExactHsbcDecimalAliases(balanceAliases)
             ),
         };
     }
@@ -506,6 +526,7 @@ export function createHsbcHistoryEvidenceUtils(runtime, context) {
     function getHsbcDirectCashPhysicalEvidenceIdentity(txn) {
         if (!isHsbcCashEvidenceTransaction(txn)) return '';
         const source = txn?.source && typeof txn.source === 'object' ? txn.source : {};
+        if (hasOnlyHsbcCorroborationDigest(source)) return '';
         return getHsbcStructuredPostingPhysicalEvidenceIdentity(source);
     }
 

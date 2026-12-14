@@ -1,6 +1,8 @@
 """Investment import domain: merge identity.
 
-Code version: v0.6.0
+Code version: v0.6.1
+- Fixed: Legacy pasted cash rows keep their own sequence fields even when
+  only the corroborating statement has an immutable digest.
 - Added: Preserve the HSBC NET cash-leg identity when both currencies verify an FX conversion.
 - Fixed: Same-order HSBC cash imports with an unconfirmed execution price retain
   an existing final cash-derived price without replacing new cash evidence.
@@ -46,6 +48,7 @@ import app.services.investment.importing.basics as _ii_basics
 import app.services.investment.importing.brokers.bochk as _ii_bochk  # noqa: F401
 import app.services.investment.importing.brokers.hsbc.cash as _ii_hsbc_cash  # noqa: F401
 
+from app.services.investment.importing.merge import hsbc_cash_evidence as _cash_evidence
 from app.services.investment.importing.merge.currency_balances import (
     HSBC_CURRENCY_ALIASES as HSBC_CURRENCY_ALIASES,
     _decimal_to_str as _decimal_to_str,
@@ -852,7 +855,16 @@ def _relocate_hsbc_statement_pdf_corroboration_digest(
     sequence_digest = _normalize_text(
         source.get("source_sequence_sha256") or source.get("source_file_sha256")
     ).lower()
-    if not sequence_digest or statement_digest == sequence_digest:
+    if (
+        statement_digest == sequence_digest
+        or not _is_hsbc_cash_account_record(record)
+        or not _is_missing_merge_value(source.get("statement_pdf_source_row_number"))
+    ):
+        return record
+    corroboration_digest = _normalize_text(
+        source.get("statement_pdf_corroboration_sha256")
+    ).lower()
+    if corroboration_digest and corroboration_digest != statement_digest:
         return record
     relocated = dict(source)
     relocated.pop("statement_pdf_source_sha256", None)
@@ -868,24 +880,12 @@ def _merge_hsbc_cash_account_records(
     incoming_is_pdf = _is_hsbc_statement_pdf_cash_record(incoming)
     if current_is_pdf == incoming_is_pdf:
         if current_is_pdf:
-            semantic_priorities = {
-                "deposit": 1,
-                "withdrawal": 1,
-                "credit_interest": 2,
-                "debit_interest": 2,
-                "dividend": 3,
-                "kol_reward": 3,
-                "cash_reward": 3,
-            }
-            current_priority = semantic_priorities.get(
-                _normalize_text(current.get("type")).lower(),
-                0,
+            preferred = (
+                current
+                if _cash_evidence.statement_priority(current)
+                > _cash_evidence.statement_priority(incoming)
+                else incoming
             )
-            incoming_priority = semantic_priorities.get(
-                _normalize_text(incoming.get("type")).lower(),
-                0,
-            )
-            preferred = current if current_priority > incoming_priority else incoming
             supplemental = incoming if preferred is current else current
             merged = _merge_transaction_records_default(supplemental, preferred)
             merged["description"] = preferred.get("description")
@@ -894,8 +894,14 @@ def _merge_hsbc_cash_account_records(
                 current,
                 incoming,
             )
+        current = _relocate_hsbc_statement_pdf_corroboration_digest(current)
+        incoming = _relocate_hsbc_statement_pdf_corroboration_digest(incoming)
+        merged = _merge_transaction_records_default(current, incoming)
+        _cash_evidence.preserve_reimport_sequence(
+            merged["source"], current["source"], incoming["source"]
+        )
         return _preserve_hsbc_dividend_attribution_on_cash_merge(
-            _merge_transaction_records_default(current, incoming),
+            merged,
             current,
             incoming,
         )
@@ -919,24 +925,7 @@ def _merge_hsbc_cash_account_records(
         **merged_source,
         **preferred_source,
     }
-    if _normalize_text(supplemental_source.get("source_format")) == "statement_pdf":
-        source["statement_pdf_source_filename"] = supplemental_source.get(
-            "source_filename"
-        )
-        source["statement_pdf_source_sha256"] = supplemental_source.get(
-            "source_file_sha256"
-        )
-        source["statement_pdf_statement_period"] = supplemental_source.get(
-            "statement_period"
-        )
-        source["statement_pdf_balance_after_raw"] = supplemental_source.get(
-            "balance_after_raw"
-        )
-        source.pop("source_format", None)
-        source.pop("source_filename", None)
-        source.pop("statement_period", None)
-        if not _normalize_text(preferred_source.get("source_file_sha256")):
-            source.pop("source_file_sha256", None)
+    _cash_evidence.add_statement_corroboration(source, preferred_source, supplemental_source)
     merged["source"] = source
     merged["description"] = preferred.get("description")
     return _preserve_hsbc_dividend_attribution_on_cash_merge(

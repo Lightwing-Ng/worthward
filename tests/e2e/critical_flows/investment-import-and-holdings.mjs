@@ -1,4 +1,4 @@
-/* Code version: v1.3.13 */
+/* Code version: v1.3.14 */
 import {
     expect,
     test,
@@ -1579,7 +1579,7 @@ test('hides live Holdings change badges while the ticker market is closed', asyn
     await expect(summaryBadge.locator('..')).toBeHidden();
 });
 
-test('keeps converted broker rewards as a compact final Holdings row and includes them in realized P&L', async ({page}) => {
+async function mockBrokerRewards(page, fxRateHistoryByCurrency) {
     const passiveHoldings = Array.from({length: 12}, (_, index) => ({
         ledger_no: index + 6,
         broker: 'ibkr',
@@ -1592,6 +1592,8 @@ test('keeps converted broker rewards as a compact final Holdings row and include
         amount: -1,
     }));
     await mockInvestmentReadApis(page, {
+        brokers: ['ibkr', 'longbridge_sg', 'tigertrade'],
+        fxRateHistoryByCurrency,
         transactions: [
             {
                 ledger_no: 1,
@@ -1622,7 +1624,7 @@ test('keeps converted broker rewards as a compact final Holdings row and include
                 type: 'forex_trade_component',
                 ticker: 'USD.HKD',
                 currency: 'USD',
-                price: 7.8,
+                price: 8,
                 amount: 10,
             },
             {
@@ -1651,6 +1653,13 @@ test('keeps converted broker rewards as a compact final Holdings row and include
                 {date: '2026-07-02', close: 110},
             ],
         },
+    });
+}
+
+test('keeps converted broker rewards as a compact final Holdings row and includes them in realized P&L', async ({page}) => {
+    // Longbridge uses the market rate. The same-day IBKR execution belongs to another account.
+    await mockBrokerRewards(page, {
+        HKD: {dates: ['2026-07-02'], values: {'2026-07-02': 7.8}},
     });
     await page.goto('/trade/investment');
     await page.locator('label[for="investment_view_holdings"]').click();
@@ -1701,4 +1710,21 @@ test('keeps converted broker rewards as a compact final Holdings row and include
         '#investment_metrics_panel:not([hidden]) .trade-metric-card',
     ).filter({has: page.getByText('Realized P&L', {exact: true})});
     await expect(realizedMetric).toContainText('25.00');
+});
+
+test('broker rewards exclude unrelated executions and future market rates', async ({page}) => {
+    await mockBrokerRewards(page, {
+        HKD: {dates: ['2026-07-04'], values: {'2026-07-04': 7.8}},
+    });
+    await page.goto('/trade/investment?view=holdings');
+    const panel = page.locator('#investment_holdings_panel:not([hidden])');
+    await expect(panel.locator('.investment-holdings-table-scroll [data-investment-rewards-value]'))
+        .toHaveText('Unavailable');
+    // QQQ has a verified gain, but the total is incomplete without the HKD reward.
+    const realized = panel.locator('[data-investment-live-field="summary_realized_pnl"]');
+    await expect(realized).toHaveText('Partial · total unavailable');
+    await expect(realized).not.toHaveAttribute('data-investment-live-number', /./);
+    await page.locator('label[for="investment_view_metrics"]').click();
+    await expect(page.locator('#investment_metrics_panel [data-metric-key="realized-pnl"] .trade-metric-value'))
+        .toHaveText('Partial · total unavailable');
 });

@@ -1,4 +1,4 @@
-/* Code version: v1.0.5 */
+/* Code version: v1.0.6 */
 import {
     expect,
     test,
@@ -547,8 +547,7 @@ test('keeps the HSBC pending-settlement marker separate from FX conversion', asy
     const totalEquity = page.locator(
         '#investment_holdings_panel [data-investment-live-field="summary_total_equity"]',
     );
-    // The pending marker belongs to the order reference, not the cash total (22 Sep 2026).
-    await expect(cash).toHaveAttribute('data-investment-live-display', '24,350.22');
+    await expect(cash).toHaveAttribute('data-investment-live-display', '*24,350.22');
     expect(Number(await cash.getAttribute('data-investment-live-number'))).toBeCloseTo(
         23_387.94 + (89.24 / 7.842899799346924) + 950.49 + 0.41,
         8,

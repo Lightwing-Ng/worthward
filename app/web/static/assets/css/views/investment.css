@@ -1,4 +1,4 @@
-/* Code version: v1.90.1 */
+/* Code version: v1.90.2 */
 
 :root {
     --investment-broker-filter-chevron-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1.41 1.59 6 6.17l4.59-4.58L12 3l-6 5-6-5z'/%3E%3C/svg%3E");
@@ -2216,6 +2216,8 @@
 }
 
 #investment_holdings_panel {
+    /* Only the inner table scrolls. Keep hover from animating inherited colors on every cell. */
+    scrollbar-color: transparent transparent;
     --investment-holdings-summary-frosted-background: var(--scrollable-data-table-summary-background);
     --investment-holdings-summary-frosted-border: var(--scrollable-data-table-summary-border);
     --investment-holdings-summary-frosted-shadow: var(--scrollable-data-table-summary-shadow);

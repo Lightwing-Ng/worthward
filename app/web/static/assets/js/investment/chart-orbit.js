@@ -1,14 +1,15 @@
 /**
  * Investment chart and donut orbit helpers.
  *
- * Code version: v1.40.0
+ * Code version: v1.40.1
+ * - Fixed: Staggered logo animations settle independently and retain unchanged image sources.
  * - Added: Donut orbit logos can render token-backed identities with theme-controlled mask colors.
  * - Changed: Orbit geometry now follows the rendered donut diameter so responsive CSS sizes keep satellites on the real track.
  * - Changed: Orbit writes use compositor-friendly transform variables and the shared Motion Core scheduler.
  * - Added: Exported module version metadata so the investment entry module can expose loaded helper versions for cache diagnostics.
  */
 
-export const INVESTMENT_CHART_ORBIT_MODULE_VERSION = 'v1.40.0';
+export const INVESTMENT_CHART_ORBIT_MODULE_VERSION = 'v1.40.1';
 
 const investmentDonutOrbitLayerState = new WeakMap();
 
@@ -156,19 +157,21 @@ function scheduleInvestmentDonutOrbitLayerAnimation(logoLayer) {
     if (!(logoLayer instanceof HTMLElement)) return;
     const layerState = ensureInvestmentDonutOrbitLayerState(logoLayer);
     if (layerState.animationCancel || layerState.animationFrame) return;
+    if (![...layerState.logos.values()].some((entry) => entry.animationStartTime !== null)) return;
     const step = (now, reduced = false) => {
         const orbitMetrics = layerState.orbitMetrics
             || getPortfolioDonutOrbitMetrics(logoLayer.closest('.portfolio-donut-orbit'));
         if (orbitMetrics) layerState.orbitMetrics = orbitMetrics;
         let hasActiveAnimation = false;
         layerState.logos.forEach((entry) => {
+            // Another logo can still be moving after this one has settled.
+            if (entry.animationStartTime === null) return;
             const logoElement = entry.element;
             if (!(logoElement instanceof HTMLElement) || !logoElement.isConnected || !orbitMetrics) return;
-            const animationStartTime = Number.isFinite(entry.animationStartTime) ? entry.animationStartTime : now;
             const duration = Math.max(1, Number(entry.duration) || 1);
             const progress = reduced || window.WorthwardMotion?.isReducedMotion?.()
                 ? 1
-                : Math.max(0, Math.min(1, (now - animationStartTime) / duration));
+                : Math.max(0, Math.min(1, (now - entry.animationStartTime) / duration));
             const easedProgress = springProgress(progress);
             const currentAngle = entry.startAngle + (entry.deltaAngle * easedProgress);
             const currentRadiusScale = entry.startRadiusScale + ((entry.targetRadiusScale - entry.startRadiusScale) * easedProgress);
@@ -190,7 +193,7 @@ function scheduleInvestmentDonutOrbitLayerAnimation(logoLayer) {
                 entry.targetRadiusScale = currentRadiusScale;
                 entry.startOpacity = currentOpacity;
                 entry.targetOpacity = currentOpacity;
-                entry.animationStartTime = now;
+                entry.animationStartTime = null;
                 if (entry.isExiting) {
                     logoElement.remove();
                     layerState.logos.delete(entry.ticker);
@@ -219,12 +222,14 @@ export function syncInvestmentDonutOrbitLogos(logoLayer, logoItems) {
     const orbitMetrics = getPortfolioDonutOrbitMetrics(orbitElement);
     if (!orbitMetrics) return;
     const layerState = ensureInvestmentDonutOrbitLayerState(logoLayer);
+    const radiusChanged = layerState.orbitMetrics?.orbitRadius !== orbitMetrics.orbitRadius;
     layerState.orbitMetrics = orbitMetrics;
     const existingLogos = new Map(
         Array.from(logoLayer.querySelectorAll('.portfolio-donut-logo')).map((logo) => [logo.dataset.ticker || '', logo])
     );
     const nextTickers = new Set();
     const resolvedAngles = resolveInvestmentDonutOrbitAngles(logoItems, orbitMetrics);
+    const now = performance.now();
 
     logoItems.forEach((item, index) => {
         const ticker = item.ticker;
@@ -250,7 +255,7 @@ export function syncInvestmentDonutOrbitLogos(logoLayer, logoItems) {
             logoLayer.appendChild(logo);
             renderInvestmentDonutOrbitLogoPosition(logo, targetAngle, orbitMetrics, 1.85, 0);
         } else {
-            if (logo instanceof HTMLImageElement && logo.src !== item.logoUrl) logo.src = item.logoUrl;
+            if (logo instanceof HTMLImageElement && logo.getAttribute('src') !== item.logoUrl) logo.src = item.logoUrl;
             logo.classList.add('is-orbit-animated');
             logo.dataset.styleTokenDonutAngle = targetAngle.toFixed(2);
         }
@@ -269,7 +274,7 @@ export function syncInvestmentDonutOrbitLogos(logoLayer, logoItems) {
                 targetRadiusScale: 1,
                 startOpacity: 0,
                 targetOpacity: 1,
-                animationStartTime: performance.now(),
+                animationStartTime: now,
                 duration: getMotionDuration('spatial', 560),
                 isExiting: false,
             };
@@ -277,22 +282,24 @@ export function syncInvestmentDonutOrbitLogos(logoLayer, logoItems) {
         } else {
             entry.element = logo;
             entry.ticker = ticker;
-            const angleDelta = getShortestOrbitAngleDelta(entry.currentAngle, targetAngle);
+            const previousTarget = entry.startAngle + entry.deltaAngle;
             const shouldRetarget = logoWasReplaced
                 || entry.isExiting
-                || Math.abs(angleDelta) > 0.05
+                || Math.abs(getShortestOrbitAngleDelta(previousTarget, targetAngle)) > 0.05
                 || Math.abs((entry.targetRadiusScale ?? 1) - 1) > 1e-3
                 || Math.abs((entry.targetOpacity ?? 1) - 1) > 1e-3;
             entry.isExiting = false;
             if (shouldRetarget) {
                 entry.startAngle = entry.currentAngle;
-                entry.deltaAngle = angleDelta;
+                entry.deltaAngle = getShortestOrbitAngleDelta(entry.currentAngle, targetAngle);
                 entry.startRadiusScale = entry.currentRadiusScale;
                 entry.targetRadiusScale = 1;
                 entry.startOpacity = entry.currentOpacity;
                 entry.targetOpacity = 1;
-                entry.animationStartTime = performance.now();
+                entry.animationStartTime = now;
                 entry.duration = getMotionDuration('spatial', 560);
+            } else if (radiusChanged && entry.animationStartTime === null) {
+                renderInvestmentDonutOrbitLogoPosition(logo, entry.currentAngle, orbitMetrics);
             }
         }
 
@@ -306,6 +313,7 @@ export function syncInvestmentDonutOrbitLogos(logoLayer, logoItems) {
     existingLogos.forEach((logo, ticker) => {
         if (nextTickers.has(ticker)) return;
         const entry = layerState.logos.get(ticker);
+        if (entry?.isExiting) return;
         logo.classList.add('is-exiting');
         if (!entry) {
             window.setTimeout(() => {
@@ -320,7 +328,7 @@ export function syncInvestmentDonutOrbitLogos(logoLayer, logoItems) {
         entry.targetRadiusScale = 1.18;
         entry.startOpacity = entry.currentOpacity;
         entry.targetOpacity = 0;
-        entry.animationStartTime = performance.now();
+        entry.animationStartTime = now;
         entry.duration = getMotionDuration('fast', 160);
     });
 

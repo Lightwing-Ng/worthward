@@ -1,7 +1,8 @@
 /**
  * Realtime session, quote, and chart synchronization.
  *
- * Code version: v1.4.4
+ * Code version: v1.4.5
+ * - Changed: Value the table and chart from the same quote batch.
  * - Fixed: US overnight quotes expire without changing the Holdings price baseline.
  * - Fixed: Transfer binding refreshes replace and clear carried lot allocations.
  * - Fixed: Daily equity retains closing observations and uses one eligible extended-hours endpoint.
@@ -777,7 +778,7 @@ function buildInvestmentRealtimeTimestamp(quotes = []) {
         return `${year}-${month}-${day} ${hours}:${minutes}`;
     }
 
-function buildInvestmentRealtimeChartPoints(quotes = []) {
+function buildInvestmentRealtimeChartPoints(quotes = [], batchState) {
         const baseChartPoints = Array.isArray(runtime.state.investmentBaseChartPointsCache)
             ? runtime.state.investmentBaseChartPointsCache.filter((point) => point?.is_realtime !== true)
             : [];
@@ -852,7 +853,9 @@ function buildInvestmentRealtimeChartPoints(quotes = []) {
         const aggregateDisplayCash = Number.isFinite(rawAggregateDisplayCash)
             ? rawAggregateDisplayCash
             : aggregateRunningCash + aggregatePendingSettlementCash;
-        const holdingsRealtimeState = runtime.getInvestmentHoldingsRealtimeState();
+        const holdingsRealtimeState = batchState === undefined
+            ? runtime.getInvestmentHoldingsRealtimeState()
+            : batchState;
         const realtimeHoldingsMarketValues = {};
         const realtimeHoldingsQuotePrices = { ...holdingsQuotePrices };
         (holdingsRealtimeState?.summaries || []).forEach((summary) => {
@@ -949,8 +952,9 @@ function applyInvestmentRealtimeQuotes(quotes = []) {
         rememberInvestmentRealtimeQuotes(holdingsQuotes);
         runtime.syncInvestmentStockDetailsLivePulse();
         applyInvestmentSessionRealtimePrices(runtime.state.investmentLatestPricesCache, liveSessionQuotes);
-        runtime.syncInvestmentHoldingsRealtimeValues();
-        const liveChartPoints = buildInvestmentRealtimeChartPoints(liveSessionQuotes);
+        const batchState = runtime.getInvestmentHoldingsRealtimeState();
+        runtime.syncInvestmentHoldingsRealtimeValues(batchState);
+        const liveChartPoints = buildInvestmentRealtimeChartPoints(liveSessionQuotes, batchState);
         if (!liveChartPoints.length) return;
         const latestRealtimePoint = [...liveChartPoints]
             .reverse()

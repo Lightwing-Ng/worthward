@@ -1,4 +1,4 @@
-/* Code version: v1.4.3 */
+/* Code version: v1.4.4 */
 import {
     expect,
     test,
@@ -1838,5 +1838,5 @@ test('keeps HSBC unsettled buy history sequential while current cash stays curre
     const currentCash = page.locator(
         '#investment_holdings_panel [data-investment-live-field="summary_cash_balance"]',
     );
-    await expect(currentCash).toHaveAttribute('data-investment-live-display', '22,474.51');
+    await expect(currentCash).toHaveAttribute('data-investment-live-display', '*22,474.51');
 });
