@@ -1,7 +1,8 @@
 /**
  * Dated native-currency cash anchors and pending HSBC history cash.
  *
- * Code version: v1.2.0
+ * Code version: v1.3.0
+ * - Added: Project broker cash independently of unavailable security valuations.
  * - Added: Settlement accrual retirement and continuous cash evidence helpers.
  * - Added: Projects a pending row from its native USD boundary and dated
  *   foreign balances while retaining the caller's cloning and FX semantics.
@@ -9,6 +10,33 @@
  *   its currency, so a correction computed on the replay balance is never
  *   added to cash that the dated snapshot has already replaced.
  */
+
+export function roundInvestmentHistoryCash(value) {
+    const numericValue = Number(value);
+    return Number.isFinite(numericValue) ? Number(numericValue.toFixed(2)) : null;
+}
+
+export function projectBrokerHistoryCash(txn, cash) {
+    // Only older payloads without a broker field may use the legacy market value.
+    const market = txn.broker_market_value !== undefined ? txn.broker_market_value : txn.market_value;
+    txn.history_broker_cash = cash;
+    txn.history_broker_equity = Number.isFinite(cash) && market != null && market !== ''
+        && Number.isFinite(Number(market)) ? cash + Number(market) : null;
+}
+
+export function applyCurrentBrokerHistoryBoundary(transactions, runtime) {
+    const latestByBroker = new Map();
+    for (const txn of Array.isArray(transactions) ? transactions : []) {
+        const code = runtime.normalizeInvestmentBroker(runtime.getTransactionBrokerCode(txn));
+        if (code) latestByBroker.set(code, txn);
+    }
+    for (const txn of latestByBroker.values()) {
+        if (txn.broker_cash_balance_source !== 'authoritative_current_cash_snapshot') continue;
+        const cash = txn.broker_display_cash;
+        if (cash == null || cash === '' || !Number.isFinite(Number(cash))) continue;
+        projectBrokerHistoryCash(txn, Number(cash));
+    }
+}
 
 export const HSBC_DATED_CASH_ANCHOR_CONFLICT_REASON = (
     'A dated HSBC cash balance predates a settlement posting in the same currency. '

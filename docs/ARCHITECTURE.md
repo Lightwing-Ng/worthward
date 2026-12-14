@@ -1,6 +1,6 @@
 # Architecture guide
 
-Documentation version: `v1.150.12`
+Documentation version: `v1.152.0`
 
 ## Canonical SQLite persistence
 
@@ -921,7 +921,29 @@ The fixed Holdings summary keeps the cumulative account result separate from
 the daily P&L badges shown on other Holdings surfaces:
 
 - `Cumulative P&L` is cumulative realized P&L plus current cumulative
-  unrealized P&L.
+  unrealized P&L. The chart and table sum full-precision amounts before
+  rounding their totals for display.
+- Current Holdings and Metrics value the same snapshot quantities using one
+  quote per canonical ticker and the same valuation date. Eligible live marks
+  take precedence. A daily close covering the boundary or latest completed
+  session takes precedence over a statement price. A newer dated statement
+  mark can supply a missing or stale close. Conflicting same-date statement
+  marks cannot win by insertion order. Historical rows require a price
+  eligible on that row's date.
+- Current market values and unrealized results share market FX across broker
+  views. Realized conversions use the posting account's own eligible rates
+  and shared market history. A different account's execution cannot change
+  the attribution. Historical cash replay retains its dated ledger rates.
+- Multiple income and security account types can reference the same position
+  reconstruction. Count each reconstructed position basis once, keeping each
+  income amount separate. A verified cumulative result without a verified
+  timeline retains `latest_only` coverage. Its undated remainder participates
+  in the arithmetic check and stays outside the daily map.
+- When signed pending settlement is material at display precision, Holdings
+  shows its settled and pending components under Cash. The Cash tooltip
+  identifies which broker snapshots contribute to the current aggregate.
+  Equity includes that displayed cash once and adds eligible interest accrual
+  only on the reported date.
 - Daily realized and unrealized P&L remain available beneath their respective
   values where those badges are rendered.
 - Holdings rows may be rendered in fixed and scrollable DOM layers; realtime
@@ -1729,6 +1751,13 @@ second broker balance ledger. Its accounting boundaries are explicit:
   corroborates a CSV or pasted-text cash row, the merge keeps the PDF filename,
   period, and balance fields but records the PDF digest as
   `statement_pdf_corroboration_sha256`, outside the alias set.
+- A legacy paste or CSV row with only a PDF digest and no PDF row identity
+  cannot pair its local row number with that digest. A non-USD HSBC statement
+  can establish a daily close when the artifact, period, account, currency,
+  signed amounts, and running balances support a connected chain with a
+  unique endpoint. A cycle requires a verified prior close. Ambiguous or
+  conflicting evidence leaves the independent direct-boundary rules in force.
+  USD Savings retains its separate securities settlement rules.
 - A pasted HSBC page numbers its rows in ascending ledger order, so a direct
   cash row's `row_number` equals its `ledger_sequence`. A legacy pasted USD
   Savings row (`hsbc_usd_account_text`) may also carry the CSV
@@ -1838,6 +1867,15 @@ assert both historical continuity and current-endpoint equality.
 
 ## Overview Tooltip P&L contract
 
+Daily chart points reuse a history of posting-day shares and cost by lot scope.
+The Holdings replay captures each state before current broker snapshots replace
+any values. A lookup combines the open scopes, values them at the point's prices
+and exchange rates, and adds the dated cash component to the realized timeline.
+A partial replay order, a later split hint, an out-of-order fill, or a backdated
+statement rate can invalidate a prefix. Those points and intraday observations
+use the original as-of replay. Missing evidence still makes the affected
+component unavailable.
+
 Overview Tooltip P&L is not Equity less funding flows.
 
 - Realized P&L follows the Holdings attribution. The Holdings ticker summaries
@@ -1851,15 +1889,14 @@ Overview Tooltip P&L is not Equity less funding flows.
   `transfer_out` on or before the baseline's performance as-of date, the
   latest date by which that realized amount must have occurred. It is never
   dated to the performance artifact's own as-of date. A ticker-level remainder
-  uses the ticker's last disposal; with no disposal it enters only the latest
-  chart date.
+  uses the ticker's last disposal when available. An account balance with
+  no as-of date contributes only its unattributed remainder at the latest
+  daily point, even if the account has a sale.
 - Unrealized P&L remains a point-in-time tax-lot replay using ledger entries
   effective at that point and its observed historical close; incomplete basis
-  or valuation evidence is unavailable rather than fabricated. Its replay basis
-  is not yet rolled back from the Holdings lot state, so it can differ from
-  Holdings methodology on dates where it is available.
+  or valuation evidence leaves that component unavailable.
 - The one live endpoint reuses the current Holdings summary for all three
-  values. Cumulative P&L is always realized plus unrealized as displayed.
+  values. Cumulative P&L is rounded after adding the unrounded components.
 
 ## High-precision Overview intraday equity valuation contract
 

@@ -1,7 +1,8 @@
 /**
  * Holdings live values and Stock-details panel rendering.
  *
- * Code version: v1.9.0
+ * Code version: v1.9.1
+ * - Fixed: Share the current valuation with Metrics and preserve unavailable cash.
  * - Added: Unrealized P&L and daily changes opt into shared spring digits.
  * - Added: Rewards category details refresh without closing their disclosure.
  * - Changed: Stock details shows compact total-equity allocation and personal chips.
@@ -555,10 +556,11 @@ function getInvestmentHoldingsRealtimeState() {
             runtime.state.investmentRawTransactionsCache,
         );
         const latestSnapshot = runtime.state.investmentProcessedTransactionsCache[runtime.state.investmentProcessedTransactionsCache.length - 1];
-        const rawAggregateCash = Number(latestSnapshot?.aggregate_display_cash);
-        const aggregateCash = Number.isFinite(rawAggregateCash)
-            ? rawAggregateCash
-            : Number(latestSnapshot?.aggregate_running_cash ?? latestSnapshot?.running_cash);
+        const aggregateCash = runtime.getOptionalInvestmentNumber(
+            latestSnapshot?.aggregate_display_cash !== undefined
+                ? latestSnapshot.aggregate_display_cash
+                : (latestSnapshot?.aggregate_running_cash ?? latestSnapshot?.running_cash),
+        ) ?? NaN;
         const latestChartPoint = Array.isArray(runtime.state.investmentChartPointsCache) && runtime.state.investmentChartPointsCache.length
             ? runtime.state.investmentChartPointsCache[runtime.state.investmentChartPointsCache.length - 1]
             : null;
@@ -586,54 +588,9 @@ function getInvestmentHoldingsRealtimeState() {
                 runtime.state.investmentLatestPricesCache,
                 safeTotalEquity,
                 runtime.state.investmentTickerClosePricesCache,
-                {snapshotBrokerScope: 'all'},
+                {snapshotBrokerScope: 'all', valuationDate},
             ),
-        ).map((summary) => {
-            const nextSummary = { ...summary };
-            const livePrice = Number(runtime.state.investmentLatestPricesCache[nextSummary.ticker]);
-            if (Number.isFinite(livePrice) && livePrice > 0) {
-                nextSummary.lastPrice = livePrice;
-            }
-            if (!nextSummary.hasOpenPosition || !Number.isFinite(livePrice) || livePrice <= 0) {
-                return nextSummary;
-            }
-            const quoteCurrency = runtime.getTickerQuoteCurrency(nextSummary.ticker);
-            const marketValueLocal = Number(nextSummary.shares) * livePrice;
-            const unrealizedPnlLocal = runtime.isInvestmentUnrealizedPnlUnavailable(nextSummary)
-                || nextSummary.averagePrice === null
-                || !Number.isFinite(Number(nextSummary.averagePrice))
-                ? null
-                : (
-                    Number(nextSummary.shares) >= 0
-                        ? (livePrice - nextSummary.averagePrice) * Number(nextSummary.shares)
-                        : (nextSummary.averagePrice - livePrice) * Math.abs(Number(nextSummary.shares))
-                );
-            const marketValue = runtime.convertAmountToBaseCurrency(
-                marketValueLocal,
-                quoteCurrency,
-                valuationDate,
-                fxTimeline,
-                baseCurrency,
-            );
-            const unrealizedPnl = unrealizedPnlLocal === null
-                ? null
-                : runtime.convertAmountToBaseCurrency(
-                    unrealizedPnlLocal,
-                    quoteCurrency,
-                    valuationDate,
-                    fxTimeline,
-                    baseCurrency,
-                );
-            nextSummary.marketValue = marketValue;
-            nextSummary.unrealizedPnl = unrealizedPnl;
-            nextSummary.unrealizedPnlLocal = unrealizedPnlLocal;
-            nextSummary.positionWeight = Number.isFinite(safeTotalEquity)
-                && Number.isFinite(marketValue)
-                && Math.abs(safeTotalEquity) > runtime.INVESTMENT_LIVE_DIGIT_EPSILON
-                ? (marketValue / safeTotalEquity) * 100
-                : null;
-            return nextSummary;
-        });
+        );
         // A dated accrual is authoritative only on its own as-of date; it is
         // never cash and is not carried to a later valuation date.
         const interestAccrual = runtime.getInvestmentInterestAccrualOnDate(valuationDate, {

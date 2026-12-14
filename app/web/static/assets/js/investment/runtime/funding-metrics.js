@@ -1,7 +1,10 @@
 /**
  * Funding and broker-benefit metric calculations.
  *
- * Code version: v1.7.5
+ * Code version: v1.8.0
+ * - Added: Index daily cash, fees, and rewards once per historical chart replay.
+ * - Fixed: Realized cash events use their own account's FX evidence in every broker view.
+ * - Fixed: Current broker metrics use one valuation for market value and equity.
  * - Fixed: Overview aligns date-only realized rewards with intraday valuation.
  * - Added: Overview can request transaction-level realized amounts with Holdings metrics.
  * - Fixed: Uses the current Investment data-utils cache version.
@@ -24,7 +27,7 @@
 import {
     isInvestmentRealizedPnlUnavailable,
     isInvestmentUnrealizedPnlUnavailable,
-} from '../data-utils.js?v=investment-data-utils-v1.127.5';
+} from '../data-utils.js?v=investment-data-utils-v1.128.0';
 
 const BROKER_REWARD_LABELS = {
     coupons: 'Coupons',
@@ -144,6 +147,7 @@ function getInvestmentMetricBaseAmount(amount, txn, fxTimeline, baseCurrency) {
             runtime.normalizeLedgerDate(txn?.date),
             fxTimeline,
             baseCurrency,
+            txn,
         );
     }
 
@@ -165,6 +169,114 @@ function classifyInvestmentRealizedCashFlow(txn) {
         return '';
     }
 
+function accumulateHistoricalCash(totals, txn, fxTimeline, baseCurrency, pnlUnavailableTickers) {
+        const benefitType = classifyBrokerBenefitTransaction(txn);
+        if (benefitType) {
+            const signedAmount = runtime.getTransactionAmount(txn);
+            const amount = benefitType.startsWith('debit_card_cashback_') || benefitType === 'cash_reward_signed'
+                ? signedAmount : Math.abs(signedAmount);
+            if (Math.abs(amount) > 1e-9) {
+                const currency = runtime.formatTransactionCurrency(txn) || baseCurrency;
+                const sourceAmount = benefitType === 'coupon_hkd_notional' ? 100 : amount;
+                const sourceCurrency = benefitType === 'coupon_hkd_notional' ? 'HKD' : currency;
+                totals.rewards += runtime.convertAmountToBaseCurrency(
+                    sourceAmount,
+                    sourceCurrency,
+                    runtime.normalizeLedgerDate(txn?.date),
+                    fxTimeline,
+                    baseCurrency,
+                    txn,
+                );
+            }
+        }
+
+        const category = classifyInvestmentRealizedCashFlow(txn);
+        if (category !== 'interest_credit' && category !== 'interest_charge' && category !== 'fee') return;
+        if (runtime.shouldTrackHoldingTicker(txn)) {
+            if (category === 'fee' && runtime.getNormalizedTransactionType(txn) === 'adjustment') return;
+            if (pnlUnavailableTickers?.size && pnlUnavailableTickers.has(runtime.getInvestmentCanonicalTicker(txn.ticker))) {
+                return;
+            }
+        }
+        totals.standalone += getInvestmentMetricBaseAmount(
+            runtime.getTransactionAmount(txn),
+            txn,
+            fxTimeline,
+            baseCurrency,
+        );
+    }
+
+function lastDailyIndex(dates, cutoff) {
+        let low = 0;
+        let high = dates.length;
+        while (low < high) {
+            const mid = (low + high) >>> 1;
+            if (dates[mid] <= cutoff) low = mid + 1;
+            else high = mid;
+        }
+        return low - 1;
+    }
+
+function buildInvestmentDailyRealizedLookup(transactions, fxTimeline) {
+        const baseCurrency = runtime.getInvestmentBaseCurrency();
+        const unavailable = () => undefined;
+        if (!Array.isArray(transactions) || fxTimeline?.baseCurrency !== baseCurrency
+            || !fxTimeline.marketRatesByCurrency || !fxTimeline.ratesByAccount) return unavailable;
+
+        // Only complete ledger days are prefixes. Keep the historical addition order
+        // within each cash category so rounding and missing conversions stay identical.
+        const dates = [];
+        const cashTotals = [];
+        const totals = {rewards: 0, standalone: 0};
+        let safeFrom = '';
+        for (let i = 0; i < transactions.length; i += 1) {
+            const txn = transactions[i];
+            const date = txn?.date;
+            if (!date || runtime.normalizeLedgerDate(date) !== date || date < transactions[i - 1]?.date) {
+                return unavailable;
+            }
+            // An execution is dated by its posting. A later statement can, however,
+            // supply an older rate that was absent from an earlier transaction slice.
+            const asOf = runtime.normalizeLedgerDate(txn.source?.statement_currency_to_base_rate_as_of);
+            if (asOf && asOf < date && Number(txn.source.statement_currency_to_base_rate_raw) > 0) {
+                safeFrom = date;
+            }
+            accumulateHistoricalCash(totals, txn, fxTimeline, baseCurrency);
+            if (date === transactions[i + 1]?.date) continue;
+            dates.push(date);
+            cashTotals.push(totals.rewards + totals.standalone);
+        }
+
+        const payload = globalThis.window?.WORTHWARD_INVESTMENT_DATA;
+        const marketHistory = payload?.fx_rate_history_by_currency;
+        const rewards = payload?.credit_card_rewards;
+        const cardRows = Array.isArray(rewards?.transactions) ? rewards.transactions : [];
+        const cardDates = [...new Set(cardRows
+            .map((row) => runtime.normalizeLedgerDate(row?.date)).filter(Boolean))].sort();
+        const cardIncome = new Map();
+        const marketTimeline = {baseCurrency, ratesByCurrency: fxTimeline.marketRatesByCurrency};
+        const results = new Map();
+        return (pointDate) => {
+            if (!pointDate || pointDate < safeFrom || runtime.normalizeLedgerDate(pointDate) !== pointDate
+                || globalThis.window?.WORTHWARD_INVESTMENT_DATA !== payload
+                || payload?.fx_rate_history_by_currency !== marketHistory
+                || payload?.credit_card_rewards !== rewards) return undefined;
+            if (results.has(pointDate)) return results.get(pointDate);
+            const index = lastDailyIndex(dates, pointDate);
+            // Run the original disclosure once per distinct card cutoff. It applies
+            // date filtering before ID deduplication, even for out-of-order postings.
+            const cardIndex = lastDailyIndex(cardDates, pointDate);
+            if (!cardIncome.has(cardIndex)) {
+                cardIncome.set(cardIndex, getMetricsRewardDisclosureMetrics(
+                    {}, [], {asOfDate: pointDate}, marketTimeline,
+                ).creditCardRewardIncome);
+            }
+            const result = (index < 0 ? 0 : cashTotals[index]) + cardIncome.get(cardIndex);
+            results.set(pointDate, result);
+            return result;
+        };
+    }
+
 function getInvestmentHistoricalRealizedPnl(
         transactions,
         tickerSummaries,
@@ -183,51 +295,10 @@ function getInvestmentHistoricalRealizedPnl(
         );
         const baseCurrency = runtime.getInvestmentBaseCurrency();
         const fxTimeline = runtime.buildInvestmentFxRateTimeline(safeTransactions, baseCurrency);
-        let brokerRewardRealizedPnl = 0;
-        let standaloneCashRealizedPnl = 0;
+        const totals = {rewards: 0, standalone: 0};
 
         safeTransactions.forEach((txn) => {
-            const benefitType = classifyBrokerBenefitTransaction(txn);
-            if (benefitType) {
-                const signedAmount = runtime.getTransactionAmount(txn);
-                const amount = benefitType.startsWith('debit_card_cashback_') || benefitType === 'cash_reward_signed'
-                    ? signedAmount : Math.abs(signedAmount);
-                if (Math.abs(amount) > 1e-9) {
-                    const currency = runtime.formatTransactionCurrency(txn) || baseCurrency;
-                    const sourceAmount = benefitType === 'coupon_hkd_notional' ? 100 : amount;
-                    const sourceCurrency = benefitType === 'coupon_hkd_notional' ? 'HKD' : currency;
-                    brokerRewardRealizedPnl += runtime.convertAmountToBaseCurrency(
-                        sourceAmount,
-                        sourceCurrency,
-                        runtime.normalizeLedgerDate(txn?.date),
-                        fxTimeline,
-                        baseCurrency,
-                    );
-                }
-            }
-
-            const tracksHolding = runtime.shouldTrackHoldingTicker(txn);
-            const canonicalTicker = tracksHolding
-                ? runtime.getInvestmentCanonicalTicker(txn?.ticker)
-                : '';
-            if (canonicalTicker && pnlUnavailableTickers.has(canonicalTicker)) return;
-            const cashFlowCategory = classifyInvestmentRealizedCashFlow(txn);
-            const normalizedType = runtime.getNormalizedTransactionType(txn);
-            const isStandaloneCashFlow = (
-                cashFlowCategory === 'interest_credit'
-                || cashFlowCategory === 'interest_charge'
-                || (
-                    cashFlowCategory === 'fee'
-                    && !(tracksHolding && normalizedType === 'adjustment')
-                )
-            );
-            if (!isStandaloneCashFlow) return;
-            standaloneCashRealizedPnl += getInvestmentMetricBaseAmount(
-                runtime.getTransactionAmount(txn),
-                txn,
-                fxTimeline,
-                baseCurrency,
-            );
+            accumulateHistoricalCash(totals, txn, fxTimeline, baseCurrency, pnlUnavailableTickers);
         });
 
         if (safeTickerSummaries.some(isInvestmentRealizedPnlUnavailable)) return Number.NaN;
@@ -242,7 +313,7 @@ function getInvestmentHistoricalRealizedPnl(
         const creditCardRewardIncome = rewardAsOfDate
             ? getMetricsRewardDisclosureMetrics({}, safeTransactions, {brokerCode, asOfDate: rewardAsOfDate}).creditCardRewardIncome
             : 0;
-        return holdingsRealizedPnl + brokerRewardRealizedPnl + standaloneCashRealizedPnl + creditCardRewardIncome;
+        return holdingsRealizedPnl + totals.rewards + totals.standalone + creditCardRewardIncome;
     }
 
 function getRealizedPnlAttribution(transactions, tickerSummaries, brokerBenefitMetrics) {
@@ -458,7 +529,11 @@ function getHoldingsSummaryMetrics(
         latestPrices,
         TOTAL_EQUITY,
         brokerBenefitMetrics = null,
-        { brokerCode = 'all', currentCash = null, includeRealizedPnlTransactions = false } = {},
+        {
+            brokerCode = 'all', currentCash = null, includeRealizedPnlTransactions = false,
+            valuationDate = runtime.state?.investmentChartPointsCache?.at(-1)?.date
+                || runtime.state?.investmentProcessedTransactionsCache?.at(-1)?.date,
+        } = {},
     ) {
         const safeTransactions = Array.isArray(transactions) ? transactions : [];
         const safeLatestPrices = latestPrices && typeof latestPrices === 'object' ? latestPrices : {};
@@ -468,7 +543,7 @@ function getHoldingsSummaryMetrics(
                 safeLatestPrices,
                 TOTAL_EQUITY,
                 runtime.normalizePriceHistoryPayload(window.WORTHWARD_INVESTMENT_DATA?.price_history_by_ticker || {}),
-                {snapshotBrokerScope: brokerCode, includeRealizedPnlTransactions},
+                {snapshotBrokerScope: brokerCode, valuationDate, includeRealizedPnlTransactions},
             ),
         );
         const resolvedBrokerBenefitMetrics = brokerBenefitMetrics || getBrokerBenefitMetrics(
@@ -525,12 +600,15 @@ function getHoldingsSummaryMetrics(
             currentCash,
         );
         const cash = currentCashSnapshot.cash;
-        const canonicalTotalEquity = getOptionalInvestmentNumber(TOTAL_EQUITY);
+        const cashBrokers = runtime.state?.investmentProcessedTransactionsCache?.at(-1)?.aggregate_current_cash_brokers;
+        const cashScope = brokerCode === 'all' && Array.isArray(cashBrokers) && cashBrokers.length
+            ? `Current cash includes balances from ${cashBrokers.map((code) => runtime.getInvestmentBrokerMeta(code).label).join(', ')}. Other brokers are excluded from the cash total.`
+            : '';
         const resolvedTotalEquity = TOTAL_EQUITY !== undefined
-            ? canonicalTotalEquity
-            : (Number.isFinite(cash) && Number.isFinite(marketValue)
-                ? cash + marketValue
-                : null);
+            ? getOptionalInvestmentNumber(TOTAL_EQUITY)
+            : getOptionalInvestmentNumber(runtime.getInvestmentBrokerSummaryTotalEquity(brokerCode, {
+                transactions: safeTransactions, tickerSummaries, cash, valuationDate,
+            }));
         const openTickers = new Set(
             tickerSummaries
                 .filter((summary) => summary.hasOpenPosition)
@@ -576,6 +654,7 @@ function getHoldingsSummaryMetrics(
 
         return {
             cash,
+            cashScope,
             cashIsApproximate: currentCashSnapshot.cashIsApproximate === true,
             marketValue,
             totalEquity: resolvedTotalEquity,
@@ -775,6 +854,7 @@ function getStockGrantBenefitMetrics(transactions, latestPrices, TOTAL_EQUITY) {
                         ledgerDate,
                         fxTimeline,
                         baseCurrency,
+                        txn,
                     );
                     stockGrantRealizedRowSet.add(ledgerNo);
                     stockGrantRealizedRowSet.add(lot.rowNo);
@@ -884,6 +964,7 @@ function getBrokerBenefitMetrics(transactions, latestPrices, TOTAL_EQUITY) {
                     ledgerDate,
                     fxTimeline,
                     baseCurrency,
+                    txn,
                 );
                 kolRewardIncome += convertedAmount;
                 recordBrokerRewardBreakdown(
@@ -901,6 +982,7 @@ function getBrokerBenefitMetrics(transactions, latestPrices, TOTAL_EQUITY) {
                 ledgerDate,
                 fxTimeline,
                 baseCurrency,
+                txn,
             );
             const isCashReward = benefitType === 'cash_reward' || isSignedCashReward;
             const usesUsdBucket = benefitType === 'coupon_usd' || sourceCurrency === 'USD';
@@ -991,6 +1073,7 @@ function getMetricsRewardDisclosureMetrics(
         brokerBenefitMetrics,
         transactions,
         {brokerCode = 'all', asOfDate = ''} = {},
+        marketTimeline = null,
     ) {
         const metrics = brokerBenefitMetrics && typeof brokerBenefitMetrics === 'object'
             ? brokerBenefitMetrics : {};
@@ -1013,7 +1096,8 @@ function getMetricsRewardDisclosureMetrics(
             } else {
                 let cardUnavailable = false;
                 const baseCurrency = runtime.getInvestmentBaseCurrency();
-                const fxTimeline = runtime.buildInvestmentFxRateTimeline(transactions, baseCurrency);
+                // A credit-card posting has no investment account execution.
+                const fxTimeline = marketTimeline ?? runtime.buildInvestmentFxRateTimeline([], baseCurrency);
                 const cardFxTimeline = {...fxTimeline, ratesByCurrency: {...fxTimeline.ratesByCurrency}};
                 Object.entries(rewards.fx_rate_history_by_currency || {}).forEach(([currency, history]) => {
                     const values = {...(history?.values || {}), ...(fxTimeline.ratesByCurrency?.[currency]?.values || {})};
@@ -1435,6 +1519,7 @@ function getUsdFundingMetrics(transactions) {
                         ledgerDate,
                         fxTimeline,
                         baseCurrency,
+                        txn,
                     );
                     const depositEntry = {
                         amount: depositAmount,
@@ -1491,6 +1576,7 @@ function getUsdFundingMetrics(transactions) {
                     forexPair.ledgerDate,
                     fxTimeline,
                     baseCurrency,
+                    entry.txn,
                 );
                 pairedDepositRowSet.add(entry.ledgerNo);
             });
@@ -1551,6 +1637,7 @@ function getUsdFundingMetrics(transactions) {
         getInvestmentMetricTransactionCurrency,
         getInvestmentMetricBaseAmount,
         classifyInvestmentRealizedCashFlow,
+        buildInvestmentDailyRealizedLookup,
         getInvestmentHistoricalRealizedPnl,
         getRealizedPnlAttribution,
         getHoldingsSummaryMetrics,

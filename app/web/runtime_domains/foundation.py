@@ -1,6 +1,6 @@
 """Build the foundation web-runtime context.
 
-Code version: v0.5.1
+Code version: v0.5.2
 """
 
 from __future__ import annotations
@@ -1377,7 +1377,10 @@ def build_foundation_context(context: dict[str, object]) -> dict[str, object]:
                             "message": (
                                 f"No local market history is available for {ticker}."
                                 if should_refresh_live_cache
-                                else f"No cached market history is available for the closed position {ticker}; ledger trade prices will be used instead."
+                                else (
+                                    f"No cached market history is available for the closed position {ticker}. "
+                                    "Historical valuations without an eligible price remain unavailable."
+                                )
                             ),
                         }
                     )

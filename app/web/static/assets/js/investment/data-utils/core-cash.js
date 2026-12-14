@@ -1,7 +1,8 @@
 /**
  * Core transaction, cash-ledger, and FX utilities.
  *
- * Code version: v1.5.0
+ * Code version: v1.6.0
+ * - Added: Account-scoped FX for realized income, separate from aggregate historical cash.
  * - Fixed: Current cash requires recent daily market FX, independently of dated execution rates.
  * - Added: HSBC debit-card cashback keeps signed cash-reward semantics apart from KOL income.
  * - Added: Explicit per-currency ending balances are native cash anchors,
@@ -19,7 +20,7 @@
 
 import {
     createHsbcHistoryEvidenceUtils,
-} from '../runtime/history-evidence.js?v=investment-history-evidence-v1.2.0';
+} from '../runtime/history-evidence.js?v=investment-history-evidence-v1.3.0';
 
 export function createInvestmentCoreCashUtils(runtime) {
     const formatTransactionCurrency = (...args) => runtime.formatTransactionCurrency(...args);
@@ -1050,6 +1051,7 @@ export function createInvestmentCoreCashUtils(runtime) {
                 ledgerDate,
                 fxTimeline,
                 baseCurrency,
+                txn,
             );
         }, 0);
     }
@@ -1067,6 +1069,7 @@ export function createInvestmentCoreCashUtils(runtime) {
                 normalizeLedgerDate(txn?.date),
                 fxTimeline,
                 baseCurrency,
+                txn,
             );
         }, 0);
     }
@@ -1288,16 +1291,20 @@ export function createInvestmentCoreCashUtils(runtime) {
         );
     }
 
+    function getFxAccountKey(owner) {
+        const scope = owner?.accountToken ? owner : runtime.getTransactionLotScope(owner);
+        return JSON.stringify([scope.broker, scope.accountToken]);
+    }
+
     function getForexConversionTimelineGroupKey(txn, ledgerDate) {
-        const broker = String(txn?.broker || '').trim().toLowerCase();
-        const account = String(txn?.account || '').trim();
+        const account = getFxAccountKey(txn);
         const description = normalizeTransactionDescriptionWhitespace(txn?.description || '');
         if (description) {
-            return `${broker}|${account}|${ledgerDate}|${description.toUpperCase()}`;
+            return `${account}|${ledgerDate}|${description.toUpperCase()}`;
         }
         const flowName = String(txn?.source?.transaction_type_raw || '').trim().toUpperCase();
         const datetimeKey = String(txn?.datetime || txn?.date || '').trim();
-        return `${broker}|${account}|${ledgerDate}|${datetimeKey}|${flowName}`;
+        return `${account}|${ledgerDate}|${datetimeKey}|${flowName}`;
     }
 
     function recordFxRateForDate(dateRates, currency, date, rate) {
@@ -1324,7 +1331,9 @@ export function createInvestmentCoreCashUtils(runtime) {
         return `${year}-${month}-${day}`;
     }
 
-    function recordForexTradeFxRates(transactions, dateRates, baseCurrency = INVESTMENT_BASE_CURRENCY) {
+    function recordForexTradeFxRates(
+        transactions, dateRates, baseCurrency = INVESTMENT_BASE_CURRENCY, accountRatesFor = null,
+    ) {
         const normalizedBaseCurrency = normalizeCurrencyCode(baseCurrency) || INVESTMENT_BASE_CURRENCY;
         (Array.isArray(transactions) ? transactions : []).forEach((txn) => {
             const normalizedType = getNormalizedTransactionType(txn);
@@ -1336,7 +1345,14 @@ export function createInvestmentCoreCashUtils(runtime) {
             const ledgerDate = normalizeLedgerDate(txn?.date);
             if (!ledgerDate || !Number.isFinite(rate) || rate <= 0) return;
             recordFxRateForDate(dateRates, pairQuote, ledgerDate, rate);
+            if (accountRatesFor) recordFxRateForDate(accountRatesFor(txn), pairQuote, ledgerDate, rate);
         });
+    }
+
+    function indexFxRatesByCurrency(dateRates) {
+        return Object.fromEntries(Object.entries(dateRates).map(([currency, values]) => [
+            currency, {dates: Object.keys(values).sort(), values: {...values}},
+        ]));
     }
 
     function buildInvestmentFxRateTimeline(transactions, baseCurrency = INVESTMENT_BASE_CURRENCY) {
@@ -1379,12 +1395,16 @@ export function createInvestmentCoreCashUtils(runtime) {
         }
         // Preserve market provenance before execution and statement evidence
         // specialize the separate historical accounting timeline.
-        const marketRatesByCurrency = Object.fromEntries(
-            Object.entries(dateRates).map(([currency, values]) => [currency, {
-                dates: Object.keys(values).sort(),
-                values: {...values},
-            }]),
-        );
+        const marketRatesByCurrency = indexFxRatesByCurrency(dateRates);
+        // Retain the original portfolio timeline for historical cash replay.
+        // A realized result can use only its own account's executions and
+        // statements, so store those observations separately from shared closes.
+        const accountRates = new Map();
+        const accountRatesFor = (txn) => {
+            const key = getFxAccountKey(txn);
+            if (!accountRates.has(key)) accountRates.set(key, {});
+            return accountRates.get(key);
+        };
         groupedRows.forEach((entries) => {
             const baseEntries = entries.filter((entry) => (
                 entry.currency === normalizedBaseCurrency
@@ -1404,56 +1424,71 @@ export function createInvestmentCoreCashUtils(runtime) {
 
                 const inferredRate = Math.abs(entry.amount) / Math.abs(matchedBaseEntry.amount);
                 recordFxRateForDate(dateRates, entry.currency, entry.ledgerDate, inferredRate);
+                recordFxRateForDate(accountRatesFor(entry.txn), entry.currency, entry.ledgerDate, inferredRate);
             });
         });
-        recordForexTradeFxRates(transactions, dateRates, normalizedBaseCurrency);
+        recordForexTradeFxRates(transactions, dateRates, normalizedBaseCurrency, accountRatesFor);
         (Array.isArray(transactions) ? transactions : []).forEach((txn) => {
             const currency = normalizeCurrencyCode(formatTransactionCurrency(txn));
             const statementDate = normalizeLedgerDate(txn?.source?.statement_currency_to_base_rate_as_of);
             const statementRate = Number(txn?.source?.statement_currency_to_base_rate_raw);
-            if (currency && currency !== normalizedBaseCurrency && statementDate
-                && Number.isFinite(statementRate) && statementRate > 0
-                && dateRates[currency]?.[statementDate] === undefined) {
+            if (!currency || currency === normalizedBaseCurrency || !statementDate
+                || !Number.isFinite(statementRate) || statementRate <= 0) return;
+            if (dateRates[currency]?.[statementDate] === undefined) {
                 recordFxRateForDate(dateRates, currency, statementDate, statementRate);
+            }
+            const own = accountRatesFor(txn);
+            if (marketRatesByCurrency[currency]?.values[statementDate] === undefined
+                && own[currency]?.[statementDate] === undefined) {
+                recordFxRateForDate(own, currency, statementDate, statementRate);
             }
         });
 
-        const timeline = {
+        return {
             baseCurrency: normalizedBaseCurrency,
             marketRatesByCurrency,
+            ratesByAccount: Object.fromEntries(Array.from(accountRates, ([key, rates]) => [
+                key, indexFxRatesByCurrency(rates),
+            ])),
             ratesByCurrency: {
-                [normalizedBaseCurrency]: {
-                    dates: [],
-                    values: {},
-                },
+                [normalizedBaseCurrency]: {dates: [], values: {}},
+                ...indexFxRatesByCurrency(dateRates),
             },
         };
-
-        Object.entries(dateRates).forEach(([currency, dateMap]) => {
-            const dates = Object.keys(dateMap).sort();
-            timeline.ratesByCurrency[currency] = {
-                dates,
-                values: { ...dateMap },
-            };
-        });
-        return timeline;
     }
 
-    function getFxRateForDate(fxTimeline, currency, targetDate) {
+    function latestFxDateOnOrBefore(entry, targetDate) {
+        const dates = Array.isArray(entry?.dates) ? entry.dates : [];
+        let low = 0;
+        let high = dates.length;
+        while (low < high) {
+            const middle = Math.floor((low + high) / 2);
+            if (dates[middle] <= targetDate) low = middle + 1;
+            else high = middle;
+        }
+        return dates[low - 1] || '';
+    }
+
+    function getFxRateForDate(fxTimeline, currency, targetDate, owner = null) {
         const normalizedCurrency = normalizeCurrencyCode(currency);
         const baseCurrency = normalizeCurrencyCode(fxTimeline?.baseCurrency) || INVESTMENT_BASE_CURRENCY;
         if (!normalizedCurrency || normalizedCurrency === baseCurrency) return 1;
         const normalizedDate = normalizeLedgerDate(targetDate);
-        const entry = fxTimeline?.ratesByCurrency?.[normalizedCurrency];
-        if (!normalizedDate || !entry) return null;
-        const dates = Array.isArray(entry.dates) ? entry.dates : [];
-        for (let index = dates.length - 1; index >= 0; index -= 1) {
-            if (dates[index] <= normalizedDate) {
-                const rate = Number(entry.values?.[dates[index]]);
-                return Number.isFinite(rate) && rate > 0 ? rate : null;
+        if (!normalizedDate) return null;
+        const accountRates = owner && fxTimeline?.ratesByAccount;
+        const shared = accountRates ? fxTimeline.marketRatesByCurrency : fxTimeline?.ratesByCurrency;
+        let entry = shared?.[normalizedCurrency];
+        let date = latestFxDateOnOrBefore(entry, normalizedDate);
+        if (accountRates) {
+            const own = accountRates[getFxAccountKey(owner)]?.[normalizedCurrency];
+            const ownDate = latestFxDateOnOrBefore(own, normalizedDate);
+            if (ownDate && ownDate >= date) {
+                entry = own;
+                date = ownDate;
             }
         }
-        return null;
+        const rate = Number(entry?.values?.[date]);
+        return date && Number.isFinite(rate) && rate > 0 ? rate : null;
     }
 
     function getLatestFxRateForCurrency(fxTimeline, currency) {
@@ -1468,7 +1503,9 @@ export function createInvestmentCoreCashUtils(runtime) {
         return Number.isFinite(rate) && rate > 0 ? rate : null;
     }
 
-    function convertAmountToBaseCurrencyAtLatestRate(amount, currency, fxTimeline, baseCurrency = INVESTMENT_BASE_CURRENCY) {
+    function convertAmountToBaseCurrencyAtLatestRate(
+        amount, currency, fxTimeline, baseCurrency = INVESTMENT_BASE_CURRENCY, owner = null,
+    ) {
         const numericAmount = Number(amount);
         if (amount === null || amount === undefined || amount === '' || !Number.isFinite(numericAmount)) return NaN;
         if (numericAmount === 0) return 0;
@@ -1477,10 +1514,12 @@ export function createInvestmentCoreCashUtils(runtime) {
         if (normalizedCurrency === normalizedBaseCurrency) {
             return numericAmount;
         }
-        const todayRate = getFxRateForDate(fxTimeline, normalizedCurrency, getTodayLedgerDate());
+        const todayRate = getFxRateForDate(fxTimeline, normalizedCurrency, getTodayLedgerDate(), owner);
         if (Number.isFinite(todayRate) && todayRate > 0) {
             return numericAmount / todayRate;
         }
+        // An undated fallback may belong to a different account or a future day.
+        if (owner) return NaN;
         const latestRate = getLatestFxRateForCurrency(fxTimeline, normalizedCurrency);
         if (Number.isFinite(latestRate) && latestRate > 0) {
             return numericAmount / latestRate;
@@ -1489,7 +1528,9 @@ export function createInvestmentCoreCashUtils(runtime) {
         return NaN;
     }
 
-    function convertAmountToBaseCurrency(amount, currency, targetDate, fxTimeline, baseCurrency = INVESTMENT_BASE_CURRENCY) {
+    function convertAmountToBaseCurrency(
+        amount, currency, targetDate, fxTimeline, baseCurrency = INVESTMENT_BASE_CURRENCY, owner = null,
+    ) {
         const numericAmount = Number(amount);
         if (amount === null || amount === undefined || amount === '' || !Number.isFinite(numericAmount)) return NaN;
         if (numericAmount === 0) return 0;
@@ -1498,7 +1539,7 @@ export function createInvestmentCoreCashUtils(runtime) {
         if (normalizedCurrency === normalizedBaseCurrency) {
             return numericAmount;
         }
-        const rate = getFxRateForDate(fxTimeline, normalizedCurrency, targetDate);
+        const rate = getFxRateForDate(fxTimeline, normalizedCurrency, targetDate, owner);
         if (Number.isFinite(rate) && rate > 0) {
             return numericAmount / rate;
         }

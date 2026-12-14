@@ -1,4 +1,4 @@
-/* Code version: v1.1.0
+/* Code version: v1.1.1
  * RewardCash refreshes preserve dated P&L and investment asset evidence.
  */
 import assert from 'node:assert/strict';
@@ -208,6 +208,33 @@ test('quote refresh retains posted RewardCash in rewards and P&L while preservin
     assert.deepEqual(runtime.chartMetrics, {realized: null, unrealized: 20});
     assert.equal(cashNode.numericValue, 0);
     assert.equal(equityNode.numericValue, 120);
+});
+
+test('chart P&L sums unrounded gains and losses before formatting', () => {
+    const runtime = makeRuntime([]);
+    Object.assign(runtime, createInvestmentEquityChartRuntime(runtime));
+    assert.deepEqual(runtime.buildInvestmentChartPnlMetrics(10.004, -2.006), {
+        realizedPnl: 10, unrealizedPnl: -2.01, cumulativePnl: 8,
+    });
+});
+
+test('current broker equity includes only its own same-day accrual and repriced holdings', () => {
+    const runtime = makeRuntime([openSummary()]);
+    const transactions = runtime.state.investmentRawTransactionsCache;
+    const actual = createUtils().getInvestmentInterestAccrualOnDate;
+    runtime.getInvestmentInterestAccrualOnDate = actual;
+    window.WORTHWARD_INVESTMENT_DATA.broker_snapshots = Object.fromEntries(['schwab', 'ibkr'].map((broker) => [
+        broker, {broker, interest_accrual_snapshots: [
+            {as_of: '2026-01-02', currency: 'USD', amount: '1.25', status: 'reported'},
+        ]},
+    ]));
+    const current = (options) => runtime.getInvestmentBrokerSummaryTotalEquity('schwab', {
+        transactions, cash: 30, tickerSummaries: [openSummary()], ...options,
+    });
+    assert.equal(current({}), 151.25);
+    assert.equal(current({valuationDate: '2026-01-03'}), 150);
+    assert.ok(Number.isNaN(current({tickerSummaries: [openSummary({marketValue: null})]})));
+    assert.ok(Number.isNaN(current({cash: null})));
 });
 
 test('historical reward P&L uses its posting date even when current RewardCash lacks FX', () => {

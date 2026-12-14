@@ -1,4 +1,4 @@
-/* Code version: v1.0.3 */
+/* Code version: v1.0.4 */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -1075,6 +1075,42 @@ test('one account snapshot cannot replace another account inventory', () => {
     assert.equal(summary.shares, 140);
     assert.equal(summary.marketValue, 8400);
     assert.equal(summary.totalCost, 6600);
+});
+
+test('current prices value the same snapshot shares and basis across broker selections', () => {
+    setDramTestWindow();
+    const broker = auditBrokerSnapshot({quantity: 10});
+    Object.assign(broker.position_snapshot.DRAM, {last_price: '53', market_value: '530'});
+    window.WORTHWARD_INVESTMENT_DATA.broker_summaries = {ibkr: broker};
+    const transactions = [auditTrade('buy', '2026-08-01', 10, 50)];
+    for (const snapshotBrokerScope of ['ibkr', 'all']) {
+        const [current] = buildTickerSummaries(transactions, {DRAM: 60}, 0, {}, {snapshotBrokerScope});
+        assert.equal(current.shares, 10);
+        assert.equal(current.marketValue, 600);
+        assert.equal(current.unrealizedPnl, 100);
+        assert.equal(current.lastPrice, 60);
+        const [fallback] = buildTickerSummaries(transactions, {}, 0, {}, {snapshotBrokerScope});
+        assert.equal(fallback.marketValue, 530);
+        assert.equal(fallback.unrealizedPnl, 30);
+    }
+    const [historical] = buildTickerSummaries(transactions, {DRAM: 60}, 0, {});
+    assert.equal(historical.marketValue, 530);
+});
+
+test('cash income and trades sharing an account use one reconstructed position cost', () => {
+    setDramTestWindow();
+    const broker = auditBrokerSnapshot({quantity: 10, cost: 50.0005});
+    window.WORTHWARD_INVESTMENT_DATA.broker_summaries = {ibkr: broker};
+    const buy = auditTrade('buy', '2026-08-01', 10, 50);
+    const income = {
+        broker: buy.broker, account: buy.account, account_type: 'USD Savings', date: '2026-08-02',
+        type: 'dividend', ticker: 'DRAM', currency: 'USD', normalized: {net_amount: '2'},
+    };
+    const [current] = buildTickerSummaries([buy, income], {DRAM: 60}, 0, {}, {snapshotBrokerScope: 'ibkr'});
+    assert.equal(current.realizedPnlAccounts.length, 2);
+    assert.equal(current.realizedPnl, 2);
+    assert.equal(current.totalCost, 500);
+    assert.equal(current.unrealizedPnl, 100);
 });
 
 test('account-specific authoritative snapshots preserve both broker accounts without summary loss', () => {

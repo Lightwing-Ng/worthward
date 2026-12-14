@@ -1,4 +1,5 @@
-{# Code version: v1.90.14
+{# Code version: v1.90.15
+   Fixed: Loads daily hover valuation and settlement reconciliation.
    Fixed: Loads ticker row visibility during expansion.
    Changed: Loads the Holdings detail toolbar collapse action.
    Changed: Align the HSBC sync preview status with the import steps.
@@ -825,5 +826,5 @@
 {% block page_scripts %}
     <script id="investment_portfolio_lot_assignments" type="application/json">{{ investment_portfolio_lot_assignments|default({})|tojson }}</script>
     <script src="{{ url_for('static', filename='assets/js/chart.js', v=version ~ '-chart-v0.14.1') }}"></script>
-    <script type="module" src="{{ url_for('static', filename='assets/js/investment.js', v=version ~ '-investment-v2.181.11') }}"></script>
+    <script type="module" src="{{ url_for('static', filename='assets/js/investment.js', v=version ~ '-investment-v2.182.0') }}"></script>
 {% endblock %}

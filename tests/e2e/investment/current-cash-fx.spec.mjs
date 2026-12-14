@@ -1,4 +1,4 @@
-/* Code version: v1.0.0
+/* Code version: v1.1.0
  * Current cash requires daily market FX while dated rewards retain their own FX.
  */
 import {expect, test} from '@playwright/test';
@@ -19,7 +19,7 @@ const rewardsCard = (page) => page.locator(
     '#investment_metrics_panel:not([hidden]) [data-metric-key="coupon-rebates-cash-rewards"]',
 );
 
-async function mockCurrentCash(page, {missingMarketFx = false} = {}) {
+async function mockCurrentCash(page, {missingMarketFx = false, pending = 0} = {}) {
     const writes = [];
     const errors = [];
     page.on('pageerror', (error) => errors.push(error.message));
@@ -85,7 +85,7 @@ async function mockCurrentCash(page, {missingMarketFx = false} = {}) {
                 hsbc_cash_component_post_dates: {
                     'USD:SAVINGS': VALUATION_DATE, 'HKD:SAVINGS': VALUATION_DATE,
                 },
-                hsbc_pending_settlement_cash: '0.00', hsbc_pending_settlement_order_count: 0,
+                hsbc_pending_settlement_cash: String(pending), hsbc_pending_settlement_order_count: pending ? 1 : 0,
             },
             ibkr: {
                 broker: 'ibkr', account: 'IBKR-TEST-001',
@@ -159,12 +159,55 @@ test('daily market FX values HSBC Metrics and All Holdings without reusing an ol
     await assertHistoricalAndNativeEvidence(page);
     await assertAllMetrics(page, '105.00');
     await assertHoldingsCash(page, '105.00');
+    await expect(holdingsValue(page, 'summary_cash_pending')).toHaveCount(0);
     await page.reload();
     for (const field of ['summary_cash_balance', 'summary_total_equity']) {
         await expect(holdingsValue(page, field)).toHaveText('105.00');
     }
     expect(writes).toEqual([]);
     expect(errors).toEqual([]);
+});
+
+test('Holdings separates signed pending cash without counting it twice', async ({page}) => {
+    const {writes, errors} = await mockCurrentCash(page, {pending: -15.5});
+    await assertAllMetrics(page, '89.50');
+    await assertHoldingsCash(page, '89.50');
+    await expect(holdingsValue(page, 'summary_cash_settled')).toHaveText('105.00');
+    await expect(holdingsValue(page, 'summary_cash_pending')).toHaveText('-15.50');
+    const cashLabel = holdingsValue(page, 'summary_cash_balance').locator('..').locator('.investment-holdings-summary-metric-label');
+    await expect(cashLabel).toHaveAttribute('title', /HSBC, IBKR/);
+    expect(writes).toEqual([]);
+    expect(errors).toEqual([]);
+});
+
+test('the selected broker and All brokers reprice snapshot holdings at the same close', async ({page}) => {
+    const broker = 'schwab';
+    const account = 'TEST';
+    const date = '2026-03-05';
+    await mockInvestmentReadApis(page, {
+        startingCash: 0, brokers: [broker],
+        transactions: [{
+            broker, account, date, ticker: 'XYZ', type: 'buy', currency: 'USD', quantity_abs: '2',
+            normalized: {position_quantity: '2', unit_price: '10', net_amount: '-20'},
+        }],
+        brokerSummaries: {schwab: {
+            broker, account, position_snapshot_authoritative: true, position_snapshot_as_of: date,
+            position_snapshot: {XYZ: {
+                quantity: '2', cost_price: '10', cost_basis_status: 'known',
+                last_price: '11', market_value: '22', as_of: date,
+            }},
+            ending_cash_by_currency: {USD: '80'}, cash_snapshot_authoritative: true, cash_snapshot_as_of: date,
+        }},
+        priceHistoryByTicker: {XYZ: [{date, close: 12}]},
+        intradayRows: () => [],
+    });
+    for (const scope of ['schwab', 'all']) {
+        await page.goto(`/trade/investment?view=metrics&metrics-broker=${scope}`);
+        await expect(metricsValue(page, 'metrics_cash')).toHaveText('80.00');
+        await expect(metricsValue(page, 'metrics_market_value')).toHaveText('24.00');
+        await expect(metricsValue(page, 'metrics_total_equity')).toHaveText('104.00');
+        await expect(metricsValue(page, 'metrics_unrealized_pnl')).toHaveAttribute('data-investment-live-number', '4');
+    }
 });
 
 test('missing daily market FX withholds current cash and equity while dated RewardCash remains available', async ({page}) => {

@@ -1,7 +1,8 @@
 /**
  * Investment transaction and valuation helpers.
  *
- * Code version: v1.127.5
+ * Code version: v1.128.0
+ * - Fixed: Keep current valuations and account-level realized FX consistent.
  * - Added: Pass explicit lot assignments into portfolio sell attribution.
  * - Added: Independent portfolio sell attribution for Stock details.
  * - Fixed: Loads extracted position-boundary helpers with synchronized module versions.
@@ -252,7 +253,7 @@
 
 import {
     createInvestmentCoreCashUtils,
-} from './data-utils/core-cash.js?v=investment-data-utils-core-cash-v1.5.0';
+} from './data-utils/core-cash.js?v=investment-data-utils-core-cash-v1.6.0';
 import {
     createInvestmentInterestAccrualUtils,
 } from './data-utils/interest-accruals.js?v=investment-data-utils-interest-accruals-v1.0.0';
@@ -267,7 +268,7 @@ import {
 } from './data-utils/portfolio-attribution.js?v=investment-data-utils-portfolio-attribution-v1.1.0';
 import {
     createInvestmentSummaryUtils,
-} from './data-utils/summaries.js?v=investment-data-utils-summaries-v1.4.2';
+} from './data-utils/summaries.js?v=investment-data-utils-summaries-v1.5.0';
 import {
     createInvestmentTransactionPresentationUtils,
 } from './data-utils/transaction-presentation.js?v=investment-data-utils-transaction-presentation-v1.5.1';
@@ -836,7 +837,7 @@ export function createInvestmentDataUtils({
     };
 }
 
-export const INVESTMENT_DATA_UTILS_MODULE_VERSION = 'v1.127.5';
+export const INVESTMENT_DATA_UTILS_MODULE_VERSION = 'v1.128.0';
 
 export function isInvestmentRealizedPnlUnavailable(summary) {
     if (typeof summary?.realizedPnlUnavailable === 'boolean') {

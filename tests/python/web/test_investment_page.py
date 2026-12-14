@@ -1,7 +1,7 @@
 """
 Investment page regression tests.
 
-Code version: v1.8.6
+Code version: v1.8.7
 - Fixed: HSBC cash-boundary reads keep mixed-portfolio snapshot fields scoped.
 - Changed: Replaced production-derived transaction references with synthetic
   identifiers while preserving transfer-binding coverage.
@@ -398,7 +398,11 @@ def test_investment_transactions_skip_spy_proxy_for_splg_price_history(tmp_path,
     assert response.status_code == 200
     assert payload["success"] is True
     assert "SPLG.US" not in payload["price_history_by_ticker"]
-    assert any(item["ticker"] == "SPLG" for item in payload["price_history_failures"])
+    missing = next(
+        item for item in payload["price_history_failures"] if item["ticker"] == "SPLG"
+    )
+    assert missing["reason"] == "missing_store"
+    assert "remain unavailable" in missing["message"]
 
 
 def test_investment_page_uses_context_page_title(tmp_path, monkeypatch) -> None:
