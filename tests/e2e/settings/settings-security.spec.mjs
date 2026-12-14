@@ -1,4 +1,4 @@
-/* Browser write and suggestion security regressions. Code version: v1.0.1 */
+/* Browser write and suggestion security regressions. Code version: v1.0.2 */
 import {expect, test} from '@playwright/test';
 
 test('native Settings submissions and the global language toggle retain session proof', async ({page}) => {
@@ -13,28 +13,31 @@ test('native Settings submissions and the global language toggle retain session 
     expect((await response).status()).toBe(303);
     await page.waitForLoadState('domcontentloaded');
     await expect(page.locator('#global_language_toggle')).toHaveAttribute('data-bound-language-toggle', '1');
-    await page.route('**/api/settings/language/cycle', async (route) => {
-        expect(route.request().headers()['x-csrf-token']).toBeTruthy();
-        const response = await route.fetch();
-        expect(response.status()).toBe(200);
-        await route.fulfill({response});
-    });
+    const originalLanguage = await page.evaluate(() => window.WORTHWARD_APP.language.code);
     await page.locator('#global_quick_actions').hover();
     await expect(page.locator('#global_language_toggle')).toHaveCSS('opacity', '1');
-    await Promise.all([
-        page.waitForResponse('**/api/settings/language/cycle'),
-        page.locator('#global_language_toggle').click(),
-    ]);
-    await page.goto('/settings/general');
-    const restored = await page.evaluate(async () => {
-        const response = await fetch('/api/settings/language', {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json', 'X-CSRF-Token': window.WORTHWARD_APP.security.investmentCsrfToken},
-            body: JSON.stringify({language: 'en'}),
-        });
-        return response.status;
-    });
-    expect(restored).toBe(200);
+    try {
+        // The toggle reloads the page after consuming the response body.
+        const [cycle] = await Promise.all([
+            page.waitForResponse('**/api/settings/language/cycle'),
+            page.waitForEvent('domcontentloaded'),
+            page.locator('#global_language_toggle').click(),
+        ]);
+        expect(cycle.request().headers()['x-csrf-token']).toBeTruthy();
+        expect(cycle.status()).toBe(200);
+        expect(await page.evaluate(() => window.WORTHWARD_APP.language.code)).not.toBe(originalLanguage);
+    } finally {
+        // The shared E2E store must be restored even if a navigation assertion fails.
+        const restored = await page.evaluate(async (language) => {
+            const response = await fetch('/api/settings/language', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json', 'X-CSRF-Token': window.WORTHWARD_APP.security.investmentCsrfToken},
+                body: JSON.stringify({language}),
+            });
+            return {status: response.status, language: (await response.json()).language};
+        }, originalLanguage);
+        expect(restored).toEqual({status: 200, language: originalLanguage});
+    }
 });
 
 for (const workspace of ['comparison', 'live-trading']) {
