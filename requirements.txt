@@ -6,7 +6,7 @@ yfinance==1.8.0
 urllib3==2.8.0
 longbridge==5.7.0
 openpyxl==3.1.5
-curl_cffi~=0.17.0
+curl_cffi~=0.17.1
 certifi>=2026.11.20
 numpy~=2.5.5
 
