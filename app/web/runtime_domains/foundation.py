@@ -1,6 +1,6 @@
 """Build the foundation web-runtime context.
 
-Code version: v0.5.3
+Code version: v0.5.4
 - Changed: Parse ISO ledger dates directly and fingerprint eligible price and FX stores.
 """
 
@@ -133,6 +133,7 @@ def build_foundation_context(context: dict[str, object]) -> dict[str, object]:
 
     fetch_usd_exchange_rate_history = context["fetch_usd_exchange_rate_history"]
 
+    fetch_yahoo_chart_realtime_quotes = context["fetch_yahoo_chart_realtime_quotes"]
     fetch_yfinance_realtime_quotes = context["fetch_yfinance_realtime_quotes"]
 
     format_display_date = context["format_display_date"]
@@ -1250,13 +1251,15 @@ def build_foundation_context(context: dict[str, object]) -> dict[str, object]:
         resolved_tickers = {
             str(item.get("ticker") or "").strip().upper() for item in quotes
         }
-        unresolved_tickers = [
-            ticker for ticker in requested_tickers if ticker not in resolved_tickers
-        ]
-        if unresolved_tickers:
-            for quote in fetch_yfinance_realtime_quotes(unresolved_tickers):
+        for provider in (fetch_yfinance_realtime_quotes, fetch_yahoo_chart_realtime_quotes):
+            unresolved_tickers = [
+                ticker for ticker in requested_tickers if ticker not in resolved_tickers
+            ]
+            if not unresolved_tickers:
+                break
+            for quote in provider(unresolved_tickers):
                 quote_ticker = str(quote.get("ticker") or "").strip().upper()
-                if quote_ticker and quote_ticker not in resolved_tickers:
+                if quote_ticker in unresolved_tickers and quote_ticker not in resolved_tickers:
                     quotes.append(quote)
                     resolved_tickers.add(quote_ticker)
         fetched_at = pd.Timestamp.now(tz="UTC")
@@ -1267,11 +1270,11 @@ def build_foundation_context(context: dict[str, object]) -> dict[str, object]:
             session, session_date, _ = fetched_scope
             return [
                 quote for quote in quotes
-                if quote.get("source") != "longbridge"
+                if quote.get("source") not in {"longbridge", "yahoo_chart"}
                 or (
                     quote.get("session") == session and quote.get("session_date") == session_date
                 )
-                or (session == "off" and quote.get("session") == "post")
+                or (session == "off" and quote.get("source") == "longbridge" and quote.get("session") == "post")
             ], fetched_at
         if resolved_tickers.issuperset(requested_tickers):
             with investment_realtime_quote_cache_lock:

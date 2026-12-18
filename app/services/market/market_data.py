@@ -1,8 +1,9 @@
 """
 Market data retrieval services.
 
-Code version: v0.28.1
+Code version: v0.29.0
 
+- Added: Bounded US session quote recovery through the read-only Yahoo Chart transport.
 - Fixed: Longbridge selects the session at receipt, validates timed quotes, and follows early closes.
 - Fixed: Overnight Longbridge quotes must carry a timestamp in the active trading session.
 - Fixed: Closed-session holdings retain the latest completed trading day's
@@ -14,14 +15,17 @@ Code version: v0.28.1
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import date, datetime
+from http.client import HTTPException
 import logging
 import math
 import re
 from time import monotonic, sleep
 from pathlib import Path
 from threading import Lock
+from urllib.error import HTTPError
 
 import pandas as pd
 import yfinance as yf
@@ -80,6 +84,10 @@ YFINANCE_RATE_LIMIT_LOCK = Lock()
 YFINANCE_RATE_LIMIT_BASE_COOLDOWN_SECONDS = 300.0
 YFINANCE_RATE_LIMIT_MAX_COOLDOWN_SECONDS = 1_800.0
 YFINANCE_REALTIME_MAX_INDIVIDUAL_RECOVERY_TICKERS = 1
+LONGBRIDGE_REALTIME_TIMEOUT_SECONDS = 20
+CHART_QUOTE_BATCH_LIMIT = 4
+_chart_quote_lock = Lock()
+_chart_quote_retry_at = 0.0
 _yfinance_rate_limit_until = 0.0
 _yfinance_rate_limit_failures = 0
 _yfinance_realtime_recovery_cursor = 0
@@ -1004,7 +1012,7 @@ def fetch_longbridge_realtime_quotes(tickers: list[str]) -> list[dict[str, objec
             payload = run_longbridge_cli_json(
                 settings,
                 ["quote", *symbols_by_ticker.values(), "--format", "json"],
-                timeout_seconds=12,
+                timeout_seconds=LONGBRIDGE_REALTIME_TIMEOUT_SECONDS,
             )
         else:
             payload = get_longbridge_quote_context(settings).quote(list(symbols_by_ticker.values()))
@@ -1082,7 +1090,7 @@ def fetch_longbridge_realtime_quotes(tickers: list[str]) -> list[dict[str, objec
 
 def fetch_yfinance_realtime_quotes(tickers: list[str]) -> list[dict[str, object]]:
     """
-    Fetch realtime quotes in one batch, then recover one missing ticker per poll.
+    Fetch realtime quotes in batches, then recover one missing ticker per poll.
 
     yfinance can return a partial or differently shaped batch on some platforms.
     A rotating, bounded recovery prevents one malformed Windows batch from
@@ -1101,15 +1109,28 @@ def fetch_yfinance_realtime_quotes(tickers: list[str]) -> list[dict[str, object]
         return []
     results: list[dict[str, object]] = []
     batch_error: Exception | None = None
+    # With threads disabled, yf.download reports errors only after visiting
+    # every symbol. Read the leading position once so a rate limit can stop
+    # a large poll before the client walks the rest of the portfolio.
+    batch = normalized_list
+    if len(normalized_list) > CHART_QUOTE_BATCH_LIMIT:
+        batch = normalized_list[1:]
+        try:
+            results.append(fetch_yfinance_realtime_quote(normalized_list[0]))
+        except Exception as exc:  # noqa: BLE001
+            if _is_yfinance_rate_limit_error(exc):
+                _activate_yfinance_rate_limit_cooldown()
+                return []
+            batch_error = exc
     try:
         history = _download_daily_history_with_yfinance(
-            normalized_list,
+            batch,
             period="1d",
             interval="1m",
             prepost=True,
         )
         is_multi = history is not None and isinstance(history.columns, pd.MultiIndex)
-        batch_tickers = normalized_list if is_multi or len(normalized_list) == 1 else []
+        batch_tickers = batch if is_multi or len(batch) == 1 else []
         for normalized_ticker in batch_tickers:
             lookup_ticker = yfinance_lookup_symbol(normalized_ticker)
             try:
@@ -1206,6 +1227,73 @@ def fetch_yfinance_realtime_quotes(tickers: list[str]) -> list[dict[str, object]
             failure_detail,
         )
     return results
+
+
+def _read_chart_quote(ticker: str, now: pd.Timestamp) -> dict[str, object] | None:
+    """Read the latest timestamped US trade without updating any price store."""
+    global _chart_quote_retry_at
+    try:
+        history = download_yahoo_chart_history(
+            yfinance_lookup_symbol(ticker),
+            start=now.tz_convert(NEW_YORK_TIMEZONE).normalize() + pd.Timedelta(hours=4),
+            end=now,
+            interval="1m",
+            prepost=True,
+        )
+        if history.empty or not isinstance(history.index, pd.DatetimeIndex) or history.index.tz is None:
+            return None
+        # A live bar can update between sending the request and receiving its response.
+        received_at = pd.Timestamp.now(tz="UTC")
+        timestamp = history.index[-1]
+        price = float(history["Close"].iloc[-1])
+        if pd.isna(timestamp) or timestamp > received_at or not math.isfinite(price) or price <= 0:
+            return None
+        local_time = timestamp.tz_convert(NEW_YORK_TIMEZONE)
+        return {
+            "ticker": ticker,
+            "price": price,
+            "timestamp": local_time.strftime("%Y-%m-%d %H:%M"),
+            "session": classify_us_equity_session(local_time),
+            "session_date": local_time.strftime("%Y-%m-%d"),
+            "market": "US",
+            "source": "yahoo_chart",
+        }
+    except HTTPError as exc:
+        if exc.code == 429:
+            retry_after = str((exc.headers or {}).get("Retry-After", ""))
+            delay = float(retry_after) if retry_after.isdecimal() else 0.0
+            with _chart_quote_lock:
+                _chart_quote_retry_at = max(
+                    _chart_quote_retry_at, monotonic() + max(YFINANCE_RATE_LIMIT_BASE_COOLDOWN_SECONDS, delay)
+                )
+    except (HTTPException, OSError, ValueError, TypeError, KeyError, IndexError, OverflowError) as exc:
+        LOGGER.debug("Yahoo Chart quote unavailable: %s", _sanitize_network_diagnostic(exc))
+    return None
+
+
+def fetch_yahoo_chart_realtime_quotes(tickers: list[str]) -> list[dict[str, object]]:
+    """Recover a small, position-first batch while the yfinance client is paused."""
+    if is_remote_market_access_disabled() or not _is_yfinance_rate_limit_cooling_down():
+        return []
+    with _chart_quote_lock:
+        if monotonic() < _chart_quote_retry_at:
+            return []
+    symbols = list(dict.fromkeys(t for t in tickers if infer_ticker_market(t) == "US"))[:CHART_QUOTE_BATCH_LIMIT]
+    if not symbols:
+        return []
+    now = pd.Timestamp.now(tz="UTC")
+    state = nyse_market_session_state(now, include_overnight=True)
+    if state.get("session") not in {"pre", "intraday", "post"}:
+        return []
+    with ThreadPoolExecutor(max_workers=CHART_QUOTE_BATCH_LIMIT) as pool:
+        rows = list(pool.map(lambda ticker: _read_chart_quote(ticker, now), symbols))
+    received = nyse_market_session_state(pd.Timestamp.now(tz="UTC"), include_overnight=True)
+    return [
+        quote for quote in rows
+        if quote is not None
+        and quote["session"] == state["session"] == received.get("session")
+        and quote["session_date"] == state.get("session_date") == received.get("session_date")
+    ]
 
 
 def _upsert_one_minute_store(ticker: str, dataset: pd.DataFrame) -> Path:

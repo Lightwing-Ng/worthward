@@ -1,7 +1,8 @@
 /**
  * Realtime session, quote, and chart synchronization.
  *
- * Code version: v1.4.5
+ * Code version: v1.4.6
+ * - Fixed: Poll open positions first and avoid concurrent broker quote batches.
  * - Changed: Value the table and chart from the same quote batch.
  * - Fixed: US overnight quotes expire without changing the Holdings price baseline.
  * - Fixed: Transfer binding refreshes replace and clear carried lot allocations.
@@ -507,33 +508,29 @@ async function requestInvestmentRealtimeQuotes(tickers = [], { signal } = {}) {
                 .filter(Boolean),
         ));
         if (!normalizedTickers.length) return [];
-        const BATCH_SIZE = 20;
-        const batches = [];
+        // Keep GET URLs bounded without starting competing broker sessions for one poll.
+        const BATCH_SIZE = 64;
+        const quotes = [];
         for (let i = 0; i < normalizedTickers.length; i += BATCH_SIZE) {
-            batches.push(normalizedTickers.slice(i, i + BATCH_SIZE));
-        }
-        const batchResults = await Promise.all(
-            batches.map(async (batch) => {
-                if (!batch.length) return [];
-                const params = new URLSearchParams();
-                batch.forEach((ticker) => params.append("ticker", ticker));
-                try {
-                    const response = await fetch(
-                        `${getInvestmentRealtimeQuoteEndpoint()}?${params.toString()}`,
-                        runtime.buildInvestmentRequestOptions({ signal }),
-                    );
-                    const payload = await response.json().catch(() => ({}));
-                    if (response.ok && payload?.success !== false && Array.isArray(payload?.quotes)) {
-                        return payload.quotes;
-                    }
-                    return [];
-                } catch (err) {
-                    if (runtime.isLifecycleInterruptedFetch(err)) throw err;
-                    return [];
+            if (signal?.aborted) break;
+            const params = new URLSearchParams();
+            for (const ticker of normalizedTickers.slice(i, i + BATCH_SIZE)) {
+                params.append('ticker', ticker);
+            }
+            try {
+                const response = await fetch(
+                    `${getInvestmentRealtimeQuoteEndpoint()}?${params.toString()}`,
+                    runtime.buildInvestmentRequestOptions({signal}),
+                );
+                const payload = await response.json().catch(() => ({}));
+                if (response.ok && payload?.success !== false && Array.isArray(payload?.quotes)) {
+                    quotes.push(...payload.quotes);
                 }
-            }),
-        );
-        return batchResults.flat();
+            } catch (err) {
+                if (runtime.isLifecycleInterruptedFetch(err)) throw err;
+            }
+        }
+        return quotes;
     }
 
 function restoreInvestmentOvernightPrices(latestPrices = runtime.state.investmentLatestPricesCache) {
@@ -677,7 +674,10 @@ function getInvestmentRealtimeOpenTickers() {
 
 function getInvestmentRealtimeHoldingsTickers() {
         const moneyMarketTickers = runtime.getMoneyMarketTickerSet();
-        return Array.from(new Set(runtime.getAvailableInvestmentStockTickers()))
+        const available = new Set(runtime.getAvailableInvestmentStockTickers());
+        const snapshot = runtime.state.investmentProcessedTransactionsCache?.at(-1);
+        const open = getInvestmentRealtimeTickersFromSnapshot(snapshot).filter(ticker => available.has(ticker));
+        return Array.from(new Set([...open, ...available]))
             .filter((ticker) => ticker && !runtime.isForexPairTicker(ticker) && !moneyMarketTickers.has(ticker));
     }
 

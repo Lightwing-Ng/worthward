@@ -1,6 +1,6 @@
 """Shared web-runtime facade and explicit route-handler schema.
 
-Code version: v1.10.2
+Code version: v1.10.3
 - Changed: Require price and FX file fingerprints for cached Investment data.
 - Added: Private Portfolio lot assignments for the Investment workspace.
 - Added: Saved broker realized P&L display preference for Investment.
@@ -251,6 +251,7 @@ from app.services.market.market_data import (
     fetch_history,
     fetch_longbridge_realtime_quotes,
     fetch_one_minute_history_for_trading_date,
+    fetch_yahoo_chart_realtime_quotes,
     fetch_yfinance_realtime_quotes,
     has_compare_overnight_market_data_source,
     list_available_market_intervals,
@@ -725,6 +726,7 @@ _LATE_BOUND_RUNTIME_CALLABLES = frozenset(
         "fetch_longbridge_trade_stats",
         "fetch_one_minute_history_for_trading_date",
         "fetch_quote_profile",
+        "fetch_yahoo_chart_realtime_quotes",
         "fetch_yfinance_realtime_quotes",
         "get_longbridge_cli_auth_status",
         "has_compare_overnight_market_data_source",

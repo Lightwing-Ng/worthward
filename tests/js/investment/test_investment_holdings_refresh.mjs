@@ -1,4 +1,4 @@
-/* Code version: v1.0.0
+/* Code version: v1.0.1
  * A Holdings refresh shares work only for the current prices and ledger.
  */
 import assert from 'node:assert/strict';
@@ -81,6 +81,47 @@ afterEach(() => {
         if (value === undefined) delete globalThis[key];
         else globalThis[key] = value;
     }
+});
+
+test('one holdings poll puts open positions first without losing other symbols', async (t) => {
+    const tickers = Array.from({length: 40}, (_, index) => `SYM${index}`);
+    runtime.getAvailableInvestmentStockTickers = () => [...tickers, 'TEST', 'TEST', 'FUND', 'FX'];
+    runtime.getMoneyMarketTickerSet = () => new Set(['FUND']);
+    runtime.isForexPairTicker = ticker => ticker === 'FX';
+    runtime.buildInvestmentRequestOptions = options => options;
+    const requests = [];
+    t.mock.method(globalThis, 'fetch', async (url, options) => {
+        const query = new URL(url, 'http://localhost').searchParams;
+        requests.push(query.getAll('ticker'));
+        return {ok: true, json: async () => ({success: true, quotes: [{ticker: 'TEST'}]})};
+    });
+    const quotes = await runtime.requestInvestmentRealtimeQuotes(runtime.getInvestmentRealtimeHoldingsTickers());
+    assert.deepEqual(requests, [['TEST', ...tickers]]);
+    assert.deepEqual(quotes, [{ticker: 'TEST'}]);
+});
+
+test('oversized quote polls run sequentially, retain partial results and honor cancellation', async (t) => {
+    const tickers = Array.from({length: 150}, (_, index) => `SYM${index}`);
+    runtime.buildInvestmentRequestOptions = options => options;
+    runtime.isLifecycleInterruptedFetch = () => false;
+    const controller = new AbortController();
+    const sizes = [];
+    let active = 0;
+    let peak = 0;
+    t.mock.method(globalThis, 'fetch', async (url, {signal}) => {
+        assert.equal(signal, controller.signal);
+        sizes.push(new URL(url, 'http://localhost').searchParams.getAll('ticker').length);
+        peak = Math.max(peak, ++active);
+        await Promise.resolve();
+        active -= 1;
+        if (sizes.length === 1) throw new Error('connection error');
+        controller.abort();
+        return {ok: true, json: async () => ({quotes: [{ticker: 'SYM64'}]})};
+    });
+    const quotes = await runtime.requestInvestmentRealtimeQuotes(tickers, {signal: controller.signal});
+    assert.equal(peak, 1);
+    assert.deepEqual(sizes, [64, 64]);
+    assert.deepEqual(quotes, [{ticker: 'SYM64'}]);
 });
 
 test('dashboard reuses one replay for corrected Holdings weights and dated realized sales', (t) => {

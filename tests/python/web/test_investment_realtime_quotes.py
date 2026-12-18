@@ -1,16 +1,20 @@
 """Realtime investment quote endpoint boundary coverage.
 
-Code version: v1.0.0
+Code version: v1.0.1
 """
 
 from __future__ import annotations
 
+import time
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError
 
 import pandas as pd
 
 from app import create_app
+from app.services.market.market_data import YfinanceDownloadError
+from tests.factories.market import market_frame, ohlc_frame_for_dates
 
 
 class InvestmentRealtimeQuotesTests(unittest.TestCase):
@@ -76,3 +80,132 @@ class InvestmentRealtimeQuotesTests(unittest.TestCase):
         self.assertEqual(response.get_json()["quotes"], [
             {"ticker": "AAPL", "price": 200.0, "source": "yfinance"},
         ])
+
+
+class HoldingsChartRecoveryTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.clock = pd.Timestamp("2026-12-18T13:44:30Z")
+        self.enterContext(patch.object(pd.Timestamp, "now", side_effect=lambda tz=None: self.clock))
+        self.enterContext(patch.dict("os.environ", {"WORTHWARD_REMOTE_MARKET_ACCESS": "enabled"}))
+        self.enterContext(patch("app.services.market.market_data._yfinance_rate_limit_until", time.monotonic() + 300))
+        self.enterContext(patch("app.services.market.market_data._chart_quote_retry_at", 0.0))
+        self.longbridge = self.enterContext(patch("app.web.runtime.fetch_longbridge_realtime_quotes", return_value=[]))
+        self.chart = self.enterContext(patch("app.services.market.market_data.download_yahoo_chart_history"))
+        self.client = create_app().test_client()
+
+    def quotes(self, tickers: str) -> dict:
+        return self.client.get("/api/investment/realtime-quotes", query_string={"tickers": tickers}).get_json()
+
+    def test_recover_missing_us_price_during_yfinance_backoff(self) -> None:
+        self.longbridge.return_value = [{
+            "ticker": "QQQ", "price": 123.25, "source": "longbridge", "market": "US",
+            "session": "pre", "session_date": "2026-12-18", "timestamp": "2026-12-18 08:43",
+        }]
+        self.chart.return_value = ohlc_frame_for_dates("AAPL", ["2026-12-18T13:43:16Z"]).set_index("Date")
+        with (
+            patch("app.services.market.market_data.yf.download") as download,
+            patch("app.services.market.market_data.write_market_frame_atomic") as write,
+        ):
+            result = self.quotes("QQQ,AAPL,700.HK")
+        self.assertEqual(result["source"], "mixed")
+        self.assertEqual(result["quotes"], [self.longbridge.return_value[0], {
+            "ticker": "AAPL", "price": 200.0, "timestamp": "2026-12-18 08:43",
+            "session": "pre", "session_date": "2026-12-18", "source": "yahoo_chart", "market": "US",
+        }])
+        self.chart.assert_called_once()
+        self.assertEqual(self.chart.call_args.args[0], "AAPL")
+        self.assertTrue(self.chart.call_args.kwargs["prepost"])
+        download.assert_not_called()
+        write.assert_not_called()
+
+    def test_chart_recovery_rejects_bad_prices_and_wrong_sessions(self) -> None:
+        for at, value in [
+            ("2026-12-17T13:42:00Z", 100), ("2026-12-18T08:59:00Z", 100),
+            ("2026-12-18T13:44:59Z", 100), ("2026-12-18T13:42:00Z", 0),
+            ("2026-12-18T13:42:00Z", float("inf")),
+        ]:
+            with self.subTest(at=at, value=value):
+                frame = ohlc_frame_for_dates("QQQ", [at]).set_index("Date")
+                frame["Close"] = value
+                self.chart.return_value = frame
+                self.assertFalse(self.quotes("QQQ")["quotes"])
+
+    def test_chart_recovery_drops_quotes_if_request_crosses_regular_open(self) -> None:
+        def chart_at_open(*args, **kwargs):
+            self.clock = pd.Timestamp("2026-12-18T14:30:01Z")
+            return ohlc_frame_for_dates("QQQ", ["2026-12-18T13:40:00Z"]).set_index("Date")
+
+        self.chart.side_effect = chart_at_open
+        self.assertFalse(self.quotes("QQQ")["quotes"])
+        self.chart.assert_called_once()
+
+    def test_chart_recovery_accepts_a_trade_that_arrives_during_download(self) -> None:
+        def fresh_trade(*args, **kwargs):
+            self.clock += pd.Timedelta(seconds=7)
+            return ohlc_frame_for_dates("QQQ", ["2026-12-18T13:44:34Z"]).set_index("Date")
+
+        self.chart.side_effect = fresh_trade
+        result = self.quotes("QQQ")
+        self.assertEqual(result["count"], 1)
+        self.assertEqual(result["quotes"][0]["timestamp"], "2026-12-18 08:44")
+
+    def test_chart_recovery_is_bounded_and_preserves_partial_results(self) -> None:
+        def recover(ticker, **kwargs):
+            if ticker == "QQQ":
+                raise TimeoutError()
+            return ohlc_frame_for_dates(ticker, ["2026-12-18T13:43:00Z"]).set_index("Date")
+
+        self.chart.side_effect = recover
+        quotes = self.quotes("QQQ,AAPL,MSFT,SPY,NVDA,IBM")["quotes"]
+        self.assertEqual([row["ticker"] for row in quotes], ["AAPL", "MSFT", "SPY"])
+        self.assertEqual(self.chart.call_count, 4)
+
+    def test_chart_recovery_respects_its_own_rate_limit(self) -> None:
+        self.chart.side_effect = HTTPError("https://example.invalid", 429, "Too Many Requests", {}, None)
+        self.assertFalse(self.quotes("QQQ")["quotes"])
+        self.assertFalse(self.quotes("QQQ")["quotes"])
+        self.chart.assert_called_once()
+
+    def test_large_cold_poll_stops_at_the_first_yfinance_limit(self) -> None:
+        self.chart.side_effect = lambda ticker, **kwargs: ohlc_frame_for_dates(
+            ticker, ["2026-12-18T13:43:00Z"]
+        ).set_index("Date")
+        with (
+            patch("app.services.market.market_data._yfinance_rate_limit_until", 0.0),
+            patch("app.services.market.market_data._yfinance_rate_limit_failures", 0),
+            patch(
+                "app.services.market.market_data._download_daily_history_with_yfinance",
+                side_effect=YfinanceDownloadError("Too Many Requests. Rate limited."),
+            ) as download,
+        ):
+            result = self.quotes("QQQ,AAPL,MSFT,SPY,NVDA,IBM")
+        download.assert_called_once()
+        self.assertEqual(download.call_args.args[0], "QQQ")
+        self.assertEqual(result["count"], 4)
+        self.assertEqual(result["source"], "yahoo_chart")
+
+    def test_chart_recovery_stays_off_when_disabled_overnight_or_closed(self) -> None:
+        with patch.dict("os.environ", {"WORTHWARD_REMOTE_MARKET_ACCESS": "disabled"}):
+            self.assertFalse(self.quotes("QQQ")["quotes"])
+        for at in ("2026-12-18T08:30:00Z", "2026-12-19T15:30:00Z"):
+            self.clock = pd.Timestamp(at)
+            self.assertFalse(self.quotes("QQQ")["quotes"])
+        self.chart.assert_not_called()
+
+    def test_large_healthy_poll_reads_each_symbol_once(self) -> None:
+        tickers = ["QQQ", "AAPL", "MSFT", "SPY", "NVDA"]
+        history = pd.concat(
+            {ticker: market_frame(ticker, intraday=True).set_index("Date") for ticker in tickers[1:]},
+            axis=1,
+        ).swaplevel(axis=1)
+        with (
+            patch("app.services.market.market_data._yfinance_rate_limit_until", 0.0),
+            patch(
+                "app.services.market.market_data._download_daily_history_with_yfinance",
+                side_effect=[market_frame("QQQ", intraday=True), history],
+            ) as download,
+        ):
+            quotes = self.quotes(",".join(tickers))["quotes"]
+        self.assertEqual([row["ticker"] for row in quotes], tickers)
+        self.assertEqual([call.args[0] for call in download.call_args_list], ["QQQ", tickers[1:]])
+        self.chart.assert_not_called()
