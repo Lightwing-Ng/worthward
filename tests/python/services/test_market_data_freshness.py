@@ -1,7 +1,7 @@
 """
 Tests for daily market data freshness safeguards.
 
-Code version: v0.22.5
+Code version: v0.22.6
 """
 
 from __future__ import annotations
@@ -1308,6 +1308,7 @@ class MarketDataFreshnessTests(unittest.TestCase):
             cli_json.call_args.args[1],
             ["quote", "DRAM.US", "--format", "json"],
         )
+        self.assertEqual(cli_json.call_args.kwargs["timeout_seconds"], 20)
 
     def test_longbridge_realtime_quotes_keep_regular_price_without_provider_timestamp(self) -> None:
         settings = BrokerSettings(

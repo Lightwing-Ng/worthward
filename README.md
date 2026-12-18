@@ -1,6 +1,6 @@
 # Worthward
 
-Documentation version: `v3.48.3`
+Documentation version: `v3.48.4`
 
 `Worthward` is a local-first Flask web app for comparing supported-market stock tickers and historical market caps, building weighted portfolios, simulating dollar-cost averaging, running single- and multi-ticker strategy backtests, and inspecting locally imported investment records from a server-rendered workspace backed by on-disk caches. Optional Longbridge connectivity powers protected live-trading workflows, while IBKR remains file-import-only.
 
@@ -447,15 +447,23 @@ including weekends and holidays, configured
 Longbridge quotes retain the latest completed NYSE trading day's timestamped
 post-market price for Holdings valuation without a live-session indicator.
 Missing, stale, future-dated, or invalid post-market timestamps are rejected.
-Other unresolved quotes also fall back to batched
-`yfinance` requests, which make at most one rotating individual recovery request
-per poll. Investment polling and its server-side complete-batch cache use a
-60-second interval. US batches expire at a session or trading-date change,
-and cache hits keep the original fetch time. An
-explicit Yahoo rate limit pauses all yfinance requests for 5 minutes, then uses
-bounded exponential backoff up to 30 minutes for repeated limits. Each returned
-quote identifies its provider, and a mixed response preserves that per-quote
-provenance.
+Holdings requests open positions first and sends batches of up to 64 symbols
+sequentially to avoid simultaneous CLI connections. Each Longbridge quote
+command has a 20-second timeout. Missing symbols fall back to `yfinance`.
+For more than four missing symbols, the client reads the first one before
+requesting the rest so a rate limit can stop the batch early. An incomplete
+batch gets at most one rotating individual recovery attempt.
+An explicit rate limit pauses that client for 5 minutes, with exponential
+backoff up to 30 minutes. During the pause, the separate Yahoo Chart transport
+can recover up to four unresolved US symbols per batch from one-minute bars
+in the current pre-market, regular, or post-market session. A Chart HTTP 429
+pauses that recovery for at least 5 minutes. The response preserves each
+quote's provider and trade time. Chart prices never receive the Longbridge
+extended-hours marker or change stored price history.
+
+Investment waits 60 seconds between polls. Its server-side cache retains
+complete batches for 60 seconds and preserves the original fetch time.
+US batches expire at a session or trading-date change.
 
 ### Yahoo Finance proxy and TLS configuration
 

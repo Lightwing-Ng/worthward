@@ -1,6 +1,6 @@
 # Architecture guide
 
-Documentation version: `v1.152.3`
+Documentation version: `v1.152.4`
 
 ## Canonical SQLite persistence
 
@@ -2199,9 +2199,13 @@ sets of values.
 - Live account and order APIs authorize a request through either a signed browser
   session established by the six-digit PIN or a configured, correctly presented
   access token of at least 32 characters. The PIN unlock remains browser-session-only.
-- A Yahoo rate-limit signal pauses every yfinance request routed through the
-  shared market-data service; the backoff is bounded and browser Investment
-  polling must not bypass it with per-ticker request fan-out.
+- A yfinance rate limit pauses all requests through that client, including
+  individual retries. Holdings sends sequential batches with open positions
+  first. During the pause, the server can read one-minute bars through the
+  separate Yahoo Chart transport for up to four unresolved US symbols per
+  batch. Chart has its own HTTP 429 cooldown. Only bars from the active
+  pre-market, regular, or post-market session can supply a quote. The API
+  preserves the source and timestamp without writing to price history.
 - Investment identity labels treat bare US tickers and their `.US` aliases as
   one placeholder family. A valid stored name is preserved across a degraded
   yfinance profile refresh; a vetted fallback is rendered in memory without

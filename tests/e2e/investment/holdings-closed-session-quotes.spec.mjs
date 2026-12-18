@@ -1,4 +1,4 @@
-/* Holdings quote fallback and overnight rollover. Code version: v1.1.0 */
+/* Holdings quote fallback and overnight rollover. Code version: v1.1.1 */
 
 import {expect, test} from '@playwright/test';
 import {mockInvestmentReadApis} from '../critical_flows/support.mjs';
@@ -69,6 +69,38 @@ for (const scenario of [
         expect(errors).toEqual([]);
     });
 }
+
+test('Holdings applies a pre-market Chart recovery without a provider label or broker pulse', async ({page}) => {
+    await page.clock.setFixedTime(new Date('2026-12-18T13:44:00Z'));
+    await mockInvestmentReadApis(page, {
+        startingCash: 10_000,
+        transactions: [{
+            ledger_no: 1, broker: 'schwab', date: '2026-12-16', type: 'buy',
+            ticker: 'QQQ', currency: 'USD', quantity: 10, price: 100, amount: -1_000,
+        }],
+        priceHistoryByTicker: {QQQ: [{date: '2026-12-16', close: 100}, {date: '2026-12-17', close: 120}]},
+        marketSession: {
+            session: 'pre', session_date: '2026-12-18', is_trading_day: true, is_realtime_allowed: true,
+        },
+        realtimeQuotes: [],
+        intradayRows: () => [],
+    });
+    await page.route('**/api/investment/realtime-quotes?*', route => route.fulfill({json: {
+        success: true,
+        quotes: [{
+            ticker: 'QQQ', price: 124.56, timestamp: '2026-12-18 08:43',
+            session: 'pre', session_date: '2026-12-18', market: 'US', source: 'yahoo_chart',
+        }],
+    }}));
+    await page.goto('/trade/investment?view=holdings');
+    const panel = page.locator('#investment_holdings_panel:not([hidden])');
+    const row = panel.locator('.investment-holdings-table-scroll tr[data-investment-holdings-ticker="QQQ"]');
+    await expect(row.locator('[data-investment-live-field="last"]')).toHaveText('124.56');
+    await expect(row.locator('[data-investment-live-field="market_value"]')).toHaveText('1,245.60');
+    await expect(panel.locator('[data-investment-live-field="summary_total_equity"]')).toHaveText('10,245.60');
+    await expect(panel).not.toContainText(/yahoo|longbridge|fallback/i);
+    await expect(page.locator('[data-investment-equity-live-marker]')).toBeHidden();
+});
 
 test('Holdings restores the baseline when a later overnight response omits a ticker', async ({page}) => {
     await page.addInitScript(() => {
