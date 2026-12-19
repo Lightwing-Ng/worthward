@@ -3,7 +3,7 @@ pandas==3.1.2
 pyarrow==26.0.1
 yfinance==1.8.0
 # urllib3 2.x requires OpenSSL 1.1.1 or later. The supported runtime uses OpenSSL 3.
-urllib3==2.8.0
+urllib3==2.8.1
 longbridge==5.7.0
 openpyxl==3.1.5
 curl_cffi~=0.17.1
