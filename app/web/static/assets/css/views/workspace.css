@@ -1,4 +1,4 @@
-/* Code version: v1.33.1 */
+/* Code version: v1.34.0 */
 /* Align modal titles with dismiss controls and body copy with topic icons. */
 /* Match the approved waiting notification's heading and supporting-copy hierarchy. */
 /* Reuse the canonical Frosted glass material for modal banner surfaces. */
@@ -2692,6 +2692,33 @@ footer {
     height: 100% !important;
 }
 
+.price-subplot-listing-unit,
+.price-subplot-market-status,
+.price-subplot-no-data {
+    position: absolute;
+    margin: 0;
+    color: var(--muted);
+    font-size: var(--font-ui-sm);
+}
+
+.price-subplot-listing-unit {
+    inset-block-start: 0;
+    inset-inline-start: 0;
+}
+
+.price-subplot-market-status {
+    inset-block-start: 0;
+    inset-inline-end: 0;
+    text-align: end;
+}
+
+.price-subplot-no-data {
+    inset-block-start: 45%;
+    inset-inline: 12px;
+    text-align: center;
+    pointer-events: none;
+}
+
 .price-subplot-market-marker {
     position: absolute;
     z-index: var(--layer-inline-overlay);
@@ -2700,6 +2727,21 @@ footer {
 
 .price-subplot-market-marker[hidden] {
     display: none;
+}
+
+.price-subplot-market-marker[data-marker-state="delayed"],
+.price-subplot-market-marker[data-marker-state="before-exchange"] {
+    box-sizing: border-box;
+    width: 10px;
+    height: 10px;
+    border: 2px solid var(--muted);
+    background: var(--bg);
+    box-shadow: none;
+}
+
+.price-subplot-market-marker:is([data-marker-state="delayed"], [data-marker-state="before-exchange"])::before,
+.price-subplot-market-marker:is([data-marker-state="delayed"], [data-marker-state="before-exchange"])::after {
+    content: none;
 }
 
 .price-subplot-chip-loading {

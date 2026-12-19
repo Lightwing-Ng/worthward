@@ -1,7 +1,8 @@
 /**
  * Investment transaction-table replay and dashboard composition.
  *
- * Code version: v1.6.4
+ * Code version: v1.6.5
+ * - Changed: Only show quote metadata for prices used in the initial valuation.
  * - Optimized: Index same-day funding and render history once after restoring URL filters.
  * - Fixed: Cash-only rows no longer create holdings or require security prices.
  * - Fixed: Replay values the final position set and keeps current daily closes.
@@ -1275,10 +1276,10 @@ async function renderTransactionTable(transactions, {
         // Use eligible preloaded quotes for the first render. The poller replaces them.
         const embeddedQuotes = runtime.getInvestmentEmbeddedRealtimeQuotes();
         const bootstrapRealtimeQuotes = runtime.mergeInvestmentRealtimeQuotePayloads(embeddedQuotes);
-        runtime.rememberInvestmentRealtimeQuotes(bootstrapRealtimeQuotes);
         const bootstrapSessionQuotes = aggregateSecurityTransferState.blocked
             ? []
             : bootstrapRealtimeQuotes.filter((quote) => runtime.shouldApplyInvestmentRealtimePriceForHoldings(quote));
+        runtime.rememberInvestmentRealtimeQuotes(bootstrapSessionQuotes);
         if (bootstrapSessionQuotes.length) {
             runtime.applyInvestmentSessionRealtimePrices(latestPrices, bootstrapSessionQuotes);
             if (runtime.isInvestmentDailyEquityLiveRange()) {

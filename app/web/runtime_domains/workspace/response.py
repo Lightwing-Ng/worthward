@@ -1,6 +1,6 @@
 """Render the final workspace template from an evaluated workspace context.
 
-Code version: v0.3.0
+Code version: v0.4.0
 """
 
 from __future__ import annotations
@@ -63,9 +63,11 @@ def render_workspace_response(
             format_display_date=ctx.format_display_date,
             chart_trading_date=values["chart_trading_date_value"]
             or values["exact_start_value"],
-            comparison_current_date=ctx.pd.Timestamp.now(tz="Asia/Shanghai").strftime(
-                "%Y-%m-%d"
-            ),
+            comparison_current_date=ctx.current_one_day_compare_trading_date(
+                [item.ticker for item in values["series"]],
+                ctx.pd.Timestamp.now(tz="Asia/Shanghai"),
+                include_overnight=values["period"] == "1d" and values["include_overnight"],
+            ).isoformat(),
             version=ctx.app_meta.get("version", ctx.CODE_VERSION),
             updated_on=ctx.app_meta.get("updated_on", ""),
             current_view=values["current_view"],

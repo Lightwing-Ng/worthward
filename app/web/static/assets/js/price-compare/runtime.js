@@ -1,8 +1,15 @@
-/* Code version: v1.5.1 */
+/* Code version: v1.9.0 */
 ((globalScope) => {
 	const timezoneLabelFormatters = new Map();
 	const shortMonthFormatter = new Intl.DateTimeFormat("en-US", {month: "short", timeZone: "UTC"});
 	const LONG_RANGE_TOOLTIP_PERIODS = new Set(["6mo", "1y", "2y", "3y", "5y", "10y", "max"]);
+	const US_SESSIONS = new Set(["pre", "intraday", "post", "overnight"]);
+	const priceSessionDate = (session) => {
+		if (session?.session !== "off") return session?.session_date;
+		// A holiday's calendar date differs from the last traded date.
+		const days = Array.isArray(session.trading_days) ? session.trading_days : [];
+		return days.at(-1) || (session.is_trading_day === true ? session.session_date : "");
+	};
 	const escapeTooltipHtml = (value) => String(value ?? "")
 		.replaceAll("&", "&amp;")
 		.replaceAll("<", "&lt;")
@@ -11,14 +18,57 @@
 		.replaceAll("'", "&#39;");
 
 	const createPriceMarketSession = ({getEndpoint, getMarkers}) => {
-		let session = null;
+		let usSession = null;
+		let usSessionReceived = 0;
+		let listingSessions = {};
+		let listingSessionsReceived = 0;
 		let boundaryTimer = 0;
 		let pendingRequest = null;
 
 		const syncMarker = (marker) => {
-			marker.hidden = !session;
-			if (marker.hidden) return;
-			let label = marker.dataset.activeLabel;
+			const usListing = marker.dataset.priceMarket === "US";
+			const session = usListing ? usSession : listingSessions[marker.dataset.listing];
+			const received = usListing ? usSessionReceived : listingSessionsReceived;
+			const current = session ? getSessionCurrentMinute(session, received) : null;
+			const end = parseRawMinute(session?.session_end);
+			const active = session?.is_realtime_allowed === true && (end === null || (current !== null && current < end));
+			const oneDay = marker.dataset.priceRequiresFreshBar === "1";
+			const matchingDate = priceSessionDate(session) === marker.dataset.priceTradingDate;
+			const overnightExcluded = oneDay && session?.session === "overnight"
+				&& marker.dataset.priceIncludesOvernight !== "1";
+			const barAge = oneDay && active ? priceBarAgeInSession(marker, session, current) : null;
+			const fresh = active && (!oneDay || (barAge !== null && barAge <= 3));
+			const delayed = !usListing && barAge !== null && !fresh;
+			const beforeExchange = oneDay && fresh && usListing && session.exchange_overnight_phase === "pre_exchange";
+			const markerState = beforeExchange ? "before-exchange" : delayed ? "delayed" : fresh ? "live" : "";
+			marker.hidden = !markerState;
+			marker.dataset.markerState = markerState;
+			const status = marker.parentElement?.querySelector("[data-price-subplot-market-status]");
+			if (status) {
+				const quote = marker.dataset.priceQuoteOnly === "1";
+				const closed = session?.session === "off" && marker.dataset.priceQuoteStatus === "market_closed";
+				status.hidden = !oneDay || (!active && !closed) || !matchingDate || (fresh && !quote);
+				if (!status.hidden) {
+					const kind = overnightExcluded ? "excluded" : quote ? (fresh ? "quote" : "lastQuote")
+						: marker.dataset.priceLastObservedBar ? "delayed" : "waiting";
+					if (status.dataset.state !== kind) {
+						status.dataset.state = kind;
+						status.textContent = status.dataset[kind + "Label"];
+					}
+				}
+			}
+			if (marker.hidden) {
+				marker.removeAttribute("aria-label");
+				marker.removeAttribute("title");
+				return;
+			}
+			if (delayed || beforeExchange) {
+				const label = delayed ? marker.dataset.delayedPriceLabel : marker.dataset.beforeExchangePriceLabel;
+				marker.setAttribute("aria-label", label);
+				marker.title = label;
+				return;
+			}
+			let label = usListing ? marker.dataset.activeLabel : marker.dataset.listingActiveLabel;
 			if (session.session === "overnight") {
 				label = marker.dataset.overnightLabel;
 				if (session.exchange_overnight_phase === "pre_exchange") {
@@ -31,8 +81,25 @@
 			marker.title = label;
 		};
 
+		const setPlotPosition = (chart, marker, x, y) => {
+			if (!marker) return;
+			chart.$priceMarketSessionMarker = marker;
+			if (Number.isFinite(x) && Number.isFinite(y)) {
+				marker.style.left = x + "px";
+				marker.style.top = y + "px";
+			}
+			syncMarker(marker);
+		};
+
+		const setListingSessions = (sessions) => {
+			listingSessions = sessions || {};
+			listingSessionsReceived = globalScope.performance.now();
+			getMarkers().forEach(syncMarker);
+		};
+
 		const setSession = (value) => {
-			session = value;
+			usSession = value;
+			usSessionReceived = globalScope.performance.now();
 			getMarkers().forEach(syncMarker);
 		};
 
@@ -49,6 +116,7 @@
 		);
 		const scheduleBoundary = (payload) => {
 			globalScope.clearTimeout(boundaryTimer);
+			boundaryTimer = 0;
 			const delay = parseServerTime(payload.next_status_change_at) - parseServerTime(payload.as_of);
 			if (!(delay > 0 && delay < 2 ** 31)) return;
 			// Measure from the server's status timestamp so client clock skew cannot move the boundary.
@@ -59,8 +127,11 @@
 		};
 
 		const refresh = async () => {
+			const markers = getMarkers();
+			markers.forEach(syncMarker);
+			if (usSession?.session === "off" && boundaryTimer) return usSession;
 			const endpoint = getEndpoint();
-			if (!endpoint || pendingRequest || !getMarkers().length) return;
+			if (!endpoint || pendingRequest || !markers.some((marker) => marker.dataset.priceMarket === "US")) return;
 			const request = new AbortController();
 			pendingRequest = request;
 			const requestTimeout = globalScope.setTimeout(() => request.abort(), 10000);
@@ -72,9 +143,11 @@
 				const payload = response.ok ? await response.json() : null;
 				if (pendingRequest !== request) return;
 				if (payload?.success) scheduleBoundary(payload);
-				setSession(payload?.success && payload.is_realtime_allowed === true
-					&& ["pre", "intraday", "post", "overnight"].includes(payload.session)
-					? payload : null);
+				const valid = payload?.success && (payload.is_realtime_allowed === true
+					? US_SESSIONS.has(payload.session)
+					: payload.is_realtime_allowed === false && payload.session === "off");
+				setSession(valid ? payload : null);
+				return usSession;
 			} catch (_error) {
 				if (pendingRequest === request) setSession(null);
 			} finally {
@@ -83,7 +156,7 @@
 			}
 		};
 
-		return {refresh, reset, syncMarker};
+		return {refresh, reset, setListingSessions, setPlotPosition};
 	};
 
 	const createSessionAxis = ({bootstrap, state, chartAxis, yAxisMinWidth}) => {
@@ -113,12 +186,6 @@
 			if (value === null || value === undefined || value === "") return null;
 			const numeric = Number(value);
 			return Number.isFinite(numeric) ? numeric : null;
-		};
-	
-		const parseRawMinute = (value) => {
-			const match = String(value || "").match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})$/);
-			if (!match) return null;
-			return Math.floor(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]), Number(match[4]), Number(match[5])) / 60000);
 		};
 	
 		const buildOneDayUsSessionDividerIndexes = (rawDates, includeOvernight = false) => {
@@ -732,13 +799,264 @@
 		return {pauseHandleJelly, clearHandleJelly, clearAllHandleJelly, settleHandleJelly};
 	};
 
+	const readPriceComparisonSelection = () => {
+		const params = new URLSearchParams(globalScope.location.search);
+		const urlState = globalScope.WORTHWARD_WORKSPACE_URL_STATE?.parseWorkspaceUrlState?.(globalScope.location.href);
+		const effective = document.querySelector("[data-price-compare-range-mode]")?.dataset;
+		return {
+			period: effective?.priceComparePeriod || urlState?.period || (params.get("period") || params.get("range") || "").toLowerCase(),
+			rangeMode: effective?.priceCompareRangeMode || urlState?.rangeMode || (params.get("range") || "period").toLowerCase(),
+			tradingDate: effective?.priceCompareTradingDate || urlState?.date || params.get("trading_date") || params.get("exact_trading_date") || "",
+			includeOvernight: effective
+				? effective.priceCompareOvernight === "1"
+				: (urlState ? urlState.overnight === true : params.get("overnight") === "1" || params.get("include_overnight") === "1"),
+		};
+	};
+
+	const parseRawMinute = (value) => {
+		const match = String(value || "").match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})$/);
+		if (!match) return null;
+		return Math.floor(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]), Number(match[4]), Number(match[5])) / 60000);
+	};
+
+	const getSessionCurrentMinute = (session, received) => {
+		const asOf = String(session.as_of || "");
+		const wall = parseRawMinute(asOf.slice(0, 16));
+		if (wall === null) return null;
+		const seconds = Number(asOf.slice(17, 19)) || 0;
+		return wall + (globalScope.performance.now() - received + seconds * 1000) / 60000;
+	};
+
+	const priceBarAgeInSession = (marker, session, current) => {
+		const bar = parseRawMinute(marker.dataset.priceLiveQuote || marker.dataset.priceLastBar);
+		if (current === null || bar === null || bar > current) return null;
+		if (marker.dataset.priceTradingDate !== session.session_date) return null;
+		if (marker.dataset.priceMarket !== "US") {
+			const start = parseRawMinute(session.session_start);
+			return start !== null && bar >= start ? current - bar : null;
+		}
+		const openClock = {
+			overnight: session.overnight_open,
+			pre: session.premarket_open,
+			intraday: session.regular_open,
+			post: session.regular_close,
+		}[session.session];
+		let start = parseRawMinute(session.session_date + " " + openClock);
+		if (session.session === "overnight") {
+			if (marker.dataset.priceIncludesOvernight !== "1") return null;
+			if (session.exchange_overnight_phase === "exchange_session") {
+				const windows = Array.isArray(session.exchange_overnight_windows) ? session.exchange_overnight_windows : [];
+				start = parseRawMinute(windows.find((window) => window?.kind === "exchange_overnight")?.start);
+			} else if (start !== null) {
+				start -= 1440;
+			}
+		}
+		const seconds = Number(marker.dataset.priceQuoteSeconds) || 0;
+		return start !== null && bar >= start ? current - bar - seconds / 60 : null;
+	};
+
+	const reconcileLivePriceSeries = (previous, incoming, {sameDate, sources}) => {
+		const byTicker = new Map(incoming.map((item) => [item?.ticker, item]));
+		if (byTicker.size !== previous.length || previous.some((item) => !byTicker.has(item.ticker))) return null;
+		return previous.map((item) => {
+			const next = byTicker.get(item.ticker);
+			const axis = next.raw_dates;
+			const hasSameAxis = Array.isArray(axis) && axis.length
+				&& axis.length === item.raw_dates?.length
+				&& axis.every((timestamp, index) => timestamp === item.raw_dates[index]);
+			return sameDate && sources?.[item.ticker] === "pending" && hasSameAxis ? item : next;
+		});
+	};
+
+	const quoteSourceLabel = (observation) => {
+		if (observation?.source === "longbridge") return "Longbridge";
+		if (["yfinance", "yahoo_chart"].includes(observation?.source)) return "Yahoo";
+		return "";
+	};
+
+	const extendClosedPriceAxis = (series, quotes, tradingDate) => {
+		// Weekend charts may end at the last regular-session bar in local
+		// history. Extend every panel with empty slots, never carried prices.
+		const dates = series[0]?.raw_dates;
+		const end = parseRawMinute(dates?.at(-1));
+		if (end === null || dates.at(-1).slice(0, 10) !== tradingDate) return series;
+		let latest = end;
+		for (const quote of quotes.values()) {
+			if (quote.status === "market_closed" && quote.session_date === tradingDate
+				&& quote.timestamp.startsWith(tradingDate + " ")) {
+				latest = Math.max(latest, parseRawMinute(quote.timestamp) ?? end);
+			}
+		}
+		if (latest === end || latest - end > 1440 || !series.every((item) => (
+			item.raw_dates?.length === dates.length && item.raw_dates.every((date, index) => date === dates[index])
+			&& item.prices?.length === dates.length
+		))) return series;
+		const slots = Array.from({length: latest - end}, (_, index) => (
+			new Date((end + index + 1) * 60000).toISOString().slice(0, 16).replace("T", " ")
+		));
+		const empty = slots.map(() => null);
+		return series.map((item) => ({
+			...item,
+			raw_dates: item.raw_dates.concat(slots),
+			prices: item.prices.concat(empty),
+			candlestick_prices: item.candlestick_prices?.concat(empty),
+		}));
+	};
+
+	// Project the snapshot on the shared minute axis without rewriting OHLCV or
+	// treating a newer indicative price as traded volume.
+	const projectPriceQuote = (item, quote, {tradingDate, includeOvernight}) => {
+		if (!quote || quote.ticker !== item.ticker || quote.market !== "US"
+			|| !["live", "delayed", "market_closed", "last_available"].includes(quote.status) || !quoteSourceLabel(quote)
+			|| quote.session_date !== tradingDate || (quote.session === "overnight" && !includeOvernight)
+			|| !Number.isFinite(quote.price) || quote.price <= 0
+			|| !Number.isFinite(Date.parse(quote.observed_at)) || !Array.isArray(item.prices)) return item;
+		const index = item.raw_dates?.indexOf(quote.timestamp) ?? -1;
+		if (index < 0 || index >= item.prices.length) return item;
+		const later = item.prices.findLastIndex((price, i) => (
+			Number.isFinite(price) && item.candlestick_prices?.[i]?.synthetic !== true
+		));
+		if (index < later) return item;
+		const bar = item.candlestick_prices?.[index];
+		if (index === later && Number(bar?.v) > 0 && (
+			quote.status === "delayed" || (bar.source === "longbridge" && quote.source !== "longbridge")
+		)) return item;
+		const prices = item.prices.slice();
+		prices[index] = quote.price;
+		return {...item, prices, latestQuote: {...quote, index, quote_only: true}};
+	};
+
+	const createPriceQuotePoller = ({state, marketForTicker, isPriceComparison, renderPriceSubplots}) => {
+		let quoteRequestController = null;
+		let closedDate = "";
+		const latestQuotes = new Map();
+		const clear = () => {
+			quoteRequestController?.abort();
+			quoteRequestController = null;
+			closedDate = "";
+			latestQuotes.clear();
+		};
+
+		const refresh = async (session) => {
+			const endpoint = state.endpoints?.investmentRealtimeQuotes;
+			if (!endpoint || quoteRequestController || !session?.session_date || document.hidden || !isPriceComparison()) return;
+			const {period, includeOvernight} = readPriceComparisonSelection();
+			const tradingDate = priceSessionDate(session);
+			if (period !== "1d" || !tradingDate || tradingDate !== state.chart?.tradingDate
+				|| (session.session === "overnight" && !includeOvernight)) return;
+			const closed = session.session === "off" && session.is_realtime_allowed === false;
+			if (closed ? closedDate === tradingDate
+				: session.is_realtime_allowed !== true || !US_SESSIONS.has(session.session)) return;
+			const tickers = (state.chart.series || []).map((item) => item.ticker).filter((ticker) => (
+				marketForTicker(ticker) === "US" && /^[A-Z]+(?:[.-][A-Z])?(?:\.US)?$/i.test(ticker)
+			));
+			if (!tickers.length) return;
+			closedDate = closed ? tradingDate : "";
+			const params = new URLSearchParams();
+			tickers.forEach((ticker) => params.append("ticker", ticker));
+			const request = new AbortController();
+			quoteRequestController = request;
+			// Let a cold broker connection run through the next polling tick.
+			const timeout = globalScope.setTimeout(() => request.abort(), 60000);
+			let rows = [];
+			try {
+				const response = await globalScope.fetch(`${endpoint}?${params.toString()}`, {
+					headers: {Accept: "application/json"}, signal: request.signal,
+				});
+				const payload = response.ok ? await response.json() : null;
+				if (payload?.success && Array.isArray(payload.quotes) && !request.signal.aborted) rows = payload.quotes;
+			} catch (_error) {
+				// Mark missing observations below, including a failed entire batch.
+			} finally {
+				globalScope.clearTimeout(timeout);
+			}
+			if (request !== quoteRequestController) return;
+			quoteRequestController = null;
+			if (!isPriceComparison() || state.chart.tradingDate !== tradingDate) return;
+			let changed = false;
+			for (const ticker of tickers) {
+				const prior = latestQuotes.get(ticker);
+				const quote = rows.find((row) => row?.ticker === ticker && row.market === "US"
+					&& row.session_date === tradingDate && quoteSourceLabel(row)
+					&& typeof row.observed_at === "string" && /(?:Z|[+-]\d{2}:\d{2})$/.test(row.observed_at)
+					&& Number.isFinite(row.price) && row.price > 0 && Number.isFinite(Date.parse(row.observed_at))
+					&& row.timestamp === row.observed_at.slice(0, 16).replace("T", " ")
+					&& (closed ? row.status === "market_closed" && ["intraday", "post"].includes(row.session)
+						: row.session === session.session && ["live", "delayed"].includes(row.status)));
+				if (!quote || (prior && Date.parse(prior.observed_at) > Date.parse(quote.observed_at))) {
+					if (!prior || prior.status === "last_available") continue;
+					latestQuotes.set(ticker, {...prior, status: "last_available"});
+				} else {
+					if (prior && prior.observed_at === quote.observed_at && prior.price === quote.price
+						&& prior.source === quote.source && prior.status === quote.status) continue;
+					latestQuotes.set(ticker, quote);
+				}
+				changed = true;
+			}
+			if (changed) renderPriceSubplots();
+		};
+
+		const project = (series, includeOvernight) => {
+			if (!latestQuotes.size) return series;
+			const tradingDate = state.chart.tradingDate;
+			const aligned = closedDate === tradingDate ? extendClosedPriceAxis(series, latestQuotes, tradingDate) : series;
+			return aligned.map((item) => projectPriceQuote(item, latestQuotes.get(item.ticker), {tradingDate, includeOvernight}));
+		};
+		return {clear, project, refresh};
+	};
+
+	const bindPriceMarketMarker = (canvas, {market, oneDay, rawDate, candle, tradingDate, includeOvernight}) => {
+		const marker = oneDay || market === "US"
+			? canvas.parentElement?.querySelector("[data-price-market-session-marker]") : null;
+		if (!marker || (market === "US" && !/^[A-Z]+(?:[.-][A-Z])?(?:\.US)?$/i.test(marker.dataset.listing))) return null;
+		Object.assign(marker.dataset, {
+			priceMarket: market,
+			priceRequiresFreshBar: oneDay ? "1" : "0",
+			priceLastBar: candle?.synthetic !== true && !candle?.quote_only && Number(candle?.v) > 0 ? rawDate || "" : "",
+			priceQuoteOnly: candle?.quote_only ? "1" : "0",
+			priceQuoteStatus: candle?.status || "",
+			priceLiveQuote: candle?.status === "live" && candle.observed_at ? rawDate : "",
+			priceQuoteSeconds: candle?.observed_at?.slice(17, 19) || "0",
+			priceLastObservedBar: rawDate || "",
+			priceTradingDate: tradingDate || "",
+			priceIncludesOvernight: includeOvernight ? "1" : "0",
+		});
+		return marker;
+	};
+
+	const syncPriceListingUnit = (canvas, item, observation, rawDate) => {
+		const label = canvas.parentElement?.querySelector("[data-price-listing-unit]");
+		if (!label) return false;
+		label.hidden = !observation || !quoteSourceLabel(observation);
+		if (label.hidden) return false;
+		label.textContent = item.ticker;
+		label.title = "";
+		const source = quoteSourceLabel(observation);
+		if (source && rawDate) {
+			const clock = rawDate.slice(11, 16) + (observation.observed_at ? ":" + observation.observed_at.slice(17, 19) : "");
+			const precision = observation.interval_minutes === 5 ? " · 5 min" : "";
+			const quote = observation.quote_only ? " · " + label.dataset.quoteLabel : "";
+			label.title = source + " · " + clock + " ET" + precision + quote;
+			label.textContent += " · " + source + " · " + clock + " ET" + precision;
+		}
+		if (label.title) label.setAttribute("aria-label", label.textContent + ". " + label.title);
+		else label.removeAttribute("aria-label");
+		return true;
+	};
+
 	globalScope.WORTHWARD_PRICE_COMPARE_RUNTIME = Object.freeze({
-		VERSION: "v1.5.1",
+		VERSION: "v1.9.0",
 		animatePriceSubplotOrder,
+		bindPriceMarketMarker,
 		createPriceSubplotHandleJelly,
 		createChipRevealController,
 		createPriceMarketSession,
 		createSessionAxis,
 		escapeTooltipHtml,
+		createPriceQuotePoller,
+		quoteSourceLabel,
+		readPriceComparisonSelection,
+		reconcileLivePriceSeries,
+		syncPriceListingUnit,
 	});
 })(typeof window === "undefined" ? globalThis : window);

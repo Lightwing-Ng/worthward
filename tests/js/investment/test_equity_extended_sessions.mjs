@@ -1,4 +1,4 @@
-/* Tests for high-precision equity endpoints. Code version: v1.0.0 */
+/* Tests for high-precision equity endpoints. Code version: v1.1.0 */
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -37,15 +37,19 @@ test('evening overnight and pre-market connect one current valuation across cale
         {date: '2026-07-14 09:30', equity: 100},
     ];
 
-    assert.equal(runtime.rememberInvestmentOverviewRealtimeLinePoint({is_realtime: true, total_equity: 89}), true);
+    assert.equal(runtime.rememberInvestmentOverviewRealtimeLinePoint({is_realtime: true, total_equity: 89, realtime_timestamp: '2026-07-13 23:53'}), true);
     const overnight = runtime.mergeInvestmentOverviewRealtimeLinePoints(regularPoints);
     assert.deepEqual(overnight.map(({date, equity}) => [date, equity]), [
-        ['2026-07-10 15:58', 70], ['2026-07-13 09:30', 73], ['2026-07-13 15:58', 85], ['2026-07-13 23:55', 89],
+        ['2026-07-10 15:58', 70], ['2026-07-13 09:30', 73], ['2026-07-13 15:58', 85], ['2026-07-13 23:53', 89],
     ]);
+
+    assert.equal(overnight.at(-1).point.realtime_timestamp, '2026-07-13 23:53');
+    assert.equal(overnight.at(-1).point.valuation_timestamp, session.as_of);
+    assert.equal(runtime.rememberInvestmentOverviewRealtimeLinePoint({is_realtime: true, total_equity: 91}), false);
 
     session.session = 'pre';
     session.as_of = '2026-07-14T07:00:00-04:00';
-    assert.equal(runtime.rememberInvestmentOverviewRealtimeLinePoint({is_realtime: true, total_equity: 94}), true);
+    assert.equal(runtime.rememberInvestmentOverviewRealtimeLinePoint({is_realtime: true, total_equity: 94, realtime_timestamp: '2026-07-14 07:00'}), true);
     const premarket = runtime.mergeInvestmentOverviewRealtimeLinePoints(regularPoints);
     assert.deepEqual(premarket.map(({date, equity}) => [date, equity]), [
         ['2026-07-10 15:58', 70], ['2026-07-13 09:30', 73], ['2026-07-13 15:58', 85], ['2026-07-14 07:00', 94],
@@ -73,12 +77,12 @@ test('post-market keeps observed regular values and appends no more than one liv
         {date: '2026-07-13 15:59', equity: null},
         {date: '2026-07-13 16:00', equity: 105},
     ];
-    runtime.rememberInvestmentOverviewRealtimeLinePoint({is_realtime: true, total_equity: 104});
+    runtime.rememberInvestmentOverviewRealtimeLinePoint({is_realtime: true, total_equity: 104, realtime_timestamp: '2026-07-13 15:59'});
     session.session = 'post';
     session.as_of = '2026-07-13T17:00:00-04:00';
-    runtime.rememberInvestmentOverviewRealtimeLinePoint({is_realtime: true, total_equity: 106});
+    runtime.rememberInvestmentOverviewRealtimeLinePoint({is_realtime: true, total_equity: 106, realtime_timestamp: '2026-07-13 17:00'});
     session.as_of = '2026-07-13T17:01:00-04:00';
-    runtime.rememberInvestmentOverviewRealtimeLinePoint({is_realtime: true, total_equity: 108});
+    runtime.rememberInvestmentOverviewRealtimeLinePoint({is_realtime: true, total_equity: 108, realtime_timestamp: '2026-07-13 17:01'});
 
     const postmarket = runtime.mergeInvestmentOverviewRealtimeLinePoints(regularPoints);
     assert.deepEqual(postmarket.map(({date, equity}) => [date, equity]), [

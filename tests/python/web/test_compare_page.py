@@ -1,7 +1,7 @@
 """
 Tests for compare page ticker control rendering.
 
-Code version: v0.16.6
+Code version: v0.17.0
 """
 
 from __future__ import annotations
@@ -1062,13 +1062,136 @@ class ComparePageTests(unittest.TestCase):
                     "&axis_date=2026-07-14&live_date=2026-08-27&refresh=0"
                 )
 
+                prior = create_app().test_client().get(
+                    "/api/compare/live?ticker=000660.KS&ticker=QQQ&period=1d"
+                    "&axis_date=2026-07-14&live_date=2026-07-14&refresh=0"
+                )
+
+        # Both local listings are usable on a day with coverage in both markets.
+        self.assertEqual(prior.status_code, 200)
+        prior_payload = prior.get_json()
+        self.assertEqual(prior_payload["sources"], {"000660.KS": "local", "QQQ": "local"})
+        for item in prior_payload["series"]:
+            self.assertTrue(any(value is not None for value in item["prices"]), item["ticker"])
+
         payload = response.get_json()
         self.assertEqual(response.status_code, 200, payload)
         self.assertTrue(payload["success"])
         self.assertEqual(payload["liveDate"], "2026-08-27")
-        self.assertEqual(payload["sources"], {"000660.KS": "local", "QQQ": "local"})
-        for item in payload["series"]:
-            self.assertTrue(any(value is not None for value in item["prices"]), item["ticker"])
+        self.assertEqual(payload["sources"], {"000660.KS": "local", "QQQ": "pending"})
+        # Yesterday's US trades must not be relabeled as today's prices while
+        # the Korean market is open and the US market has yet to open.
+        korean, us = payload["series"]
+        self.assertEqual(korean["raw_dates"], us["raw_dates"])
+        self.assertTrue(any(value is not None for value in korean["prices"]))
+        self.assertTrue(all(value is None for value in us["prices"]))
+        self.assertIn("2026-08-26 20:00", korean["raw_dates"])
+        self.assertNotIn("2026-08-26 09:30", us["raw_dates"])
+
+    def test_prices_automatic_overnight_respects_source_and_explicit_opt_out(self) -> None:
+        today = "2026-12-18"
+
+        def history(ticker, **kwargs):
+            return ohlc_frame_for_dates(ticker, ["2026-12-17 21:01", "2026-12-18 09:30"])
+
+        with (
+            patch.object(pd.Timestamp, "now", return_value=pd.Timestamp("2026-12-18 14:00-05:00")),
+            patch("app.web.runtime.has_compare_overnight_market_data_source", return_value=True) as source,
+            patch("app.web.runtime.fetch_compare_one_day_overnight_history", side_effect=history) as overnight,
+            patch("app.web.runtime.fetch_compare_one_day_extended_history", side_effect=history),
+            patch("app.web.runtime.fetch_history", side_effect=lambda ticker, *a, **kw: close_frame_for_ticker(ticker)),
+            patch("app.web.runtime.fetch_quote_profile", side_effect=quote_profile_stub),
+            patch("app.web.runtime.record_ticker_usage"),
+        ):
+            client = create_app().test_client()
+            base = "/workspaces/prices?ticker=AAPL&ticker=MSFT&range=1d"
+            for available, choice, expected in (
+                (True, "", True), (True, "&overnight=0", False),
+                (True, "&overnight=0&overnight=1", True), (False, "", False),
+            ):
+                with self.subTest(source=available, choice=choice):
+                    source.return_value = available
+                    overnight.reset_mock()
+                    response = client.get(base + choice)
+                    self.assertEqual(response.status_code, 200)
+                    html = response.get_data(as_text=True)
+                    self.assertIn(f'data-price-compare-overnight="{int(expected)}"', html)
+                    self.assertIn(f'data-price-compare-trading-date="{today}"', html)
+                    self.assertEqual(overnight.called, expected)
+
+    def test_all_us_one_day_overnight_uses_exchange_date_across_both_midnights(self) -> None:
+        tickers = ("QQQ", "AAPL")
+        bars = [
+            "2026-12-04 19:55", "2026-12-06 21:03", "2026-12-07 09:30",
+            "2026-12-07 09:32", "2026-12-07 11:03", "2026-12-07 19:59",
+        ]
+        history = {ticker: ohlc_frame_for_dates(ticker, bars) for ticker in tickers}
+        query = "ticker=QQQ&ticker=AAPL&overnight=1"
+        for at, expected in (
+            ("2026-12-06 21:05-05:00", bars[1:2]),
+            ("2026-12-08 00:05+08:00", bars[1:5]),
+        ):
+            with (
+                self.subTest(reference=at),
+                patch.object(pd.Timestamp, "now", return_value=pd.Timestamp(at)),
+                patch("app.web.runtime.has_compare_overnight_market_data_source", return_value=True),
+                patch(
+                    "app.web.runtime.fetch_compare_one_day_overnight_history",
+                    side_effect=lambda ticker, **kwargs: history[ticker],
+                ) as overnight_fetch,
+                patch(
+                    "app.web.runtime.fetch_history",
+                    side_effect=lambda ticker, *args, **kwargs: close_frame_for_ticker(ticker),
+                ),
+                patch("app.web.runtime.fetch_quote_profile", side_effect=quote_profile_stub),
+                patch("app.web.runtime.record_ticker_usage"),
+            ):
+                client = create_app().test_client()
+                api = client.get(f"/api/compare/live?{query}&period=1d&refresh=0")
+                page = client.get(
+                    f"/workspaces/prices?{query}&range=exact&period=1d&trading_date=2026-12-07"
+                )
+                self.assertEqual(api.status_code, 200, api.get_json())
+                self.assertEqual(page.status_code, 200)
+                live = api.get_json()
+                self.assertEqual(live["currentComparisonDate"], "2026-12-07")
+                self.assertEqual(live["liveDate"], "2026-12-07")
+                self.assertTrue(live["liveSessionActive"])
+                match = re.search(
+                    r'<script id="worthward_state" type="application/json">(.*?)</script>',
+                    page.get_data(as_text=True),
+                    re.DOTALL,
+                )
+                self.assertIsNotNone(match)
+                state = json.loads(unescape(match.group(1)))
+                self.assertEqual(state["comparisonCurrentDate"], "2026-12-07")
+                self.assertEqual(state["chart"]["tradingDate"], "2026-12-07")
+                self.assertEqual(
+                    {str(call.kwargs["trading_date"]) for call in overnight_fetch.call_args_list},
+                    {"2026-12-07"},
+                )
+                for series in (*live["series"], *state["chart"]["series"]):
+                    self.assertEqual([
+                        bar["t"] for bar in series["ohlcv"]
+                        if bar["c"] is not None and not bar["synthetic"]
+                    ], expected)
+                    self.assertEqual(
+                        max(bar["t"] for bar in series["ohlcv"] if bar["c"] is not None),
+                        expected[-1],
+                    )
+
+    def test_one_day_us_windows_respect_nyse_holiday_and_early_close(self) -> None:
+        from app.services.analysis.comparisons import one_day_compare_market_windows
+
+        self.assertEqual(one_day_compare_market_windows(
+            "HSBC", "2026-11-26", include_extended_hours=True, include_overnight=True
+        ), [])
+        windows = one_day_compare_market_windows(
+            "HSBC", "2026-11-27", include_extended_hours=True, include_overnight=True
+        )
+        self.assertEqual(windows[-1], (
+            pd.Timestamp("2026-11-27 04:00"), pd.Timestamp("2026-11-27 16:59")
+        ))
 
     def test_one_day_price_page_keeps_new_us_listing_pending_before_first_quote(self) -> None:
         def _fetch_history(
@@ -1642,6 +1765,7 @@ class ComparePageTests(unittest.TestCase):
         self.assertNotIn("Unable to load this workspace", html)
         self.assertIn("Loaded on-demand 1-minute data for 000660.KS", html)
         refresh_mock.assert_called_once_with("000660.KS")
+        exact_day_fetch_mock.assert_called_once()
         self.assertEqual(exact_day_fetch_mock.call_args.args[0], "000660.KS")
         self.assertEqual(str(exact_day_fetch_mock.call_args.args[1]), "2026-07-23")
 

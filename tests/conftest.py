@@ -1,13 +1,16 @@
-"""Shared pytest fixtures for Flask integration tests. Code version: v1.2.0."""
+"""Shared pytest fixtures for Flask integration tests. Code version: v1.3.0."""
 
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import pytest
 from flask import Flask
 from flask.testing import FlaskClient
+
+from tests.support.archived_test_files import is_archived_test_copy
 
 # Configure the settings store before importing the application so every module-level
 # derived path remains isolated for the complete pytest process.
@@ -19,6 +22,13 @@ os.environ["WORTHWARD_MARKET_STORE_DIR"] = _PYTEST_MARKET_STORE.name
 os.environ["WORTHWARD_COMPUTE_ROOT"] = _PYTEST_COMPUTE_STORE.name
 os.environ["WORTHWARD_REMOTE_MARKET_ACCESS"] = "disabled"
 os.environ["WORTHWARD_LONGBRIDGE_CLI_ACCESS"] = "disabled"
+
+
+def pytest_ignore_collect(collection_path: Path, config: pytest.Config) -> bool | None:
+    """Keep Finder snapshots out of automatic discovery while allowing explicit runs."""
+    if is_archived_test_copy(collection_path, config.rootpath):
+        return True
+    return None
 
 
 def pytest_sessionfinish() -> None:

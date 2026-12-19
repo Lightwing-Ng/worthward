@@ -1,4 +1,4 @@
-/* Tests for the canonical Workspace URL state contract. Code version: v1.7.1 */
+/* Tests for the canonical Workspace URL state contract. Code version: v1.7.2 */
 
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
@@ -19,7 +19,7 @@ const createRuntime = () => {
 test("publishes the canonical Workspace query contract", () => {
     const api = createRuntime();
 
-    assert.equal(api.VERSION, "v1.6.0");
+    assert.equal(api.VERSION, "v1.7.0");
     assert.deepEqual(Array.from(api.getParameterNames()), [
         "ticker",
         "metric",
@@ -161,6 +161,25 @@ test("omits defaults and serializes custom ranges with stable semantic names", (
         ),
         "/workspaces/prices?ticker=NVDA&ticker=MSFT&range=custom&period=1d&date=2026-08-04&return=price",
     );
+});
+
+test("round trips explicit Prices overnight preferences without setting an automatic preference", () => {
+    const api = createRuntime();
+    const url = "http://localhost:8688/workspaces/prices?ticker=HSBC&range=1d";
+
+    for (const [query, choice, serialized] of [
+        ["", null, null],
+        ["&overnight=0", false, "0"],
+        ["&overnight=0&overnight=1", true, "1"],
+        ["&include_overnight=0", false, "0"],
+        ["&overnight=0&include_overnight=1", false, "0"],
+    ]) {
+        const parsed = api.parseWorkspaceUrlState(url + query);
+        assert.equal(parsed.overnight, choice);
+        const shareUrl = new URL(api.buildWorkspaceUrl(url, parsed), url);
+        assert.equal(shareUrl.searchParams.get("overnight"), serialized);
+        assert.equal(shareUrl.searchParams.has("include_overnight"), false);
+    }
 });
 
 test("keeps portfolio order aligned across repeated tickers and allocations", () => {

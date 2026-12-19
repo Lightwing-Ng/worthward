@@ -1,4 +1,4 @@
-/* Code version: v1.1.2 */
+/* Code version: v1.1.3 */
 import {
     expect,
     test,
@@ -481,12 +481,23 @@ test('keeps the range pill aligned after responsive sidebar resizing', async ({p
 });
 
 test('keeps the active one-day trading date when switching Price performance to Exact', async ({page}) => {
+    // The offline seed ends on July 14. The simulated active session must
+    // also be eligible when the date picker validates the rendered date.
+    const currentTradingDate = '2026-07-23';
+    await page.route('**/api/date-constraints?*', (route) => route.fulfill({
+        json: {
+            min_date: '2026-07-10',
+            max_date: currentTradingDate,
+            trading_dates: ['2026-07-10', '2026-07-13', '2026-07-14', currentTradingDate],
+            adjusted_start: currentTradingDate,
+            adjusted_end: currentTradingDate,
+        },
+    }));
     await page.goto('/workspaces/prices?ticker=QQQ&ticker=AAPL&period=1d');
     await page.locator('form.controls').evaluate((form) => {
         form.addEventListener('submit', (event) => event.preventDefault(), {capture: true});
     });
     await page.evaluate(() => {
-        const currentTradingDate = '2026-07-23';
         const staleReferenceDate = '2026-07-13';
         window.WORTHWARD_APP.chart.tradingDate = staleReferenceDate;
         for (const id of ['exact_trading_date', 'exact_start', 'exact_end']) {
@@ -496,8 +507,10 @@ test('keeps the active one-day trading date when switching Price performance to 
         if (summary) summary.textContent = '23 Jul 2026 CST';
     });
 
+    const validation = page.waitForResponse('**/api/date-constraints?*');
     await page.locator('.range-mode-shell label[for="range_exact"]').click();
 
+    expect(new URL((await validation).url()).searchParams.get('from')).toBe(currentTradingDate);
     await expect(page.locator('#exact_trading_date')).toHaveValue('2026-07-23');
     await expect(page.locator('#exact_start')).toHaveValue('2026-07-23');
     await expect(page.locator('#exact_end')).toHaveValue('2026-07-23');
@@ -880,6 +893,9 @@ test('switches short price ranges and formats price axes by currency precision',
         const originalHref = window.location.href;
         const overnightInput = document.querySelector('#include_overnight_hours');
         const originalChecked = Boolean(overnightInput?.checked);
+        const effective = document.querySelector('[data-price-compare-overnight]');
+        const originalOvernight = effective.dataset.priceCompareOvernight;
+        effective.dataset.priceCompareOvernight = '1';
         const minutes = Array.from({length: 1440}, (_, index) => (
             new Date(Date.UTC(2026, 6, 14, 20, 0) + (index * 60000)).toISOString().slice(0, 16).replace('T', ' ')
         ));
@@ -915,6 +931,7 @@ test('switches short price ranges and formats price axes by currency precision',
         });
         window.WORTHWARD_APP.chart.series = originalSeries;
         if (overnightInput) overnightInput.checked = originalChecked;
+        effective.dataset.priceCompareOvernight = originalOvernight;
         window.history.replaceState({}, '', originalHref);
         window.WORTHWARD_BOOTSTRAP.initPriceCompareWorkspace();
         return result;
@@ -996,7 +1013,10 @@ test('switches short price ranges and formats price axes by currency precision',
             {period: '6mo'},
         );
         const originalHref = window.location.href;
+        const effective = document.querySelector('[data-price-compare-period]');
+        const originalPeriod = effective.dataset.priceComparePeriod;
         const renderTooltipForPeriod = async (period) => {
+            effective.dataset.priceComparePeriod = period;
             const params = new URLSearchParams(window.location.search);
             params.set('range', period);
             params.delete('period');
@@ -1018,6 +1038,7 @@ test('switches short price ranges and formats price axes by currency precision',
         };
         const renderedShortRange = await renderTooltipForPeriod('3d');
         const renderedLongRange = await renderTooltipForPeriod('6mo');
+        effective.dataset.priceComparePeriod = originalPeriod;
         window.history.replaceState({}, '', originalHref);
         window.WORTHWARD_BOOTSTRAP.initPriceCompareWorkspace();
         return {

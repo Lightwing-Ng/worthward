@@ -1,6 +1,6 @@
 # Worthward
 
-Documentation version: `v3.48.4`
+Documentation version: `v3.49.0`
 
 `Worthward` is a local-first Flask web app for comparing supported-market stock tickers and historical market caps, building weighted portfolios, simulating dollar-cost averaging, running single- and multi-ticker strategy backtests, and inspecting locally imported investment records from a server-rendered workspace backed by on-disk caches. Optional Longbridge connectivity powers protected live-trading workflows, while IBKR remains file-import-only.
 
@@ -427,43 +427,52 @@ market-store key.
 - Persisted data is trimmed to the latest 6 months of trading days
 - Used when local `1m` data exists for the selected ticker
 
-Longbridge is optional for standard comparison views and Investment valuation.
-Their daily history, intraday charts, and extended-hours comparisons use
-`yfinance` by default. Price Field strategies that declare `longbridge-cli`
-require that provider during normal operation. Their local-store fallback is
-enabled only when remote market access is explicitly disabled; it requires
-existing local daily history and marks Longbridge-only factors unavailable.
-When configured, Investment realtime quotes use Longbridge first for US overnight,
-pre-market, regular, and post-market sessions. An active overnight quote needs
-a timezone-aware provider timestamp in the current Longbridge overnight session.
-The market-session API separately reports the scheduled US exchange overnight
-phase, venues, and next scheduled change. The Prices session marker refreshes
-at that boundary to distinguish the ATS window before 21:00 ET from exchange
-overnight hours. Longbridge quotes identify the provider and carry no execution
-venue. Holdings keeps overnight prices separate from the underlying valuation
-prices. A ticker missing from a poll returns to its baseline or available Yahoo
-post-market mark, and its overnight live badge disappears. After trading closes,
-including weekends and holidays, configured
-Longbridge quotes retain the latest completed NYSE trading day's timestamped
-post-market price for Holdings valuation without a live-session indicator.
-Missing, stale, future-dated, or invalid post-market timestamps are rejected.
-Holdings requests open positions first and sends batches of up to 64 symbols
-sequentially to avoid simultaneous CLI connections. Each Longbridge quote
-command has a 20-second timeout. Missing symbols fall back to `yfinance`.
-For more than four missing symbols, the client reads the first one before
-requesting the rest so a rate limit can stop the batch early. An incomplete
-batch gets at most one rotating individual recovery attempt.
-An explicit rate limit pauses that client for 5 minutes, with exponential
-backoff up to 30 minutes. During the pause, the separate Yahoo Chart transport
-can recover up to four unresolved US symbols per batch from one-minute bars
-in the current pre-market, regular, or post-market session. A Chart HTTP 429
-pauses that recovery for at least 5 minutes. The response preserves each
-quote's provider and trade time. Chart prices never receive the Longbridge
-extended-hours marker or change stored price history.
+US history checks count distinct observations in completed regular sessions
+over six months of minute data and one year of daily data. Early closes and
+exchange holidays follow the New York calendar. Ordinary history refreshes
+can fill missing dates from provider data. Minute repair covers at most two
+consecutive calendar days per pass. Attempts are spaced at least 15 minutes
+apart per cache, with a six-hour retry interval per affected date. A missing
+minute can also reflect an absence of trading. The app leaves unobserved
+prices empty.
 
-Investment waits 60 seconds between polls. Its server-side cache retains
-complete batches for 60 seconds and preserves the original fetch time.
-US batches expire at a session or trading-date change.
+### US quotes and one-day charts
+
+Holdings, Overview, Stock details, and the current one-day Prices view use
+`/api/investment/realtime-quotes`. Visible pages poll every 15 seconds during
+active sessions, including eligible overnight, pre-market, regular, and
+post-market hours. Slow requests can skip a tick. A poll does not guarantee
+a new trade. Overlapping requests share results per ticker within the server
+process. The cache expires after 12 seconds or at a session, trading-date, or
+exchange overnight phase change.
+
+Longbridge is the preferred US source when configured. Regular-session CLI
+responses without a timestamp require a separate timed trade or a Yahoo
+fallback. Missing and delayed symbols can use `yfinance` and then Yahoo Chart.
+An explicit rate limit pauses `yfinance` for 5 to 30 minutes. Chart has a
+separate cooldown and checks up to four unresolved symbols per batch in
+rotation. Quotes carry their provider, observation time, fetch time, session,
+trading date, age, and status. Incomplete batches identify missing symbols.
+
+Only verified current-session quotes up to 180 seconds old can appear live.
+A broker quote from before the exchange overnight open loses live status at
+the boundary. Closed sessions retain a verified price from the latest
+completed trading day. Holdings can show a delayed valuation, while a
+partial US batch cannot create a live portfolio point. Overview separates
+the observation minute from the time the total was calculated.
+
+Prices prefers Longbridge bars when available. Yahoo can fill uncovered
+minutes. A quote without positive volume can show a price with a
+`Quote only` label. It cannot add a trade or change stored OHLCV. The US
+market-session endpoint reports scheduled exchange windows independently of
+quote availability. Neither the presence of a quote nor the schedule proves
+an execution venue or continuous weekend trading.
+
+Longbridge is optional for standard comparison views and Investment valuation.
+Price Field strategies that declare `longbridge-cli` require that provider
+during normal operation. Their local-store fallback requires explicitly
+disabled remote access and existing daily history. It marks Longbridge-only
+factors unavailable.
 
 ### Yahoo Finance proxy and TLS configuration
 

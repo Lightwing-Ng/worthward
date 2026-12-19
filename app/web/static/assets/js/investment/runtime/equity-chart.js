@@ -1,7 +1,8 @@
 /**
  * Equity chart rendering and historical P&L state.
  *
- * Code version: v1.6.1
+ * Code version: v1.6.2
+ * - Changed: Load the updated equity chart dependencies.
  * - Changed: Share the current weighted Holdings replay with the realized P&L timeline.
  * - Added: Resolve daily hover values from the existing account replay.
  * - Fixed: Share current valuation dates and round chart totals after addition.
@@ -32,11 +33,11 @@ import {createInvestmentDailyPositions} from './daily-valuation.js?v=investment-
 import {
     isInvestmentRealizedPnlUnavailable,
     isInvestmentUnrealizedPnlUnavailable,
-} from '../data-utils.js?v=investment-data-utils-v1.128.0';
+} from '../data-utils.js?v=investment-data-utils-v1.129.0';
 import {
     createInvestmentEquityChartRealizedTimeline,
     getInvestmentChartAccountKey,
-} from './equity-chart-realized-timeline.js?v=investment-equity-chart-realized-timeline-v1.0.2';
+} from './equity-chart-realized-timeline.js?v=investment-equity-chart-realized-timeline-v1.0.3';
 
 import {
     getOrCreateInvestmentChartTooltip,

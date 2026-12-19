@@ -1,10 +1,10 @@
 /*
  * Canonical Workspace URL state parsing and serialization.
  *
- * Code version: v1.6.0
+ * Code version: v1.7.0
  */
 (() => {
-    const VERSION = "v1.6.0";
+    const VERSION = "v1.7.0";
     const DEFAULT_PERIOD = "1y";
     const PERIOD_VALUES = new Set([
         "1d",
@@ -140,6 +140,13 @@
     };
 
     const parseFlag = (params, ...names) => names.some((name) => params.get(name) === "1");
+    const parseOptionalFlag = (params, ...names) => {
+        for (const name of names) {
+            const value = params.getAll(name).at(-1);
+            if (value !== undefined) return value === "1";
+        }
+        return null;
+    };
 
     const normalizePeriod = (value, fallback = DEFAULT_PERIOD) => {
         const normalized = normalizeLower(value);
@@ -212,7 +219,7 @@
             priceOnly: returnMode === "price",
             includeDividends: returnMode === "dividends",
             extendedHours: parseFlag(params, "extended-hours", "extended_hours", "include_extended_hours"),
-            overnight: parseFlag(params, "overnight", "include_overnight"),
+            overnight: parseOptionalFlag(params, "overnight", "include_overnight"),
             showChips: parseFlag(params, "chips"),
             allocation,
             weights: values("weight"),
@@ -302,7 +309,7 @@
         if (returnMode === "price") params.set("return", "price");
         else if (returnMode === "dividends") params.set("dividends", "1");
         if (state.extendedHours) params.set("extended-hours", "1");
-        if (state.overnight) params.set("overnight", "1");
+        if (typeof state.overnight === "boolean") params.set("overnight", state.overnight ? "1" : "0");
         if (state.showChips) params.set("chips", "1");
 
         if (state.isPortfolio) {

@@ -1,4 +1,4 @@
-/* Code version: v1.0.2 */
+/* Code version: v1.0.3 */
 import {
     expect,
     test,
@@ -204,7 +204,7 @@ test('fills the current 1W session axis and stops its realtime curve at the New 
 
         const nativeSetTimeout = window.setTimeout.bind(window);
         window.setTimeout = (callback, delay, ...args) => {
-            if (delay === 60_000 && typeof callback === 'function') {
+            if (delay === 15_000 && typeof callback === 'function') {
                 window.__testTriggerInvestmentOverviewIntradayPoll = () => callback(...args);
                 return 0;
             }
@@ -225,7 +225,9 @@ test('fills the current 1W session axis and stops its realtime curve at the New 
     const liveQuotes = () => [{
         ticker: 'QQQ',
         price: quotePrice,
-        timestamp: '',
+        timestamp: marketAsOf.slice(0, 16).replace('T', ' '),
+        status: 'live',
+        observed_at: marketAsOf,
         session: 'intraday',
         session_date: '2026-08-11',
         market: 'US',

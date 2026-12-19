@@ -1,4 +1,4 @@
-/* Code version: v1.0.1 */
+/* Code version: v1.0.2 */
 import {expect, test} from '@playwright/test';
 import {mockInvestmentReadApis} from '../critical_flows/support.mjs';
 
@@ -361,6 +361,13 @@ test('failed Holdings reads never complete and a subsequent load starts again at
         gate = deferred();
         await page.reload();
         await expect(overlay).toBeVisible();
+        // The loading task can start before pageshow fires on a fast reload.
+        for (const persisted of [false, true]) {
+            await page.evaluate((restored) => {
+                window.dispatchEvent(new PageTransitionEvent('pageshow', {persisted: restored}));
+            }, persisted);
+            await expect(overlay).toBeVisible();
+        }
         await expectDeterminate(indicator, 0);
         await expect(page.locator('#workspace_modal_overlay_copy')).toContainText('0 of 4 loading steps complete.');
         expect(await readCompletedSteps(page)).toEqual([0]);
