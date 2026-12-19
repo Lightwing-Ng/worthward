@@ -1,4 +1,4 @@
-/* Tests for Investment realtime polling and value transitions. Code version: v1.3.0 */
+/* Tests for Investment realtime polling and value transitions. Code version: v1.4.0 */
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -74,12 +74,12 @@ test('unstructured labels use a deterministic right-aligned fallback', () => {
     );
 });
 
-test('poller uses active and idle cadences without overlapping requests', async () => {
+test('poller uses active and idle cadences without overlapping requests', async (t) => {
+    t.mock.timers.enable({apis: ['Date'], now: 100_000});
     const scheduled = [];
     const applied = [];
     let shouldRun = false;
     const poller = createInvestmentRealtimeQuotePoller({
-        pollDelayMs: 60_000,
         idleDelayMs: 90_000,
         hasData: () => true,
         getTickers: () => ['META'],
@@ -97,7 +97,50 @@ test('poller uses active and idle cadences without overlapping requests', async 
     shouldRun = true;
     await poller.poll();
     assert.deepEqual(applied, [{ticker: 'META', price: 700}]);
-    assert.equal(scheduled.at(-1).delay, 60_000);
+    assert.equal(scheduled.at(-1).delay, 15_000);
+    shouldRun = false;
+    await poller.poll();
+    await poller.poll();
+    assert.equal(applied.length, 2);
+    assert.equal(scheduled.at(-1).delay, 90_000);
+});
+
+test('the default poller accounts for request duration and skips missed ticks', async (t) => {
+    t.mock.timers.enable({apis: ['Date'], now: 100_000});
+    let requestCount = 0;
+    let elapsed = 4_000;
+    const delays = [];
+    const poller = createInvestmentRealtimeQuotePoller({
+        getTickers: () => ['META'],
+        shouldRun: () => true,
+        requestQuotes: async () => {
+            requestCount++;
+            await poller.poll();
+            t.mock.timers.tick(elapsed);
+            return [];
+        },
+        setTimeoutFn: (_callback, delay) => delays.push(delay),
+        clearTimeoutFn: () => {},
+    });
+    await poller.poll();
+    elapsed = 16_000;
+    await poller.poll();
+    assert.equal(requestCount, 2);
+    assert.deepEqual(delays, [11_000, 14_000]);
+});
+
+test('an idle poll checks the next session boundary before its normal cadence', (t) => {
+    const now = Date.parse('2026-01-05T08:59:54Z');
+    t.mock.timers.enable({apis: ['Date'], now});
+    const delays = [];
+    const poller = createInvestmentRealtimeQuotePoller({
+        getTickers: () => ['META'],
+        shouldRun: () => false,
+        nextSessionBoundary: () => '2026-01-05T04:00:00-05:00',
+        setTimeoutFn: (_callback, delay) => delays.push(delay),
+    });
+    poller.schedule();
+    assert.deepEqual(delays, [6_000]);
 });
 
 test('poller awaits refreshed session state before requesting quotes', async () => {

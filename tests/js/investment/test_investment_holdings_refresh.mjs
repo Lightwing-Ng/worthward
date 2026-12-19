@@ -1,10 +1,11 @@
-/* Code version: v1.0.1
+/* Code version: v1.1.0
  * A Holdings refresh shares work only for the current prices and ledger.
  */
 import assert from 'node:assert/strict';
 import {afterEach, beforeEach, test} from 'node:test';
 import {
-    createUtils, getInvestmentAggregatePnlCoverage, parseInvestmentOptionalNumber, resolveRealtimeQuoteSource,
+    classifyInvestmentUsRealtimeSession, createUtils, getInvestmentAggregatePnlCoverage,
+    isRealtimeQuotePulseProviderEligible, parseInvestmentOptionalNumber, resolveRealtimeQuoteSource,
 } from './data_utils/context.mjs';
 import {createInvestmentRuntimeConfig} from '../../../app/web/static/assets/js/investment/runtime/config.js';
 import {createInvestmentWorkspaceControlsRuntime} from '../../../app/web/static/assets/js/investment/runtime/workspace-controls.js';
@@ -20,7 +21,8 @@ const date = '2026-01-05';
 const noop = () => {};
 let runtime;
 
-beforeEach(() => {
+beforeEach((t) => {
+    t.mock.timers.enable({apis: ['Date'], now: Date.parse('2026-01-05T13:15:00Z')});
     globalThis.HTMLElement = class { querySelector() { return null; } };
     globalThis.document = {getElementById: () => new HTMLElement(), querySelector: () => null, querySelectorAll: () => []};
     globalThis.CSS = {escape: String};
@@ -63,8 +65,7 @@ beforeEach(() => {
         getBrokerBenefitMetrics: () => ({}), getMetricsRewardDisclosureMetrics: (metrics) => metrics,
         resolveInvestmentMetricsCurrentCash: () => ({cash: 31, cashIsApproximate: false}),
         getUsdFundingMetrics: noop, formatHoldingsPercent: String, formatSignedHoldingsMoney: String,
-        formatInvestmentCurrentCash: String, classifyInvestmentUsRealtimeSession: () => 'pre',
-        isRealtimeQuotePulseProviderEligible: () => true,
+        formatInvestmentCurrentCash: String, classifyInvestmentUsRealtimeSession, isRealtimeQuotePulseProviderEligible,
         lockInvestmentSurfaceHeight: noop, animateInvestmentSurfaceHeight: noop, setInvestmentSharedChartDateRange: noop,
         syncHoldingsChartHoverState: noop, attachHoldingsTableAlignmentSync: noop, bindHoldingsLogoFallbacks: noop,
         bindHoldingsHistoryInteractions: noop, bindHoldingsStockDetailsLinks: noop, renderInvestmentStockDetailsPanel: noop,
@@ -109,13 +110,14 @@ test('oversized quote polls run sequentially, retain partial results and honor c
     let active = 0;
     let peak = 0;
     t.mock.method(globalThis, 'fetch', async (url, {signal}) => {
-        assert.equal(signal, controller.signal);
+        assert.equal(signal.aborted, false);
         sizes.push(new URL(url, 'http://localhost').searchParams.getAll('ticker').length);
         peak = Math.max(peak, ++active);
         await Promise.resolve();
         active -= 1;
         if (sizes.length === 1) throw new Error('connection error');
         controller.abort();
+        assert.equal(signal.aborted, true);
         return {ok: true, json: async () => ({quotes: [{ticker: 'SYM64'}]})};
     });
     const quotes = await runtime.requestInvestmentRealtimeQuotes(tickers, {signal: controller.signal});
@@ -168,7 +170,7 @@ test('a single broker always replays its own transactions even with aggregate re
 });
 
 function liveQuote(price) {
-    return {ticker: 'TEST', market: 'US', session: 'pre', session_date: date, timestamp: date + ' 08:15', price};
+    return {ticker: 'TEST', market: 'US', source: 'longbridge', session: 'pre', session_date: date, timestamp: date + ' 08:15', price};
 }
 
 test('each live quote batch values the table and chart together at its own price', (t) => {
@@ -207,4 +209,128 @@ test('reference and previous closes index each loaded price history once', (t) =
     assert.equal(runtime.resolveInvestmentTickerPreviousClose('TEST', date), 20);
     assert.equal(runtime.resolveInvestmentTickerReferenceClose('TEST'), 23);
     assert.equal(index.mock.callCount(), 2);
+});
+
+test('US badges and both chart targets require a fresh and verified observation', () => {
+    const fresh = {
+        ...liveQuote(16), status: 'live', timestamp: date + ' 08:12',
+        observed_at: '2026-01-05T08:12:00-05:00', fetched_at: '2026-01-05T08:15:00-05:00',
+    };
+    for (const source of ['longbridge', 'yfinance', 'yahoo_chart']) {
+        const quote = {...fresh, source};
+        runtime.rememberInvestmentRealtimeQuotes([quote]);
+        assert.equal(runtime.shouldShowInvestmentHoldingLiveBadge('TEST'), true);
+        assert.equal(runtime.getInvestmentStockDetailsRealtimePulseTarget('TEST').timestamp, quote.timestamp);
+        const point = runtime.buildInvestmentRealtimeChartPoints([quote]).at(-1);
+        assert.equal(point.realtime_timestamp, quote.timestamp);
+        assert.equal(point.observed_at, quote.observed_at);
+        assert.equal(point.valuation_timestamp, '2026-01-05T13:15:00.000Z');
+    }
+    for (const changes of [
+        {status: 'delayed'}, {status: 'last_available'}, {status: 'market_closed'}, {status: 'unavailable'},
+        {timestamp: ''}, {observed_at: ''}, {observed_at: '2026-01-05T08:12:00'},
+        {observed_at: '2026-01-05T08:11:59-05:00', timestamp: date + ' 08:11'},
+        {observed_at: '2026-01-05T08:15:01-05:00', timestamp: date + ' 08:15'},
+        {session_date: '2026-01-02'}, {session: 'post'}, {source: ''}, {age_seconds: 181},
+    ]) {
+        const quote = {...fresh, ...changes};
+        runtime.rememberInvestmentRealtimeQuotes([quote]);
+        assert.equal(runtime.shouldShowInvestmentHoldingLiveBadge('TEST'), false, JSON.stringify(changes));
+        assert.equal(runtime.getInvestmentStockDetailsRealtimePulseTarget('TEST'), null);
+        assert.equal(runtime.buildInvestmentRealtimeChartPoints([quote]).at(-1).is_realtime, undefined);
+    }
+});
+
+test('delayed valuations stay useful and a missing poll preserves the observation without pulses', () => {
+    const quote = {...liveQuote(14), status: 'delayed', observed_at: '2026-01-05T08:11:02-05:00', timestamp: date + ' 08:11'};
+    runtime.applyInvestmentRealtimeQuotes([quote]);
+    assert.equal(runtime.state.investmentTickerSummariesCache[0].lastPrice, 14);
+    assert.match(runtime.getInvestmentQuotePresentation('TEST').title, /Delayed.*Longbridge.*5 Jan 2026 08:11:02 ET/);
+    runtime.applyInvestmentRealtimeQuotes([]);
+    assert.equal(runtime.shouldShowInvestmentHoldingLiveBadge('TEST'), false);
+    assert.equal(runtime.getInvestmentQuotePresentation('TEST').status, 'last_available');
+    assert.match(runtime.getInvestmentQuotePresentation('TEST').title, /08:11:02 ET.*Latest refresh unavailable/);
+    assert.equal(runtime.buildInvestmentRealtimeTimestamp([{ticker: 'TEST'}]), '');
+    assert.equal(runtime.shouldUseInvestmentUsRealtimeQuote({...liveQuote(14), timestamp: ''}), false);
+});
+
+test('an incomplete US batch cannot show a live total even if one price is current', () => {
+    runtime.state.investmentProcessedTransactionsCache[0].aggregate_holdings.SECOND = 4;
+    assert.equal(runtime.buildInvestmentRealtimeChartPoints([liveQuote(14)]).at(-1).is_realtime, undefined);
+});
+
+test('an exchange-session response does not relabel the earlier overnight phase as live', (t) => {
+    t.mock.timers.setTime(Date.parse('2026-12-07T02:00:30Z'));
+    runtime.state.investmentMarketSessionState = {
+        session: 'overnight', session_date: '2026-12-07', is_realtime_allowed: true,
+        exchange_overnight_phase: 'exchange_session',
+    };
+    const quote = {
+        ...liveQuote(17), source: 'yahoo_chart', session: 'overnight', session_date: '2026-12-07',
+        timestamp: '2026-12-06 20:59', observed_at: '2026-12-06T20:59:59-05:00', status: 'live',
+    };
+    assert.equal(runtime.shouldUseInvestmentUsRealtimeQuote(quote), false);
+    runtime.rememberInvestmentRealtimeQuotes([quote]);
+    assert.match(runtime.getInvestmentQuotePresentation('TEST').title, /Delayed.*Overnight price before exchange open/);
+    quote.timestamp = '2026-12-06 21:00';
+    quote.observed_at = '2026-12-06T21:00:01-05:00';
+    assert.equal(runtime.shouldUseInvestmentUsRealtimeQuote(quote), true);
+    t.mock.timers.tick(152_000);
+    assert.equal(runtime.shouldUseInvestmentUsRealtimeQuote(quote), false);
+});
+
+test('the price description uses the application language without changing provider names', () => {
+    window.WORTHWARD_APP = {language: {
+        code: 'es', translations: [{en: 'Live', es: 'En vivo'}, {en: 'Pre-market', es: 'Preapertura'}],
+    }};
+    runtime.rememberInvestmentRealtimeQuotes([liveQuote(16)]);
+    assert.match(runtime.getInvestmentQuotePresentation('TEST').title, /En vivo.*Longbridge.*Preapertura/);
+});
+
+test('a blocked provider cannot keep an expired observation live or move its time', (t) => {
+    const scheduled = [];
+    window.setTimeout = (callback, delay) => scheduled.push({callback, delay});
+    window.clearTimeout = noop;
+    runtime.updateInvestmentEquityChartDisplay = noop;
+    const quote = {
+        ...liveQuote(16), status: 'live', timestamp: date + ' 08:12', observed_at: '2026-01-05T08:12:01-05:00',
+    };
+    runtime.applyInvestmentRealtimeQuotes([quote]);
+    assert.equal(scheduled.at(-1).delay, 1_001);
+    assert.equal(runtime.state.investmentChartPointsCache.at(-1).is_realtime, true);
+    t.mock.timers.tick(1_001);
+    scheduled.at(-1).callback();
+    assert.equal(runtime.state.investmentChartPointsCache.at(-1).is_realtime, undefined);
+    assert.equal(runtime.shouldShowInvestmentHoldingLiveBadge('TEST'), false);
+    assert.equal(runtime.getInvestmentStockDetailsRealtimePulseTarget('TEST'), null);
+    assert.equal(runtime.getInvestmentQuotePresentation('TEST').status, 'delayed');
+    assert.match(runtime.getInvestmentQuotePresentation('TEST').title, /08:12:01 ET/);
+    assert.equal(runtime.state.investmentLatestPricesCache.TEST, 16);
+});
+
+test('a partial response drops explicitly missing prices and preserves valid symbols', async (t) => {
+    runtime.buildInvestmentRequestOptions = value => value;
+    runtime.isLifecycleInterruptedFetch = () => false;
+    const payload = {
+        success: false, missing_tickers: ['OTHER'], failures: [{ticker: 'OTHER'}],
+        quotes: [liveQuote(16), {...liveQuote(15), ticker: 'OTHER'}],
+    };
+    t.mock.method(globalThis, 'fetch', async () => ({ok: true, json: async () => payload}));
+    assert.deepEqual(await runtime.requestInvestmentRealtimeQuotes(['TEST', 'OTHER']), [liveQuote(16)]);
+});
+
+test('a market-session request failure cannot renew a stale session cache indefinitely', async (t) => {
+    runtime.buildInvestmentRequestOptions = value => value;
+    runtime.INVESTMENT_OVERVIEW_INTRADAY_DAY_COUNTS = {'1w': 5};
+    t.mock.method(console, 'warn', noop);
+    t.mock.method(globalThis, 'fetch', async () => { throw new Error('offline'); });
+    const initial = runtime.state.investmentMarketSessionStateLoadedAt;
+    t.mock.timers.tick(15_000);
+    await runtime.refreshInvestmentMarketSessionState({force: true});
+    assert.equal(runtime.state.investmentMarketSessionStateLoadedAt, initial);
+    t.mock.timers.tick(15_001);
+    await runtime.refreshInvestmentMarketSessionState({force: true});
+    assert.equal(runtime.state.investmentMarketSessionState.session, 'unavailable');
+    assert.equal(runtime.shouldUseInvestmentUsRealtimeQuote(liveQuote(16)), false);
+    assert.equal(runtime.shouldRunInvestmentRealtimeQuotes(), true);
 });

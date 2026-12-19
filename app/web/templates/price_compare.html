@@ -1,4 +1,4 @@
-{# Code version: v0.10.0 #}
+{# Code version: v0.13.0 #}
 {% extends "base.html" %}
 {% from "_macros.html" import render_chart_surface with context %}
 {% set sidebar_title = "Workspaces" %}
@@ -63,7 +63,12 @@
                     "price-compare-range market-cap-compare-range workspace-result-date-range"
                 ) }}
                 {% else %}
-                <article class="chart-surface price-subplots-surface" aria-labelledby="price_history_heading">
+                <article class="chart-surface price-subplots-surface"
+                         aria-labelledby="price_history_heading"
+                         data-price-compare-range-mode="{{ range_mode }}"
+                         data-price-compare-period="{{ period }}"
+                         data-price-compare-trading-date="{{ exact_start }}"
+                         data-price-compare-overnight="{{ '1' if include_overnight else '0' }}">
                     {% if display_range %}
                     <div class="chart-heading-row price-compare-range-row">
                         <span class="price-compare-range workspace-result-date-range" data-workspace-mask="result-date-range">{{ display_range }}</span>
@@ -79,8 +84,25 @@
                         <section class="price-subplot" data-price-subplot data-ticker="{{ item.ticker }}">
                             <div class="price-subplot-canvas-wrap">
                                 <canvas id="price_subplot_{{ loop.index }}" data-price-subplot-canvas data-series-index="{{ loop.index0 }}"></canvas>
+                                <span class="price-subplot-listing-unit" data-price-listing-unit
+                                      data-quote-label="{{ translate_ui('Quote only') }}"
+                                      hidden></span>
+                                <p class="price-subplot-no-data" data-price-subplot-no-data role="status" hidden>
+                                    {{ item.ticker }} · {{ translate_ui('No minute prices for this trading date') }}
+                                </p>
+                                <span class="price-subplot-market-status" data-price-subplot-market-status
+                                      data-quote-label="{{ translate_ui('Quote only') }}"
+                                      data-last-quote-label="{{ translate_ui('Last available') }} · {{ translate_ui('Quote only') }}"
+                                      data-delayed-label="{{ translate_ui('Market open · Latest minute delayed') }}"
+                                      data-waiting-label="{{ translate_ui('Market open · Waiting for minute prices') }}"
+                                      data-excluded-label="{{ translate_ui('US overnight prices are excluded') }}"
+                                      role="status" hidden></span>
                                 <span class="live-marker price-subplot-market-marker"
                                       data-price-market-session-marker
+                                      data-listing="{{ item.ticker }}"
+                                      data-listing-active-label="{{ item.ticker }}: {{ translate_ui('Live price') }}"
+                                      data-delayed-price-label="{{ item.ticker }}: {{ translate_ui('Latest price delayed') }}"
+                                      data-before-exchange-price-label="{{ item.ticker }}: {{ translate_ui('Overnight price before exchange open') }}"
                                       data-active-label="{{ item.ticker }}: {{ translate_ui('US market session is open') }}"
                                       data-overnight-label="{{ item.ticker }}: {{ translate_ui('US overnight session is open') }}"
                                       data-overnight-ats-label="{{ item.ticker }}: {{ translate_ui('US overnight ATS hours') }}"

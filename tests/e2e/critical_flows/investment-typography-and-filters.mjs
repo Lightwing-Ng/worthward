@@ -1,4 +1,4 @@
-/* Code version: v1.1.3 */
+/* Code version: v1.1.4 */
 import {
     expect,
     test,
@@ -168,7 +168,7 @@ test('uses Longbridge extended-hours quotes for inline Holdings charts without r
 
         const nativeSetTimeout = window.setTimeout.bind(window);
         window.setTimeout = (callback, delay, ...args) => {
-            if (delay === 60_000 && typeof callback === 'function') {
+            if (delay === 15_000 && typeof callback === 'function') {
                 window.__testTriggerInvestmentRealtimePoll = () => callback(...args);
                 return 0;
             }
@@ -316,7 +316,11 @@ test('uses Longbridge extended-hours quotes for inline Holdings charts without r
     quoteSource = 'yfinance';
     await pollQuotes();
     await page.locator('label[for="investment_stock_details_range_3m"]').click();
-    await expect.poll(readEndpoint).toMatchObject({prices: dailyHistory, markerHidden: true});
+    await expect.poll(readEndpoint).toMatchObject({prices: [...dailyHistory, 54.54], markerHidden: false});
+    for (const price of [holdingsLastPrice, lastPrice]) {
+        await expect(price).toHaveAttribute('data-quote-status', 'live');
+        await expect(price).toHaveAttribute('title', /Yahoo Finance.*20 Jul 2026 17:30 ET/);
+    }
     await expect(metricGrid).not.toHaveClass(/is-investment-realtime-pulse/);
 });
 

@@ -1,9 +1,14 @@
 """Build the compare training web-runtime context.
 
-Code version: v0.2.2
+Code version: v0.5.0
 """
 
 from __future__ import annotations
+
+from app.services.analysis.comparisons import (
+    non_us_one_day_compare_market_sessions,
+    one_day_compare_exchange_windows,
+)
 
 
 def build_compare_training_context(context: dict[str, object]) -> dict[str, object]:
@@ -42,6 +47,10 @@ def build_compare_training_context(context: dict[str, object]) -> dict[str, obje
     best_numeric_metric = context["best_numeric_metric"]
 
     build_compare_series_payload = context["build_compare_series_payload"]
+
+    current_one_day_compare_trading_date = context[
+        "current_one_day_compare_trading_date"
+    ]
 
     build_date_constraint_payload = context["build_date_constraint_payload"]
 
@@ -127,6 +136,10 @@ def build_compare_training_context(context: dict[str, object]) -> dict[str, obje
         "load_live_compare_one_day_intraday_dataset"
     ]
 
+    load_calendar_compare_one_day_datasets = context[
+        "load_calendar_compare_one_day_datasets"
+    ]
+
     lstm_training_manager = context["lstm_training_manager"]
 
     map_live_intraday_dataset_to_reference_axis = context[
@@ -142,6 +155,8 @@ def build_compare_training_context(context: dict[str, object]) -> dict[str, obje
     normalize_ticker_input = context["normalize_ticker_input"]
 
     normalize_view_name = context["normalize_view_name"]
+
+    nyse_market_session_state = context["nyse_market_session_state"]
 
     parse_int_value = context["parse_int_value"]
 
@@ -596,10 +611,17 @@ def build_compare_training_context(context: dict[str, object]) -> dict[str, obje
                     )
 
             comparison_now = pd.Timestamp.now(tz="Asia/Shanghai")
+            current_live_session_date = current_one_day_compare_trading_date(
+                validated_tickers,
+                comparison_now,
+                include_overnight=include_overnight_flag,
+            )
             axis_date_value = request.args.get(
                 "axis_date", request.args.get("trading_date", "")
             ).strip()
             accepts_exact_live_date = requested_period == "1d" and bool(axis_date_value)
+            if accepts_exact_live_date and pd.isna(pd.to_datetime(axis_date_value, errors="coerce")):
+                raise ValueError(f"Invalid reference axis trading date: {axis_date_value}.")
             live_date_value = (
                 request.args.get("live_date", "").strip()
                 if accepts_exact_live_date
@@ -608,27 +630,53 @@ def build_compare_training_context(context: dict[str, object]) -> dict[str, obje
             live_trading_date = (
                 pd.to_datetime(live_date_value, errors="coerce")
                 if live_date_value
-                else comparison_now
+                else pd.Timestamp(current_live_session_date)
             )
             if pd.isna(live_trading_date):
                 raise ValueError(f"Invalid live trading date: {live_date_value}.")
             live_trading_date = live_trading_date.date()
-            current_live_session_date = comparison_now.date()
             selected_markets = {
                 infer_ticker_market(ticker) for ticker in validated_tickers
             }
-            live_session_active = (
-                live_trading_date == current_live_session_date
-                and any(
-                    is_market_regular_session_active_for_ticker(ticker)
-                    for ticker in validated_tickers
-                )
+            exchange_windows = (
+                one_day_compare_exchange_windows(validated_tickers, live_trading_date)
+                if requested_period == "1d"
+                else []
             )
+            if requested_period == "1d":
+                market_sessions = non_us_one_day_compare_market_sessions(
+                    validated_tickers, live_trading_date, reference=comparison_now
+                )
+                live_session_active = any(
+                    session["is_realtime_allowed"] for session in market_sessions.values()
+                )
+            else:
+                market_sessions = {}
+                live_session_active = (
+                    live_trading_date == current_live_session_date
+                    and any(
+                        is_market_regular_session_active_for_ticker(ticker)
+                        for ticker in validated_tickers
+                    )
+                )
 
             include_extended_hours_flag = supports_compare_extended_hours(
                 validated_tickers,
                 requested_period,
             )
+            if (
+                requested_period == "1d"
+                and live_trading_date == current_live_session_date
+                and "US" in selected_markets
+            ):
+                us_session = nyse_market_session_state(
+                    comparison_now,
+                    include_overnight=include_overnight_flag,
+                )
+                live_session_active = live_session_active or (
+                    us_session["session_date"] == live_trading_date.isoformat()
+                    and bool(us_session["is_realtime_allowed"])
+                )
             force_refresh = request.args.get("refresh", "1").strip() != "0"
 
             if requested_period in {"3d", "1w"}:
@@ -747,91 +795,107 @@ def build_compare_training_context(context: dict[str, object]) -> dict[str, obje
                 )
                 return apply_no_store_headers(response)
 
-            if not axis_date_value and requested_period == "1d":
-                axis_date_value = resolve_compare_axis_trading_date(
-                    validated_tickers,
-                    live_trading_date,
-                )
-            if not axis_date_value:
-                raise ValueError("A reference axis trading date is required.")
-            axis_trading_date = pd.to_datetime(axis_date_value, errors="coerce")
-            if pd.isna(axis_trading_date):
-                raise ValueError(
-                    f"Invalid reference axis trading date: {axis_date_value}."
-                )
-
-            reference_datasets = [
-                load_compare_one_day_intraday_dataset(
-                    ticker,
-                    include_extended_hours_flag=include_extended_hours_flag,
-                    include_overnight_flag=include_overnight_flag,
-                    trading_date=axis_trading_date,
-                )
-                for ticker in validated_tickers
-            ]
-            reference_common_end = min(
-                dataset["Date"].max() for dataset in reference_datasets
-            )
-            reference_aligned_datasets = slice_intraday_datasets_for_compare_period(
-                reference_datasets,
-                "1d",
-                reference_common_end,
-                validated_tickers,
-            )
-            if (
-                pd.Timestamp(axis_trading_date).date()
-                != pd.Timestamp(live_trading_date).date()
-            ):
-                reference_aligned_datasets = [
-                    shift_intraday_compare_axis_to_trading_date(
-                        dataset,
-                        axis_trading_date,
-                        live_trading_date,
-                    )
-                    for dataset in reference_aligned_datasets
-                ]
-
-            live_sources: list[str] = []
             colors = build_series_colors(
                 len(validated_tickers),
                 theme["accent_primary"],
                 theme["accent_secondary"],
             )
-            mapped_live_datasets: list[pd.DataFrame] = []
-            for reference_dataset, ticker in zip(
-                reference_aligned_datasets, validated_tickers
-            ):
-                try:
-                    market_live_trading_date = resolve_compare_market_trading_date(
-                        ticker,
+            use_calendar = requested_period == "1d" and (
+                bool(exchange_windows)
+                or len(selected_markets) > 1
+                or (include_extended_hours_flag and live_trading_date == current_live_session_date)
+            )
+            if use_calendar:
+                mapped_live_datasets, live_sources = load_calendar_compare_one_day_datasets(
+                    validated_tickers,
+                    trading_date=live_trading_date,
+                    reference=comparison_now,
+                    include_extended_hours_flag=include_extended_hours_flag,
+                    include_overnight_flag=include_overnight_flag,
+                    force_refresh=force_refresh and live_trading_date == current_live_session_date,
+                )
+                axis_trading_date = pd.Timestamp(live_trading_date)
+            else:
+                if not axis_date_value and requested_period == "1d":
+                    axis_date_value = resolve_compare_axis_trading_date(
+                        validated_tickers,
                         live_trading_date,
-                        display_trading_date=current_live_session_date,
                     )
-                    live_dataset, source = load_live_compare_one_day_intraday_dataset(
+                if not axis_date_value:
+                    raise ValueError("A reference axis trading date is required.")
+                axis_trading_date = pd.to_datetime(axis_date_value, errors="coerce")
+                if pd.isna(axis_trading_date):
+                    raise ValueError(
+                        f"Invalid reference axis trading date: {axis_date_value}."
+                    )
+
+                reference_datasets = [
+                    load_compare_one_day_intraday_dataset(
                         ticker,
-                        live_trading_date=market_live_trading_date,
                         include_extended_hours_flag=include_extended_hours_flag,
-                        force_refresh=force_refresh,
                         include_overnight_flag=include_overnight_flag,
+                        trading_date=axis_trading_date,
                     )
-                    mapped_live_datasets.append(
-                        map_live_intraday_dataset_to_reference_axis(
-                            reference_dataset, live_dataset, ticker
+                    for ticker in validated_tickers
+                ]
+                reference_common_end = min(
+                    dataset["Date"].max() for dataset in reference_datasets
+                )
+                reference_aligned_datasets = slice_intraday_datasets_for_compare_period(
+                    reference_datasets,
+                    "1d",
+                    reference_common_end,
+                    validated_tickers,
+                )
+                if (
+                    pd.Timestamp(axis_trading_date).date()
+                    != pd.Timestamp(live_trading_date).date()
+                ):
+                    reference_aligned_datasets = [
+                        shift_intraday_compare_axis_to_trading_date(
+                            dataset,
+                            axis_trading_date,
+                            live_trading_date,
                         )
-                    )
-                    live_sources.append(source)
-                except Exception as exc:  # noqa: BLE001
-                    LOGGER.info(
-                        "No live compare bars for %s on %s yet: %s",
-                        ticker,
-                        live_trading_date,
-                        exc,
-                    )
-                    mapped_live_datasets.append(
-                        build_empty_compare_axis_dataset(reference_dataset)
-                    )
-                    live_sources.append("pending")
-            if len(selected_markets) == 1:
+                        for dataset in reference_aligned_datasets
+                    ]
+
+                live_sources: list[str] = []
+                mapped_live_datasets: list[pd.DataFrame] = []
+                for reference_dataset, ticker in zip(
+                    reference_aligned_datasets, validated_tickers
+                ):
+                    try:
+                        market_live_trading_date = resolve_compare_market_trading_date(
+                            ticker,
+                            live_trading_date,
+                            display_trading_date=current_live_session_date,
+                        )
+                        live_dataset, source = load_live_compare_one_day_intraday_dataset(
+                            ticker,
+                            live_trading_date=market_live_trading_date,
+                            include_extended_hours_flag=include_extended_hours_flag,
+                            force_refresh=force_refresh,
+                            include_overnight_flag=include_overnight_flag,
+                        )
+                        mapped_live_datasets.append(
+                            map_live_intraday_dataset_to_reference_axis(
+                                reference_dataset, live_dataset, ticker
+                            )
+                        )
+                        live_sources.append(source)
+                    except Exception as exc:  # noqa: BLE001
+                        LOGGER.info(
+                            "No live compare bars for %s on %s yet: %s",
+                            ticker,
+                            live_trading_date,
+                            exc,
+                        )
+                        mapped_live_datasets.append(
+                            build_empty_compare_axis_dataset(reference_dataset)
+                        )
+                        live_sources.append("pending")
+            if not use_calendar:
                 mapped_live_datasets = (
                     truncate_intraday_datasets_to_common_live_timestamp(
                         mapped_live_datasets
@@ -891,6 +955,8 @@ def build_compare_training_context(context: dict[str, object]) -> dict[str, obje
                     ),
                     "liveDate": pd.Timestamp(live_trading_date).strftime("%Y-%m-%d"),
                     "liveSessionActive": live_session_active,
+                    "marketSessions": market_sessions,
+                    "usSessionWindows": exchange_windows,
                     "displayRange": format_display_date(
                         pd.Timestamp(live_trading_date)
                     ),

@@ -1,14 +1,17 @@
 """
 Comparison and return-series logic.
 
-Code version: v0.13.2
+Code version: v0.16.0
 """
 
 from __future__ import annotations
 
+from datetime import date
+
 import pandas as pd
 
 from app.core.config import PERIOD_OFFSETS
+from app.core.markets.calendar import nyse_exchange_overnight_windows, nyse_market_session_state
 from app.core.markets.identity import (
     infer_ticker_market,
     market_timezone_for_ticker,
@@ -17,6 +20,7 @@ from app.core.markets.sessions import (
     market_included_bar_segments,
     market_session_last_bar_minute,
     market_session_open_minute,
+    market_session_segments,
 )
 from app.models.schemas import SeriesPayload
 from app.services.analysis.presentation import (
@@ -313,6 +317,153 @@ def _fill_intraday_market_session_gaps(dataset: pd.DataFrame, ticker: str | None
 
 def fill_intraday_market_session_gaps(dataset: pd.DataFrame, ticker: str | None = None) -> pd.DataFrame:
     return _fill_intraday_market_session_gaps(dataset, ticker)
+
+
+def current_one_day_compare_trading_date(
+        tickers: list[str],
+        reference: pd.Timestamp,
+        *,
+        include_overnight: bool,
+) -> date:
+    """Resolve the date shown by a live one-day comparison and its date picker."""
+    markets = {_market_for_ticker(ticker) for ticker in tickers}
+    if "US" in markets:
+        session = nyse_market_session_state(reference, include_overnight=include_overnight)
+        if session["is_realtime_allowed"] or (markets == {"US"} and include_overnight):
+            return pd.Timestamp(session["session_date"]).date()
+    return reference.tz_convert("Asia/Shanghai").date()
+
+
+def one_day_compare_exchange_windows(
+        tickers: list[str],
+        trading_date: object,
+) -> list[dict[str, object]]:
+    """Return scheduled US exchange windows when a one-day chart includes US equity."""
+    day = pd.to_datetime(trading_date, errors="coerce")
+    if pd.isna(day) or not any(_market_for_ticker(ticker) == "US" for ticker in tickers):
+        return []
+    return nyse_exchange_overnight_windows(day.date())
+
+
+def _one_day_regular_market_windows(
+        ticker: str,
+        trading_date: object,
+        segments: list[tuple[int, int]],
+) -> list[tuple[pd.Timestamp, pd.Timestamp]]:
+    day = pd.Timestamp(trading_date).normalize().tz_localize(None)
+    if day.weekday() >= 5:
+        return []
+    midnight = day.tz_localize(_market_timezone_for_ticker(ticker))
+
+    def on_chart(minute: int) -> pd.Timestamp:
+        return (midnight + pd.Timedelta(minutes=minute)).tz_convert(_NEW_YORK_TIMEZONE).tz_localize(None)
+
+    return [(on_chart(start), on_chart(end)) for start, end in segments]
+
+
+def non_us_one_day_compare_market_sessions(
+        tickers: list[str],
+        trading_date: date,
+        *,
+        reference: object,
+) -> dict[str, dict[str, object]]:
+    """Report each non-US venue's active continuous session on the chart clock."""
+    new_york_now = _timestamp_as_new_york(reference)
+    chart_now = new_york_now.tz_localize(None)
+    sessions: dict[str, dict[str, object]] = {}
+    for ticker in tickers:
+        if _market_for_ticker(ticker) == "US":
+            continue
+        windows = _one_day_regular_market_windows(
+            ticker, trading_date, market_session_segments(ticker)
+        )
+        active = next(((start, end) for start, end in windows if start <= chart_now < end), None)
+        sessions[ticker] = {
+            "session": "intraday" if active else "off",
+            "session_date": trading_date.isoformat(),
+            "as_of": new_york_now.isoformat(),
+            "session_start": active[0].strftime("%Y-%m-%d %H:%M") if active else None,
+            "session_end": active[1].strftime("%Y-%m-%d %H:%M") if active else None,
+            "is_realtime_allowed": active is not None,
+        }
+    return sessions
+
+
+def one_day_compare_market_windows(
+        ticker: str,
+        trading_date: object,
+        *,
+        include_extended_hours: bool,
+        include_overnight: bool,
+) -> list[tuple[pd.Timestamp, pd.Timestamp]]:
+    """Resolve one venue's included minute windows on the New York chart axis."""
+    if _market_for_ticker(ticker) != "US":
+        return _one_day_regular_market_windows(
+            ticker, trading_date, _market_session_segments(ticker)
+        )
+    day = pd.Timestamp(trading_date).normalize().tz_localize(None)
+    market_midnight = day.tz_localize(_NEW_YORK_TIMEZONE)
+    session = nyse_market_session_state(market_midnight + pd.Timedelta(hours=12))
+    if not session["is_trading_day"]:
+        return []
+
+    def boundary(clock: str, day_offset: int = 0) -> pd.Timestamp:
+        local_wall_time = f"{(day + pd.Timedelta(days=day_offset)).date()} {session[clock]}"
+        return pd.Timestamp(local_wall_time, tz=_NEW_YORK_TIMEZONE)
+
+    start = boundary("premarket_open" if include_extended_hours else "regular_open")
+    close = boundary("postmarket_close" if include_extended_hours else "regular_close")
+    windows = [(start, close - pd.Timedelta(minutes=1))]
+    if include_overnight:
+        windows.insert(0, (
+            boundary("overnight_open", day_offset=-1),
+            boundary("overnight_close") - pd.Timedelta(minutes=1),
+        ))
+    return [
+        (start.tz_localize(None), end.tz_localize(None))
+        for start, end in windows
+    ]
+
+
+def align_one_day_compare_datasets_by_time(
+        datasets: list[pd.DataFrame],
+        tickers: list[str],
+        market_windows: list[list[tuple[pd.Timestamp, pd.Timestamp]]],
+        *,
+        reference: object,
+        exchange_windows: list[dict[str, object]] | None = None,
+) -> list[pd.DataFrame]:
+    """Place observed bars on the timeline, including scheduled exchange windows."""
+    windows = [pair for ticker_windows in market_windows for pair in ticker_windows]
+    windows.extend(
+        (pd.Timestamp(window["start"]), pd.Timestamp(window["end"]) - pd.Timedelta(minutes=1))
+        for window in exchange_windows or []
+    )
+    if not windows:
+        raise ValueError("No selected market has a session on the comparison date.")
+    axis = pd.date_range(
+        min(start for start, _ in windows),
+        max(end for _, end in windows),
+        freq="min",
+        name="Date",
+    )
+    as_of = _timestamp_as_new_york(reference).tz_localize(None)
+    aligned = []
+    for ticker, dataset, ticker_windows in zip(tickers, datasets, market_windows, strict=True):
+        prepared = prepare_intraday_dataset_for_compare(dataset, ticker)
+        dates = prepared["Date"]
+        minutes = dates.dt.floor("min")
+        in_session = pd.Series(False, index=prepared.index)
+        for start, end in ticker_windows:
+            in_session |= minutes.between(start, end)
+        available = prepared.loc[in_session & (dates <= as_of)].copy()
+        available["Date"] = minutes.loc[available.index]
+        available = fill_intraday_market_session_gaps(available, ticker)
+        series = available.drop_duplicates(subset=["Date"], keep="last").set_index("Date")
+        frame = series.reindex(axis).reset_index()
+        frame.attrs.update(dataset.attrs)
+        aligned.append(frame)
+    return aligned
 
 
 def complete_market_local_trading_days(dataset: pd.DataFrame, ticker: str | None = None) -> set[object]:
@@ -832,6 +983,13 @@ def build_series_payload(
     if has_intraday_ohlc:
         candlestick_returns = []
         candlestick_prices = []
+        default_source = {
+            "longbridge_extended": "longbridge",
+            "longbridge_overnight": "longbridge",
+            "yfinance_extended": "yfinance",
+        }.get(dataset.attrs.get("market_data_source"), "")
+        sources = dataset["QuoteSource"].tolist() if "QuoteSource" in dataset else None
+        intervals = dataset["IntervalMinutes"].tolist() if "IntervalMinutes" in dataset else None
         has_volume = "Volume" in dataset.columns
         has_synthetic = "Synthetic" in dataset.columns
         volume_values = dataset["Volume"] if has_volume else [None] * len(dataset)
@@ -879,6 +1037,16 @@ def build_series_payload(
             if has_synthetic:
                 candlestick["synthetic"] = is_synthetic
                 price_candlestick["synthetic"] = is_synthetic
+            row_source = sources[index] if sources else default_source
+            if not is_synthetic and row_source in {"longbridge", "yfinance"}:
+                metadata = {"source": row_source}
+                if not volume or volume <= 0:
+                    metadata["quote_only"] = True
+                if intervals and intervals[index] == 5:
+                    metadata["interval_minutes"] = 5
+                price_candlestick.update(metadata)
+                candlestick.update(metadata)
+                ohlcv[index].update(metadata)
             candlestick_returns.append(candlestick)
             candlestick_prices.append(price_candlestick)
     return SeriesPayload(

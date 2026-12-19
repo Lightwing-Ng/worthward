@@ -1,7 +1,8 @@
 /**
  * Investment stock-details composition and chart runtime.
  *
- * Code version: v0.44.8
+ * Code version: v0.44.9
+ * - Changed: Load the updated quote eligibility helper.
  * - Changed: Load the shared account FX and valuation utilities.
  * - Added: Use local lot assignments in Portfolio realized P&L.
  * - Added: Portfolio-level realized P&L alongside broker-attributed sell rows.
@@ -37,7 +38,7 @@ import {
     aggregateInvestmentScopedPositionStates,
     isInvestmentRealizedPnlUnavailable,
     parseInvestmentOptionalNumber,
-} from './data-utils.js?v=investment-data-utils-v1.128.0';
+} from './data-utils.js?v=investment-data-utils-v1.129.0';
 import {
     INVESTMENT_TRADE_MARKER_GLOW_MAX_DISTANCE_PX,
     INVESTMENT_TRADE_MARKER_GLOW_MAX_NEIGHBORS,
@@ -98,7 +99,7 @@ import {
 
 const aggregateInvestmentStockDetailPositionStates = aggregateInvestmentScopedPositionStates;
 
-export const INVESTMENT_STOCK_DETAILS_MODULE_VERSION = 'v0.44.8';
+export const INVESTMENT_STOCK_DETAILS_MODULE_VERSION = 'v0.44.9';
 
 export function resolveInvestmentStockDetailsHistoricalUnrealizedPnl(snapshot, {
     ledgerDate,

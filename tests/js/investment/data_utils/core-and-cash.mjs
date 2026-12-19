@@ -1,4 +1,4 @@
-/* Code version: v1.3.5 */
+/* Code version: v1.3.6 */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -154,25 +154,14 @@ test('realtime quote source preserves one provider and reports mixed provenance'
     assert.equal(resolveRealtimeQuoteSource([{}, null]), 'realtime');
 });
 
-test('extended-hours Investment pulses require Longbridge while regular-session fallback remains eligible', () => {
-    assert.equal(isRealtimeQuotePulseProviderEligible({
-        market: 'US', session: 'overnight', source: 'longbridge',
-    }), true);
-    assert.equal(isRealtimeQuotePulseProviderEligible({
-        market: 'US', session: 'overnight', source: 'yfinance',
-    }), false);
-    assert.equal(isRealtimeQuotePulseProviderEligible({
-        market: 'US', session: 'post', source: 'longbridge',
-    }), true);
-    assert.equal(isRealtimeQuotePulseProviderEligible({
-        market: 'US', session: 'pre', source: 'yfinance',
-    }), false);
-    assert.equal(isRealtimeQuotePulseProviderEligible({
-        market: 'US', session: 'intraday', source: 'yfinance',
-    }), true);
-    assert.equal(isRealtimeQuotePulseProviderEligible({
-        market: 'HK', session: 'intraday', source: 'yfinance',
-    }), true);
+test('US pulses accept both known providers and their aggregate across sessions', () => {
+    for (const session of ['overnight', 'pre', 'post', 'intraday']) {
+        for (const source of ['longbridge', 'yahoo_chart', 'yfinance', 'mixed']) {
+            assert.equal(isRealtimeQuotePulseProviderEligible({market: 'US', session, source}), true);
+        }
+        assert.equal(isRealtimeQuotePulseProviderEligible({market: 'US', session, source: 'unknown'}), false);
+    }
+    assert.equal(isRealtimeQuotePulseProviderEligible({market: 'HK', session: 'intraday', source: 'yfinance'}), true);
 });
 
 test('Investment realtime clock recognizes valid US overnight windows', () => {

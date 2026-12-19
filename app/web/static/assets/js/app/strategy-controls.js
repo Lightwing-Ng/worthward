@@ -1,4 +1,4 @@
-/* Code version: v1.3.1 */
+/* Code version: v1.3.2 */
 (() => {
     // Historical startup snapshots only identify untouched old browser defaults.
     // Explicit URLs, partial records, and any customized profile retain precedence.
@@ -1817,8 +1817,9 @@
             submitter?.setAttribute("aria-busy", "true");
         });
         workspaceModalOverlayClose?.addEventListener("click", hideWorkspaceModal);
-        window.addEventListener("pageshow", hideWorkspaceModal);
-        window.addEventListener("pageshow", () => {
+        window.addEventListener("pageshow", (event) => {
+            // A locked dialog belongs to an active task.
+            if (event.persisted && !workspaceModalOverlayClose?.disabled) hideWorkspaceModal();
             restoreOptimisticNavigationSnapshot();
             clearWorkspacePendingState();
             document.body.classList.remove("is-workspace-switching", "is-page-navigating");

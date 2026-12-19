@@ -1,4 +1,4 @@
-/* Code version: v1.4.0 */
+/* Code version: v1.5.0 */
 (() => {
     const create = (context) => {
         const {
@@ -471,7 +471,9 @@
                 return;
             }
 
+            const controlsOverlayOpen = currentShell.classList.contains("is-controls-overlay-open");
             currentShell.className = nextShell.className;
+            currentShell.classList.toggle("is-controls-overlay-open", controlsOverlayOpen);
             currentShell.setAttribute(
                 "aria-labelledby",
                 nextShell.getAttribute("aria-labelledby") || "ticker_comparison_heading",
@@ -519,6 +521,25 @@
                 if (currentChipsInput instanceof HTMLInputElement && nextChipsInput instanceof HTMLInputElement) {
                     currentChipsInput.checked = nextChipsInput.checked;
                     currentChipsInput.disabled = nextChipsInput.disabled;
+                }
+            }
+
+            const currentOvernightField = currentShell.querySelector("[data-one-day-overnight-field]");
+            const nextOvernightField = nextShell.querySelector("[data-one-day-overnight-field]");
+            if (currentOvernightField instanceof HTMLElement && nextOvernightField instanceof HTMLElement) {
+                currentOvernightField.hidden = nextOvernightField.hidden;
+                currentOvernightField.dataset.overnightSourceReady = nextOvernightField.dataset.overnightSourceReady;
+                const currentSwitch = currentOvernightField.querySelector("#include_overnight_hours");
+                const nextSwitch = nextOvernightField.querySelector("#include_overnight_hours");
+                if (currentSwitch instanceof HTMLInputElement && nextSwitch instanceof HTMLInputElement) {
+                    currentSwitch.defaultChecked = nextSwitch.defaultChecked;
+                    currentSwitch.checked = nextSwitch.checked;
+                    currentSwitch.disabled = nextSwitch.disabled;
+                }
+                const currentOptOut = currentOvernightField.querySelector("[data-overnight-opt-out]");
+                const nextOptOut = nextOvernightField.querySelector("[data-overnight-opt-out]");
+                if (currentOptOut instanceof HTMLInputElement && nextOptOut instanceof HTMLInputElement) {
+                    currentOptOut.disabled = nextOptOut.disabled;
                 }
             }
 

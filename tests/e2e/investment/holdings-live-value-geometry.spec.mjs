@@ -1,4 +1,4 @@
-/* Code version: v1.0.0 */
+/* Code version: v1.0.1 */
 import {expect, test} from '@playwright/test';
 import {mockInvestmentReadApis} from '../critical_flows/support.mjs';
 
@@ -19,7 +19,7 @@ test('keeps Holdings live-value geometry stable and fixed summary cumulative P&L
 
         const nativeSetTimeout = window.setTimeout.bind(window);
         window.setTimeout = (callback, delay, ...args) => {
-            if (delay === 60_000 && typeof callback === 'function') {
+            if (delay === 15_000 && typeof callback === 'function') {
                 window.__testTriggerInvestmentHoldingsRealtimePoll = () => callback(...args);
                 return 0;
             }

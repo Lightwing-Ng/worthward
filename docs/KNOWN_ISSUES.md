@@ -17,12 +17,25 @@ Two deployment and authorization decisions remain with the maintainer.
   throttling require an explicit authorization decision. The existing live
   order gate and default PIN behavior are preserved.
 
-Price comparison shows a market-session marker beside each US equity chart's
-ticker logo, including on the default 1Y view. The marker uses the US equity
-calendar for overnight, pre-market, regular, and post-market sessions and
-hides when the session closes or its status is unavailable. Its status
-describes the market session independently of the chart's interval or quote
-freshness.
+US quotes, 19 Dec 2026. Active Investment and current one-day Prices
+views request quotes every 15 seconds. A slow provider may miss a poll and
+a minute feed can repeat the same price. Longbridge availability depends on
+the symbol, permissions, and trading session. Yahoo can report extended
+hours with zero volume or omit overnight entirely. Prices distinguishes a
+quote-only observation from a traded bar. Delayed, unavailable, and closed
+prices cannot produce a live portfolio endpoint. A closed-session price
+carries the most recent completed trading date.
+
+Market history checks identify missing regular minutes and daily dates.
+Automatic repair runs in bounded windows. Thin trading, halts, provider
+retention, permissions, and rate limits can leave legitimate gaps. The app
+does not generate replacement trades or infer weekend availability.
+
+Longer Prices views show the scheduled US market session. On the current
+one-day view, a live indicator requires a recent observation in the active
+session. A closed chart can show the last completed trading day's price.
+When a session outgrows the CLI limit of 1,000 recent minute bars, older
+history can be displayed at five-minute resolution.
 
 Ticker comparison resolves a bare numeric code when local symbol search has
 one exact identity, such as `9988` for `9988.HK`. Explicit exchange suffixes

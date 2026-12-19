@@ -1,6 +1,6 @@
 """Shared web-runtime facade and explicit route-handler schema.
 
-Code version: v1.10.3
+Code version: v1.11.0
 - Changed: Require price and FX file fingerprints for cached Investment data.
 - Added: Private Portfolio lot assignments for the Investment workspace.
 - Added: Saved broker realized P&L display preference for Investment.
@@ -417,7 +417,7 @@ INVESTMENT_TRANSACTIONS_CACHE_SCHEMA_VERSION = "investment-transactions-v21"
 INVESTMENT_TRANSACTIONS_CACHE_PATH = (
     SETTINGS_STORE_DIR / "investment_cache" / "transactions_payload.sqlite3"
 )
-INVESTMENT_REALTIME_QUOTE_TTL_SECONDS = 60.0
+INVESTMENT_REALTIME_QUOTE_TTL_SECONDS = 12.0
 INVESTMENT_REALTIME_QUOTE_TIMEOUT_SECONDS = 30
 REALTIME_BATCH_SIZE = 8
 PORTFOLIO_BENCHMARK_COLORS = {

@@ -1,7 +1,8 @@
 /**
  * Investment realtime value transition helpers.
  *
- * Code version: v1.5.10
+ * Code version: v1.6.0
+ * - Changed: Keep a 15-second active cadence and preserve closed-session prices.
  * - Changed: Load the shared account FX and valuation utilities.
  * - Fixed: Start with a closed-session valuation refresh and discard stopped poll results.
  * - Added: Holdings P&L uses interruptible, formatter-preserving spring digits.
@@ -20,19 +21,20 @@
  * - Changed: Live digit transitions share the application Motion Core scheduler instead of creating one rAF loop per digit.
  */
 
-import {parseInvestmentOptionalNumber} from './data-utils.js?v=investment-data-utils-v1.128.0';
+import {parseInvestmentOptionalNumber} from './data-utils.js?v=investment-data-utils-v1.129.0';
 import {getNumericDisplayParts, parseNumericDisplayValue} from '../numeric-display.js?v=numeric-display-v1.3.1';
 import {createAnimatedNumber} from '../animated-number.js?v=animated-number-v1.1.0';
 
-export const INVESTMENT_REALTIME_MODULE_VERSION = 'v1.5.10';
+export const INVESTMENT_REALTIME_MODULE_VERSION = 'v1.6.0';
 
 export function createInvestmentRealtimeQuotePoller({
-    pollDelayMs = 60_000,
+    pollDelayMs = 15_000,
     idleDelayMs = 60_000,
     isDisposed = () => false,
     hasData = () => true,
     getTickers = () => [],
     shouldRun = () => false,
+    nextSessionBoundary = () => '',
     requestQuotes = async () => [],
     applyQuotes = () => {},
     resetState = () => {},
@@ -46,6 +48,7 @@ export function createInvestmentRealtimeQuotePoller({
     let timer = 0;
     let abortController = null;
     let inflight = false;
+    let lastActive = false;
 
     function stop() {
         if (timer) {
@@ -57,12 +60,16 @@ export function createInvestmentRealtimeQuotePoller({
         inflight = false;
     }
 
-    function schedule() {
+    function schedule(startedAt = Date.now()) {
         if (isDisposed() || !hasData()) return;
         const tickers = getTickers();
         if (!Array.isArray(tickers) || !tickers.length) return;
         if (timer) clearTimeoutFn(timer);
-        const delayMs = shouldRun() ? pollDelayMs : idleDelayMs;
+        // Skip missed ticks after a slow response without overlapping requests.
+        const elapsed = Math.max(0, Date.now() - startedAt);
+        const cadence = shouldRun() ? pollDelayMs - (elapsed % pollDelayMs) : idleDelayMs;
+        const untilBoundary = Date.parse(nextSessionBoundary()) - Date.now();
+        const delayMs = untilBoundary > 0 ? Math.min(cadence, untilBoundary) : cadence;
         timer = setTimeoutFn(() => {
             timer = 0;
             void poll();
@@ -72,6 +79,7 @@ export function createInvestmentRealtimeQuotePoller({
     async function poll({allowInactive = false} = {}) {
         if (isDisposed() || inflight) return;
         inflight = true;
+        const startedAt = Date.now();
         const activeAbortController = new AbortControllerClass();
         abortController = activeAbortController;
         try {
@@ -79,21 +87,24 @@ export function createInvestmentRealtimeQuotePoller({
             if (isDisposed() || activeAbortController.signal.aborted) return;
             const tickers = getTickers();
             if (!Array.isArray(tickers) || !tickers.length) return;
-            if (!allowInactive && !shouldRun()) {
-                resetState();
-                return;
-            }
+            // Fetch once on close and retain that observation during idle session checks.
+            const active = shouldRun();
+            if (!allowInactive && !active && !lastActive) return;
+            lastActive = active;
             const quotes = await requestQuotes(tickers, {signal: activeAbortController.signal});
             if (isDisposed() || activeAbortController.signal.aborted) return;
             if (quotes.length) applyQuotes(quotes);
             else resetState();
         } catch (error) {
-            if (!isLifecycleInterrupted(error)) onError(error);
+            if (!isDisposed() && !activeAbortController.signal.aborted && !isLifecycleInterrupted(error)) {
+                resetState();
+                onError(error);
+            }
         } finally {
             if (abortController === activeAbortController) {
                 inflight = false;
                 abortController = null;
-                schedule();
+                schedule(startedAt);
             }
         }
     }

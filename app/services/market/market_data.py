@@ -1,8 +1,9 @@
 """
 Market data retrieval services.
 
-Code version: v0.29.0
+Code version: v0.30.0
 
+- Added: Timestamped US quotes, session-aware comparisons, and bounded history repairs.
 - Added: Bounded US session quote recovery through the read-only Yahoo Chart transport.
 - Fixed: Longbridge selects the session at receipt, validates timed quotes, and follows early closes.
 - Fixed: Overnight Longbridge quotes must carry a timestamp in the active trading session.
@@ -88,6 +89,7 @@ LONGBRIDGE_REALTIME_TIMEOUT_SECONDS = 20
 CHART_QUOTE_BATCH_LIMIT = 4
 _chart_quote_lock = Lock()
 _chart_quote_retry_at = 0.0
+_chart_recovery_cursor = 0
 _yfinance_rate_limit_until = 0.0
 _yfinance_rate_limit_failures = 0
 _yfinance_realtime_recovery_cursor = 0
@@ -402,8 +404,8 @@ def _download_one_minute_history_with_yfinance_window(
         return history
     normalized = normalize_history_frame(history, ticker, interval="1m")
     return normalized.loc[
-        (normalized["Date"] >= start.tz_convert(None))
-        & (normalized["Date"] <= end.tz_convert(None))
+        (normalized["Date"] >= start.tz_convert(NEW_YORK_TIMEZONE).tz_localize(None))
+        & (normalized["Date"] <= end.tz_convert(NEW_YORK_TIMEZONE).tz_localize(None))
     ].copy()
 
 
@@ -425,8 +427,8 @@ def _download_one_minute_history_with_yahoo_chart_window(
         return history
     normalized = normalize_history_frame(history, ticker, interval="1m")
     return normalized.loc[
-        (normalized["Date"] >= start.tz_convert(None))
-        & (normalized["Date"] <= end.tz_convert(None))
+        (normalized["Date"] >= start.tz_convert(NEW_YORK_TIMEZONE).tz_localize(None))
+        & (normalized["Date"] <= end.tz_convert(NEW_YORK_TIMEZONE).tz_localize(None))
     ].copy()
 
 
@@ -713,6 +715,48 @@ def classify_us_equity_session(timestamp: pd.Timestamp | datetime | str) -> str:
     )
 
 
+def _yahoo_quote_from_frame(history: pd.DataFrame, ticker: str) -> dict[str, object]:
+    """Normalize a single security identically for the batch and retry paths."""
+    market = infer_ticker_market(ticker)
+    if market == "US":
+        # yfinance normally returns a timezone-aware DatetimeIndex. Avoid
+        # assigning UTC to a naive bar or dropping an unadjusted extended quote.
+        dates = pd.DatetimeIndex(history.get("Date", history.get("Datetime", history.index)))
+        if dates.tz is None:
+            raise ValueError("A US quote requires a timezone-aware observation.")
+        closes = pd.Series(history["Close"].to_numpy(), index=dates)
+        closes = closes.loc[dates.notna()].dropna().sort_index(kind="stable")
+        if closes.empty:
+            raise ValueError("No usable minute prices.")
+        observed = closes.index[-1].tz_convert(NEW_YORK_TIMEZONE)
+        price = float(closes.iloc[-1])
+    else:
+        normalized = normalize_history_frame(history, ticker, interval="1m")
+        if normalized.empty:
+            raise ValueError("No usable minute prices.")
+        row = normalized.iloc[-1]
+        observed = pd.Timestamp(row["Date"]).tz_localize(NEW_YORK_TIMEZONE)
+        price = float(row["Close"])
+    if pd.isna(observed) or not math.isfinite(price) or price <= 0:
+        raise ValueError("Invalid minute quote.")
+    if market == "HK":
+        observed = observed.tz_convert(HONG_KONG_TIMEZONE)
+        session = classify_hk_equity_session(observed)
+    else:
+        session = classify_us_equity_session(observed)
+    trading_date = _us_equity_trading_date(observed) if market == "US" else observed.date()
+    return {
+        "ticker": ticker,
+        "price": price,
+        "timestamp": observed.strftime("%Y-%m-%d %H:%M"),
+        "observed_at": observed.isoformat(),
+        "session": session,
+        "session_date": trading_date.isoformat(),
+        "market": market,
+        "source": "yfinance",
+    }
+
+
 def fetch_yfinance_realtime_quote(ticker: str) -> dict[str, object]:
     """
     Fetch the latest yfinance 1-minute quote including pre-market and post-market bars.
@@ -731,40 +775,7 @@ def fetch_yfinance_realtime_quote(ticker: str) -> dict[str, object]:
     if history is None or history.empty:
         raise ValueError(f"No realtime 1-minute quote returned for {normalized_ticker} via yfinance.")
 
-    normalized = normalize_history_frame(history, normalized_ticker, interval="1m")
-    if normalized.empty:
-        raise ValueError(f"No realtime 1-minute quote returned for {normalized_ticker} via yfinance.")
-
-    latest_row = normalized.sort_values("Date").iloc[-1]
-    latest_timestamp = pd.to_datetime(latest_row["Date"], errors="coerce")
-    latest_close = float(latest_row["Close"])
-    if pd.isna(latest_timestamp) or not math.isfinite(latest_close):
-        raise ValueError(f"No usable realtime 1-minute quote returned for {normalized_ticker} via yfinance.")
-
-    market = infer_ticker_market(normalized_ticker)
-    if market == "HK":
-        localized_timestamp = (
-            pd.Timestamp(latest_timestamp)
-            .tz_localize(NEW_YORK_TIMEZONE)
-            .tz_convert(HONG_KONG_TIMEZONE)
-        )
-        session = classify_hk_equity_session(localized_timestamp)
-        display_timestamp = localized_timestamp.strftime("%Y-%m-%d %H:%M")
-        session_date = localized_timestamp.strftime("%Y-%m-%d")
-    else:
-        session = classify_us_equity_session(latest_timestamp)
-        display_timestamp = pd.Timestamp(latest_timestamp).strftime("%Y-%m-%d %H:%M")
-        session_date = pd.Timestamp(latest_timestamp).strftime("%Y-%m-%d")
-
-    return {
-        "ticker": normalized_ticker,
-        "price": latest_close,
-        "timestamp": display_timestamp,
-        "session": session,
-        "session_date": session_date,
-        "market": market,
-        "source": "yfinance",
-    }
+    return _yahoo_quote_from_frame(history, normalized_ticker)
 
 
 def _us_equity_trading_date(value: object) -> date:
@@ -797,19 +808,28 @@ def _fetch_yfinance_compare_one_day_extended_history(
         trading_date: object | None = None,
 ) -> pd.DataFrame:
     normalized_ticker = canonical_compare_overnight_ticker(ticker)
+    window = {"period": "5d"}
+    if trading_date is not None:
+        target = pd.Timestamp(trading_date).date()
+        window = {
+            "start": pd.Timestamp(f"{target} 04:00", tz=NEW_YORK_TIMEZONE).to_pydatetime(),
+            "end": pd.Timestamp(f"{target} 20:00", tz=NEW_YORK_TIMEZONE).to_pydatetime(),
+        }
     last_error: Exception | None = None
     for provider_ticker in market_ticker_store_aliases(normalized_ticker):
         try:
             history = _download_daily_history_with_yfinance(
                 provider_ticker,
-                period="5d",
                 interval="1m",
                 prepost=True,
+                **window,
             )
             if history is None or history.empty:
                 raise ValueError(
                     f"No extended-hours 1-minute data returned for {provider_ticker} via yfinance."
                 )
+            if isinstance(history.index, pd.DatetimeIndex) and history.index.tz is None:
+                history = history.tz_localize(NEW_YORK_TIMEZONE)
             normalized = normalize_history_frame(history, normalized_ticker, interval="1m")
             result = select_price_series(
                 normalized,
@@ -836,43 +856,119 @@ def _fetch_yfinance_compare_one_day_extended_history(
     ) from last_error
 
 
+def _prepare_compare_market_rows(
+        history: pd.DataFrame,
+        *,
+        day: pd.Timestamp | None,
+        include_overnight: bool,
+        now: pd.Timestamp,
+        longbridge: bool,
+) -> pd.DataFrame:
+    """Resolve duplicate provider minutes before joining the two sources."""
+    result = select_price_series(history, include_dividends=False, dividend_mode="price")
+    dates = pd.to_datetime(result["Date"], errors="coerce")
+    if isinstance(dates.dtype, pd.DatetimeTZDtype):
+        dates = dates.dt.tz_convert(NEW_YORK_TIMEZONE).dt.tz_localize(None)
+    result["Date"] = dates.dt.floor("min")
+    if "IntervalMinutes" in history:
+        result["IntervalMinutes"] = history["IntervalMinutes"]
+    mask = dates.le(now)
+    if day is not None:
+        mask &= dates.ge(day - pd.Timedelta(hours=4)) & dates.lt(day + pd.Timedelta(hours=20))
+    if not include_overnight:
+        mask &= dates.dt.hour.between(4, 19)
+    for column in ("Open", "High", "Low", "Close"):
+        prices = pd.to_numeric(result[column], errors="coerce")
+        mask &= prices.gt(0) & prices.lt(math.inf)
+    if "Volume" in result:
+        volume = pd.to_numeric(result["Volume"], errors="coerce")
+        result["Volume"] = volume.where(volume.ge(0) & volume.lt(math.inf))
+        result["_trade"] = result["Volume"].gt(0)
+        if longbridge:
+            # Longbridge may fill empty minutes with the previous trade.
+            mask &= result["_trade"]
+        result = result.loc[mask].sort_values("_trade", kind="stable").drop(columns="_trade")
+    else:
+        result = result.loc[mask]
+    return result.drop_duplicates(subset=["Date"], keep="last").sort_values("Date").reset_index(drop=True)
+
+
+def _fetch_compare_us_session(
+        ticker: str,
+        *,
+        trading_date: object | None,
+        include_overnight: bool,
+) -> pd.DataFrame:
+    """Merge chart-only observations in New York time, without updating stores."""
+    ticker = canonical_compare_overnight_ticker(ticker)
+    day = pd.Timestamp(pd.Timestamp(trading_date).date()) if trading_date is not None else None
+    now = pd.Timestamp.now(tz=NEW_YORK_TIMEZONE).tz_convert(NEW_YORK_TIMEZONE).tz_localize(None)
+    settings = _load_compare_overnight_market_settings()
+    primary = pd.DataFrame()
+    if settings is not None:
+        try:
+            history = fetch_longbridge_compare_one_day_history(ticker, settings, trading_date=trading_date)
+            primary = _prepare_compare_market_rows(
+                history, day=day, include_overnight=include_overnight, now=now, longbridge=True,
+            )
+        except Exception:  # noqa: BLE001
+            LOGGER.warning("Unable to load Longbridge comparison bars for %s.", ticker)
+
+    # Yahoo covers the extended session only. Do not query it for an
+    # overnight-only axis or overlap a five-minute bar with its constituents.
+    covered = pd.DatetimeIndex(primary.get("Date", []))
+    if "IntervalMinutes" in primary:
+        coarse = pd.DatetimeIndex(primary.loc[primary["IntervalMinutes"].eq(5), "Date"])
+        for offset in range(1, 5):
+            covered = covered.union(coarse + pd.Timedelta(minutes=offset))
+    need_yahoo = day is None
+    if day is not None:
+        schedule = nyse_market_session_state(day.tz_localize(NEW_YORK_TIMEZONE) + pd.Timedelta(hours=12))
+        close = pd.Timestamp(f"{day.date()} {schedule['postmarket_close']}")
+        expected = pd.date_range(
+            day + pd.Timedelta(hours=4),
+            min(now.floor("min"), close - pd.Timedelta(minutes=1)),
+            freq="min",
+        )
+        need_yahoo = schedule["is_trading_day"] and not expected.difference(covered).empty
+
+    if need_yahoo:
+        try:
+            yahoo = _fetch_yfinance_compare_one_day_extended_history(ticker, trading_date=trading_date)
+            yahoo = _prepare_compare_market_rows(
+                yahoo, day=day, include_overnight=False, now=now, longbridge=False,
+            )
+            if primary.empty:
+                if yahoo.empty:
+                    raise ValueError(f"No eligible comparison data for {ticker} on {trading_date}.")
+                yahoo.attrs["market_data_source"] = "yfinance_extended"
+                return yahoo
+            yahoo = yahoo.loc[~yahoo["Date"].isin(covered)].copy()
+            if not yahoo.empty:
+                primary["QuoteSource"] = "longbridge"
+                yahoo["QuoteSource"] = "yfinance"
+                primary = pd.concat([primary, yahoo], ignore_index=True).sort_values("Date", ignore_index=True)
+        except (ImportError, OSError, ValueError, KeyError, TypeError):
+            if primary.empty:
+                raise
+            LOGGER.info("Yahoo comparison gaps remain for %s.", ticker)
+
+    if primary.empty:
+        raise ValueError(f"No eligible comparison data for {ticker} on {trading_date}.")
+    primary.attrs["market_data_source"] = (
+        "mixed" if "QuoteSource" in primary
+        else "longbridge_overnight" if include_overnight else "longbridge_extended"
+    )
+    primary.attrs["provider_ticker"] = ticker
+    return primary
+
+
 def fetch_compare_one_day_extended_history(
         ticker: str,
         *,
         trading_date: object | None = None,
 ) -> pd.DataFrame:
-    """
-    Fetch recent 1-minute OHLC bars with US extended hours for the compare 1d chart.
-
-    The result is intentionally not written to the local 1-minute store because
-    this is a chart-specific view that needs pre-market and post-market bars.
-    """
-    normalized_ticker = canonical_compare_overnight_ticker(ticker)
-    try:
-        return _fetch_yfinance_compare_one_day_extended_history(
-            normalized_ticker,
-            trading_date=trading_date,
-        )
-    except (ImportError, OSError, ValueError, KeyError, TypeError) as yfinance_error:
-        settings = _load_compare_overnight_market_settings()
-        if settings is None:
-            raise yfinance_error
-        history = fetch_longbridge_compare_one_day_history(
-            normalized_ticker,
-            settings,
-            trading_date=trading_date,
-        )
-        if "Session" in history.columns:
-            sessions = history["Session"].astype(str).str.strip().str.lower()
-            history = history.loc[sessions.isin({"pre", "intraday", "normal", "post"})].copy()
-        if not _history_contains_us_compare_trading_date(history, trading_date):
-            raise ValueError(
-                f"No extended-hours data returned for {normalized_ticker} on {trading_date}."
-            ) from yfinance_error
-        result = select_price_series(history, include_dividends=False, dividend_mode="price")
-        result.attrs["market_data_source"] = "longbridge_extended_fallback"
-        result.attrs["provider_ticker"] = normalized_ticker
-        return result
+    return _fetch_compare_us_session(ticker, trading_date=trading_date, include_overnight=False)
 
 
 def fetch_compare_one_day_overnight_history(
@@ -880,66 +976,7 @@ def fetch_compare_one_day_overnight_history(
         *,
         trading_date: object | None = None,
 ) -> pd.DataFrame:
-    """Add true overnight bars to the default US extended-hours history."""
-    normalized_ticker = canonical_compare_overnight_ticker(ticker)
-    extended_history: pd.DataFrame | None = None
-    extended_error: Exception | None = None
-    try:
-        extended_history = _fetch_yfinance_compare_one_day_extended_history(
-            normalized_ticker,
-            trading_date=trading_date,
-        )
-    except (ImportError, OSError, ValueError, KeyError, TypeError) as exc:
-        extended_error = exc
-
-    settings = _load_compare_overnight_market_settings()
-    if settings is not None:
-        try:
-            history = fetch_longbridge_compare_one_day_history(
-                normalized_ticker,
-                settings,
-                trading_date=trading_date,
-            )
-            if "Session" in history.columns:
-                session_values = history["Session"].astype(str).str.strip().str.lower()
-                overnight_history = history.loc[session_values.eq("overnight")].copy()
-            else:
-                overnight_history = history.loc[
-                    history["Date"].map(classify_us_equity_session).eq("overnight")
-                ].copy()
-            if overnight_history.empty:
-                raise ValueError(
-                    f"No overnight data returned for {normalized_ticker} via Longbridge."
-                )
-            base_history = extended_history if extended_history is not None else history
-            combined = (
-                pd.concat([base_history, overnight_history], ignore_index=True)
-                .drop_duplicates(subset=["Date"], keep="first")
-                .sort_values("Date")
-                .reset_index(drop=True)
-            )
-            result = select_price_series(
-                combined,
-                include_dividends=False,
-                dividend_mode="price",
-            )
-            result.attrs["market_data_source"] = "longbridge_overnight"
-            result.attrs["provider_ticker"] = normalized_ticker
-            return result
-        except Exception as exc:  # noqa: BLE001
-            LOGGER.warning(
-                "Unable to load Longbridge overnight bars for %s; using yfinance extended-hours fallback: %s",
-                normalized_ticker,
-                exc,
-            )
-    if extended_history is not None:
-        return extended_history
-    if extended_error is not None:
-        raise extended_error
-    return fetch_compare_one_day_extended_history(
-        normalized_ticker,
-        trading_date=trading_date,
-    )
+    return _fetch_compare_us_session(ticker, trading_date=trading_date, include_overnight=True)
 
 
 def _longbridge_realtime_quote_field(row: object, *names: str) -> object | None:
@@ -986,12 +1023,58 @@ def _parse_longbridge_timed_quote(value: object) -> pd.Timestamp | None:
     return None if pd.isna(timestamp) else timestamp
 
 
+_trade_recovery_lock = Lock()
+_trade_recovery_cursor = 0
+
+
+def _recover_longbridge_regular_trades(settings, symbols: list[str]) -> list[dict[str, object]]:
+    """Bound CLI lookups when the batch has prices but no regular-session timestamps."""
+    global _trade_recovery_cursor
+    if not symbols:
+        return []
+    with _trade_recovery_lock:
+        start = _trade_recovery_cursor % len(symbols)
+        selected = (symbols[start:] + symbols[:start])[:CHART_QUOTE_BATCH_LIMIT]
+        reserved_next = (start + len(selected)) % len(symbols)
+        _trade_recovery_cursor = reserved_next
+
+    rows = []
+    deadline = monotonic() + 6
+    for offset, symbol in enumerate(selected):
+        remaining = int(deadline - monotonic())
+        if remaining < 1:
+            # A slow first request must not starve all later symbols on every poll.
+            with _trade_recovery_lock:
+                if _trade_recovery_cursor == reserved_next:
+                    _trade_recovery_cursor = (start + offset) % len(symbols)
+            break
+        try:
+            trades = run_longbridge_cli_json(
+                settings, ["trades", symbol, "--count", "1", "--format", "json"],
+                timeout_seconds=remaining,
+            )
+            if not isinstance(trades, list) or not trades or not isinstance(trades[0], dict):
+                continue
+            trade = trades[0]
+            volume = float(trade.get("volume", 0))
+            if not math.isfinite(volume) or volume <= 0:
+                continue
+            rows.append({
+                "symbol": symbol,
+                "last": trade.get("price"),
+                "timestamp": trade.get("time") or trade.get("timestamp"),
+            })
+        except Exception as exc:  # A symbol without trade access still gets Yahoo recovery.
+            LOGGER.debug("Timestamped trade unavailable (%s)", type(exc).__name__)
+    return rows
+
+
 def fetch_longbridge_realtime_quotes(tickers: list[str]) -> list[dict[str, object]]:
     """Fetch active US quotes or the latest completed session's post-market mark."""
     normalized_tickers = list(dict.fromkeys(
         normalize_ticker(ticker) for ticker in tickers if str(ticker or "").strip()
     ))
-    if not normalized_tickers:
+    if not normalized_tickers or is_remote_market_access_disabled():
         return []
 
     settings = load_broker_settings()
@@ -1013,14 +1096,24 @@ def fetch_longbridge_realtime_quotes(tickers: list[str]) -> list[dict[str, objec
                 settings,
                 ["quote", *symbols_by_ticker.values(), "--format", "json"],
                 timeout_seconds=LONGBRIDGE_REALTIME_TIMEOUT_SECONDS,
+                enable_overnight=True,
             )
         else:
             payload = get_longbridge_quote_context(settings).quote(list(symbols_by_ticker.values()))
     except Exception as exc:  # noqa: BLE001
-        LOGGER.info("Longbridge realtime quote request failed; using yfinance fallback: %s", exc)
+        LOGGER.info("Longbridge realtime quote request unavailable (%s).", type(exc).__name__)
         return []
     if not isinstance(payload, (list, tuple)):
         return []
+
+    if requested_session == "intraday" and uses_longbridge_cli_oauth(settings):
+        untimed = []
+        for item in payload:
+            symbol = str(_longbridge_realtime_quote_field(item, "symbol") or "").upper()
+            if symbol in symbols_by_ticker.values() and not _longbridge_realtime_quote_field(item, "timestamp", "time"):
+                untimed.append(symbol)
+        if untimed:
+            payload = [*payload, *_recover_longbridge_regular_trades(settings, untimed)]
 
     received_at = pd.Timestamp.now(tz="UTC")
     session_state = nyse_market_session_state(received_at, include_overnight=True)
@@ -1028,18 +1121,13 @@ def fetch_longbridge_realtime_quotes(tickers: list[str]) -> list[dict[str, objec
     session_date = str(session_state.get("session_date") or "").strip()
     if session not in {"off", "overnight", "pre", "intraday", "post"}:
         return []
-
-    closed_reference = None
     if session == "off":
-        closed_reference = pd.to_datetime(
-            session_state.get("as_of"), errors="coerce", utc=True
-        )
+        closed_reference = pd.to_datetime(session_state.get("as_of"), errors="coerce", utc=True)
         if pd.isna(closed_reference):
             return []
+        received_at = min(received_at, closed_reference)
         session_date = latest_completed_nyse_trading_day(closed_reference).strftime("%Y-%m-%d")
         session = "post"
-    require_timed_quote = session != "intraday" or requested_session != session
-    latest_allowed_timestamp = closed_reference if closed_reference is not None else received_at
 
     ticker_by_symbol = {symbol.upper(): ticker for ticker, symbol in symbols_by_ticker.items()}
     results: list[dict[str, object]] = []
@@ -1053,35 +1141,25 @@ def fetch_longbridge_realtime_quotes(tickers: list[str]) -> list[dict[str, objec
         raw_price, raw_timestamp = value
         try:
             price = float(raw_price)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             continue
         if not math.isfinite(price) or price <= 0:
             continue
-        display_timestamp = ""
-        quote_session_date = session_date
-        if require_timed_quote:
-            timestamp = _parse_longbridge_timed_quote(raw_timestamp)
-            if timestamp is None or timestamp > latest_allowed_timestamp:
-                continue
-            local_timestamp = timestamp.tz_convert(NEW_YORK_TIMEZONE)
-            if classify_us_equity_session(local_timestamp) != session:
-                continue
-            quote_session_date = _us_equity_trading_date(local_timestamp).isoformat()
-            if quote_session_date != session_date:
-                continue
-            display_timestamp = local_timestamp.strftime("%Y-%m-%d %H:%M")
-        elif raw_timestamp is not None and str(raw_timestamp).strip():
-            timestamp = pd.to_datetime(raw_timestamp, errors="coerce", utc=True)
-            if not pd.isna(timestamp):
-                local_timestamp = timestamp.tz_convert(NEW_YORK_TIMEZONE)
-                display_timestamp = local_timestamp.strftime("%Y-%m-%d %H:%M")
-                quote_session_date = local_timestamp.strftime("%Y-%m-%d")
+        timestamp = _parse_longbridge_timed_quote(raw_timestamp)
+        if timestamp is None or timestamp > received_at:
+            continue
+        local_timestamp = timestamp.tz_convert(NEW_YORK_TIMEZONE)
+        if classify_us_equity_session(local_timestamp) != session:
+            continue
+        if _us_equity_trading_date(local_timestamp).isoformat() != session_date:
+            continue
         results.append({
             "ticker": ticker,
             "price": price,
-            "timestamp": display_timestamp,
+            "timestamp": local_timestamp.strftime("%Y-%m-%d %H:%M"),
+            "observed_at": local_timestamp.isoformat(),
             "session": session,
-            "session_date": quote_session_date,
+            "session_date": session_date,
             "market": "US",
             "source": "longbridge",
         })
@@ -1154,37 +1232,7 @@ def fetch_yfinance_realtime_quotes(tickers: list[str]) -> list[dict[str, object]
                     tdf = history
                 if tdf.empty:
                     continue
-                normalized = normalize_history_frame(tdf, normalized_ticker, interval="1m")
-                if normalized.empty:
-                    continue
-                latest_row = normalized.sort_values("Date").iloc[-1]
-                latest_timestamp = pd.to_datetime(latest_row["Date"], errors="coerce")
-                latest_close = float(latest_row["Close"])
-                if pd.isna(latest_timestamp) or not math.isfinite(latest_close):
-                    continue
-                market = infer_ticker_market(normalized_ticker)
-                if market == "HK":
-                    localized_timestamp = (
-                        pd.Timestamp(latest_timestamp)
-                        .tz_localize(NEW_YORK_TIMEZONE)
-                        .tz_convert(HONG_KONG_TIMEZONE)
-                    )
-                    session = classify_hk_equity_session(localized_timestamp)
-                    display_timestamp = localized_timestamp.strftime("%Y-%m-%d %H:%M")
-                    session_date = localized_timestamp.strftime("%Y-%m-%d")
-                else:
-                    session = classify_us_equity_session(latest_timestamp)
-                    display_timestamp = pd.Timestamp(latest_timestamp).strftime("%Y-%m-%d %H:%M")
-                    session_date = pd.Timestamp(latest_timestamp).strftime("%Y-%m-%d")
-                results.append({
-                    "ticker": normalized_ticker,
-                    "price": latest_close,
-                    "timestamp": display_timestamp,
-                    "session": session,
-                    "session_date": session_date,
-                    "market": market,
-                    "source": "yfinance",
-                })
+                results.append(_yahoo_quote_from_frame(tdf, normalized_ticker))
             except Exception:  # noqa: BLE001
                 continue
     except Exception as exc:  # noqa: BLE001
@@ -1233,9 +1281,12 @@ def _read_chart_quote(ticker: str, now: pd.Timestamp) -> dict[str, object] | Non
     """Read the latest timestamped US trade without updating any price store."""
     global _chart_quote_retry_at
     try:
+        local = now.tz_convert(NEW_YORK_TIMEZONE)
+        session = classify_us_equity_session(local)
+        start_day = latest_completed_nyse_trading_day(now).date() if session in {"overnight", "off"} else local.date()
         history = download_yahoo_chart_history(
             yfinance_lookup_symbol(ticker),
-            start=now.tz_convert(NEW_YORK_TIMEZONE).normalize() + pd.Timedelta(hours=4),
+            start=pd.Timestamp(start_day, tz=NEW_YORK_TIMEZONE) + pd.Timedelta(hours=4),
             end=now,
             interval="1m",
             prepost=True,
@@ -1254,7 +1305,8 @@ def _read_chart_quote(ticker: str, now: pd.Timestamp) -> dict[str, object] | Non
             "price": price,
             "timestamp": local_time.strftime("%Y-%m-%d %H:%M"),
             "session": classify_us_equity_session(local_time),
-            "session_date": local_time.strftime("%Y-%m-%d"),
+            "session_date": _us_equity_trading_date(local_time).isoformat(),
+            "observed_at": local_time.isoformat(),
             "market": "US",
             "source": "yahoo_chart",
         }
@@ -1272,28 +1324,24 @@ def _read_chart_quote(ticker: str, now: pd.Timestamp) -> dict[str, object] | Non
 
 
 def fetch_yahoo_chart_realtime_quotes(tickers: list[str]) -> list[dict[str, object]]:
-    """Recover a small, position-first batch while the yfinance client is paused."""
-    if is_remote_market_access_disabled() or not _is_yfinance_rate_limit_cooling_down():
+    """Recover unresolved US prices, including the last completed Friday or holiday mark."""
+    global _chart_recovery_cursor
+    if is_remote_market_access_disabled():
+        return []
+    symbols = list(dict.fromkeys(t for t in tickers if infer_ticker_market(t) == "US"))
+    if not symbols:
         return []
     with _chart_quote_lock:
         if monotonic() < _chart_quote_retry_at:
             return []
-    symbols = list(dict.fromkeys(t for t in tickers if infer_ticker_market(t) == "US"))[:CHART_QUOTE_BATCH_LIMIT]
-    if not symbols:
-        return []
+        if len(symbols) > CHART_QUOTE_BATCH_LIMIT:
+            start = _chart_recovery_cursor % len(symbols)
+            _chart_recovery_cursor = (start + CHART_QUOTE_BATCH_LIMIT) % len(symbols)
+            symbols = (symbols[start:] + symbols[:start])[:CHART_QUOTE_BATCH_LIMIT]
     now = pd.Timestamp.now(tz="UTC")
-    state = nyse_market_session_state(now, include_overnight=True)
-    if state.get("session") not in {"pre", "intraday", "post"}:
-        return []
     with ThreadPoolExecutor(max_workers=CHART_QUOTE_BATCH_LIMIT) as pool:
         rows = list(pool.map(lambda ticker: _read_chart_quote(ticker, now), symbols))
-    received = nyse_market_session_state(pd.Timestamp.now(tz="UTC"), include_overnight=True)
-    return [
-        quote for quote in rows
-        if quote is not None
-        and quote["session"] == state["session"] == received.get("session")
-        and quote["session_date"] == state.get("session_date") == received.get("session_date")
-    ]
+    return [quote for quote in rows if quote is not None]
 
 
 def _upsert_one_minute_store(ticker: str, dataset: pd.DataFrame) -> Path:
@@ -1308,17 +1356,90 @@ def _upsert_one_minute_store(ticker: str, dataset: pd.DataFrame) -> Path:
         if path.exists():
             try:
                 existing_df = normalize_one_minute_store_frame(read_market_frame(path), normalized_ticker)
-            except (ImportError, OSError, ValueError, KeyError) as exc:
-                LOGGER.warning("Unable to read existing 1-minute store for %s from %s: %s", normalized_ticker, path, exc)
-                existing_df = pd.DataFrame()
+            except (ImportError, OSError, ValueError, KeyError, RuntimeError) as exc:
+                raise ValueError("Refusing to replace an unreadable 1-minute cache.") from exc
             if not existing_df.empty:
                 normalized_dataset = pd.concat([existing_df, normalized_dataset], ignore_index=True)
                 normalized_dataset = normalized_dataset.drop_duplicates(subset=["Date"], keep="last").sort_values("Date")
 
         cut_off = one_minute_lookback_start().tz_convert("America/New_York").tz_localize(None)
         normalized_dataset = normalized_dataset.loc[normalized_dataset["Date"] >= cut_off].copy()
+        if normalized_dataset.empty:
+            raise ValueError("No 1-minute observations within the retention period.")
         write_market_frame_atomic(path, normalized_dataset, index=False)
     return path
+
+
+def _insert_missing_minutes(path: Path, dataset: pd.DataFrame, sessions: dict[date, int]) -> int:
+    """Accept only provider bars for missing regular minutes in the requested window."""
+    from app.infrastructure.market_history_coverage import US_REGULAR_OPEN_MINUTE
+
+    if dataset.empty:
+        return 0
+    timestamps = dataset["Date"]
+    offset = timestamps.dt.hour * 60 + timestamps.dt.minute - US_REGULAR_OPEN_MINUTE
+    close = pd.to_numeric(dataset["Close"], errors="coerce")
+    cutoff = one_minute_lookback_start().tz_convert(NEW_YORK_TIMEZONE).tz_localize(None)
+    valid = (
+        (timestamps >= cutoff)
+        & (offset >= 0)
+        & (offset < timestamps.dt.date.map(sessions))
+        & (timestamps == timestamps.dt.floor("min"))
+        & (close > 0)
+        & (close < math.inf)
+    )
+    patch = dataset.loc[valid].drop_duplicates("Date")
+    if patch.empty:
+        return 0
+    with market_store_file_lock(path):
+        existing = read_market_frame(path)
+        patch = patch.loc[~patch["Date"].isin(existing["Date"].dt.floor("min"))]
+        if not patch.empty:
+            combined = pd.concat([existing, patch], ignore_index=True).sort_values("Date")
+            combined.attrs.update(existing.attrs)
+            write_market_frame_atomic(path, combined, index=False)
+    return len(patch)
+
+
+def _repair_one_minute_history(ticker: str, path: Path, *, longbridge_settings=None) -> None:
+    """Try at most one small Yahoo window and one optional Longbridge window."""
+    from app.infrastructure.broker_market_data import (
+        fetch_longbridge_minute_window, read_market_store_date_bounds,
+    )
+    from app.infrastructure.market_history_coverage import US_REGULAR_OPEN_MINUTE, reserve_repair
+
+    if is_remote_market_access_disabled() or not path.exists():
+        return
+    bounds = read_market_store_date_bounds(path)
+    if bounds is None:
+        return
+    gaps = bounds.gaps
+    days = reserve_repair(path, gaps, interval="1m")
+    if not days:
+        return
+    sessions = {gap.trading_day: gap.expected_bars for gap in gaps if gap.trading_day in days}
+    missing = sum(gap.expected_bars - gap.observed_bars for gap in gaps if gap.trading_day in days)
+    first, last = days[0], days[-1]
+    session_open = pd.Timedelta(minutes=US_REGULAR_OPEN_MINUTE)
+    start = pd.Timestamp(first, tz=NEW_YORK_TIMEZONE) + session_open
+    end = pd.Timestamp(last, tz=NEW_YORK_TIMEZONE) + session_open + pd.Timedelta(minutes=sessions[last] - 1)
+    yahoo_cutoff = latest_completed_nyse_trading_day() - pd.Timedelta(days=29)
+    if longbridge_settings is None and first >= yahoo_cutoff.date():
+        try:
+            bars = _download_one_minute_history_with_yahoo_chart_window(ticker, start=start, end=end)
+            missing -= _insert_missing_minutes(path, bars, sessions)
+        except Exception as exc:
+            LOGGER.info("Yahoo minute repair unavailable (%s).", type(exc).__name__)
+    if missing > 0:
+        try:
+            settings = longbridge_settings or _load_longbridge_market_settings()
+            if settings is not None:
+                bars = fetch_longbridge_minute_window(ticker, settings, first, last)
+                missing -= _insert_missing_minutes(path, bars, sessions)
+        except Exception as exc:
+            LOGGER.info("Longbridge minute repair unavailable (%s).", type(exc).__name__)
+    if missing > 0:
+        LOGGER.info("%d unobserved regular minutes remain between %s and %s.", missing, first, last)
 
 
 def _download_daily_history_with_longbridge(
@@ -1740,6 +1861,8 @@ def fetch_history(
 
 
 def refresh_history_store(ticker: str, *, force_full: bool = False) -> Path:
+    from app.infrastructure.market_history_coverage import reserve_repair, us_session_gaps
+
     normalized_ticker = normalize_ticker(ticker)
     ensure_market_store_dir()
 
@@ -1747,17 +1870,30 @@ def refresh_history_store(ticker: str, *, force_full: bool = False) -> Path:
 
     start_date = None
     existing_df = None
+    repair_days = ()
+    repair_only = False
     with market_store_file_lock(path):
         if path.exists() and not force_full:
             try:
                 existing_df = normalize_history_frame(read_market_frame(path), normalized_ticker)
                 if not existing_df.empty:
-                    # Get the max date and go back 1 day to ensure overlap and consistency
                     max_date = pd.to_datetime(existing_df["Date"].max())
-                    start_date = (max_date - pd.Timedelta(days=1)).strftime("%Y-%m-%d")
-            except (ImportError, OSError, ValueError, KeyError, TypeError) as exc:
-                LOGGER.warning("Unable to inspect existing daily history store for %s at %s: %s", normalized_ticker, path, exc)
-                existing_df = None
+                    overlap = max_date - pd.Timedelta(days=1)
+                    last_completed = latest_completed_nyse_trading_day().date()
+                    gaps = us_session_gaps(
+                        normalized_ticker, existing_df["Date"], interval="1d",
+                        last_completed=last_completed,
+                    )
+                    repair_days = reserve_repair(
+                        path, tuple(gap for gap in gaps if gap.trading_day < max_date.date()),
+                        interval="1d",
+                    )
+                    if repair_days:
+                        overlap = min(overlap, pd.Timestamp(repair_days[0]))
+                        repair_only = max_date.date() >= last_completed
+                    start_date = overlap.strftime("%Y-%m-%d")
+            except (ImportError, OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
+                raise ValueError("Refusing to replace an unreadable daily cache.") from exc
 
     if start_date:
         # Incremental download logic
@@ -1770,16 +1906,30 @@ def refresh_history_store(ticker: str, *, force_full: bool = False) -> Path:
                 new_df = normalize_history_frame(new_history, normalized_ticker)
                 if existing_df is not None:
                     with market_store_file_lock(path):
-                        try:
-                            latest_existing = normalize_history_frame(read_market_frame(path), normalized_ticker) if path.exists() else existing_df
-                        except (ImportError, OSError, ValueError, KeyError, TypeError) as exc:
-                            LOGGER.warning("Unable to re-read daily history store for %s at %s: %s", normalized_ticker, path, exc)
-                            latest_existing = existing_df
+                        latest_existing = (
+                            normalize_history_frame(read_market_frame(path), normalized_ticker)
+                            if path.exists() else existing_df
+                        )
 
                         existing_normalized = latest_existing.reset_index(drop=True)
                         existing_max_date = pd.to_datetime(existing_normalized["Date"].max(), errors="coerce")
                         new_max_date = pd.to_datetime(new_df["Date"].max(), errors="coerce")
-                        if pd.notna(existing_max_date) and pd.notna(new_max_date) and new_max_date <= existing_max_date:
+                        if repair_days:
+                            # Recheck against concurrent writes and keep all cached observations
+                            # in the wider window. Do not infer a bar from a day with no trades.
+                            requested = new_df["Date"].dt.date.isin(repair_days)
+                            missing = ~new_df["Date"].dt.date.isin(existing_normalized["Date"].dt.date)
+                            valid = (new_df["Close"] > 0) & (new_df["Close"] < math.inf)
+                            newer = new_df["Date"].dt.normalize() > existing_max_date.normalize()
+                            new_df = new_df.loc[valid & ((requested & missing) | newer)]
+                            if new_df.empty:
+                                return path
+                        if (
+                            pd.notna(existing_max_date)
+                            and pd.notna(new_max_date)
+                            and new_max_date <= existing_max_date
+                            and not repair_days
+                        ):
                             return path
 
                         # Merge and drop duplicates, keeping newer data for the overlap
@@ -1789,18 +1939,42 @@ def refresh_history_store(ticker: str, *, force_full: bool = False) -> Path:
                             write_market_frame_atomic(path, combined, index=False)
                     return path
         except Exception as exc:
+            if repair_only:
+                LOGGER.info("Daily gap repair unavailable (%s).", type(exc).__name__)
+                return path
             # Fallback to full download if incremental fails
             LOGGER.warning("Incremental daily history refresh failed for %s; falling back to full download: %s", normalized_ticker, exc)
+        if repair_only:
+            # A failed optional repair must not escalate to an all-history request.
+            return path
 
     # Fallback / Initial download
     history = download_full_history(normalized_ticker)
     normalized_dataset = normalize_history_frame(history, normalized_ticker)
     with market_store_file_lock(path):
+        if path.exists() and infer_ticker_market(normalized_ticker) == "US":
+            # A provider's shorter fallback must not erase older local prices.
+            current = normalize_history_frame(read_market_frame(path), normalized_ticker)
+            dates = current["Date"].dt.normalize()
+            if not force_full:
+                valid = (normalized_dataset["Close"] > 0) & (normalized_dataset["Close"] < math.inf)
+                normalized_dataset = normalized_dataset.loc[
+                    valid & ~normalized_dataset["Date"].dt.normalize().isin(dates)
+                ]
+                if normalized_dataset.empty:
+                    return path
+            retained = current.loc[~dates.isin(normalized_dataset["Date"].dt.normalize())]
+            if not retained.empty:
+                attrs = {**current.attrs, **normalized_dataset.attrs}
+                normalized_dataset = pd.concat([retained, normalized_dataset]).sort_values("Date")
+                normalized_dataset.attrs.update(attrs)
         write_market_frame_atomic(path, normalized_dataset, index=False)
     return path
 
 
 def refresh_one_minute_store(ticker: str) -> OneMinuteRefreshResult:
+    from app.infrastructure.market_history_coverage import defer_repair
+
     normalized_ticker = normalize_ticker(ticker)
     if is_remote_market_access_disabled():
         raise YfinanceDownloadError(
@@ -1826,6 +2000,7 @@ def refresh_one_minute_store(ticker: str) -> OneMinuteRefreshResult:
                 days=days,
             )
             path = _upsert_one_minute_store(normalized_ticker, dataset)
+            _repair_one_minute_history(normalized_ticker, path)
             return OneMinuteRefreshResult(
                 path=path,
                 source=f"yfinance_{days}d",
@@ -1843,6 +2018,9 @@ def refresh_one_minute_store(ticker: str) -> OneMinuteRefreshResult:
         except Exception as exc:
             longbridge_error = exc
 
+    cache_path = intraday_history_store_path_for(normalized_ticker, "1m")
+    if cache_path.exists():
+        defer_repair(cache_path)
     detail = ". ".join([
         *(
             f"yfinance {days}-day request failed: {error}"
@@ -1875,8 +2053,10 @@ def refresh_one_minute_store_with_longbridge(ticker: str) -> OneMinuteRefreshRes
     if settings is None:
         raise ValueError("Longbridge market data is not configured.")
     refresh_longbridge_one_minute_store(normalized_ticker, settings)
+    path = intraday_history_store_path_for(normalized_ticker, "1m")
+    _repair_one_minute_history(normalized_ticker, path, longbridge_settings=settings)
     return OneMinuteRefreshResult(
-        path=intraday_history_store_path_for(normalized_ticker, "1m"),
+        path=path,
         source="longbridge_fallback",
         fetched_days=180,
     )

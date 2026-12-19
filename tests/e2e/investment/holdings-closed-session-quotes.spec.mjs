@@ -1,4 +1,4 @@
-/* Holdings quote fallback and overnight rollover. Code version: v1.1.1 */
+/* Holdings quote fallback and overnight rollover. Code version: v1.2.0 */
 
 import {expect, test} from '@playwright/test';
 import {mockInvestmentReadApis} from '../critical_flows/support.mjs';
@@ -48,6 +48,7 @@ for (const scenario of [
                 success: true,
                 quotes: [{
                     ticker: 'QQQ', price: 123.45, timestamp: '2026-10-30 19:59',
+                    observed_at: '2026-10-30T19:59:34-04:00', status: 'market_closed',
                     session: 'post', session_date: '2026-10-30', market: 'US', source: 'longbridge',
                 }],
             }});
@@ -55,7 +56,10 @@ for (const scenario of [
         await page.goto('/trade/investment?view=holdings');
         const panel = page.locator('#investment_holdings_panel:not([hidden])');
         const row = panel.locator('.investment-holdings-table-scroll tr[data-investment-holdings-ticker="QQQ"]');
-        await expect(row.locator('[data-investment-live-field="last"]')).toHaveText('123.45');
+        const last = row.locator('[data-investment-live-field="last"]');
+        await expect(last).toHaveText('123.45');
+        await expect(last).toHaveAttribute('data-quote-status', 'market_closed');
+        await expect(last).toHaveAttribute('title', /Market closed.*Longbridge.*30 Oct 2026 19:59:34 ET/);
         await expect(row.locator('[data-investment-live-field="market_value"]')).toHaveText('1,234.50');
         await expect(panel.locator('[data-investment-live-field="summary_cash_balance"]')).toHaveText('9,000.00');
         await expect(panel.locator('[data-investment-live-field="summary_market_value"]')).toHaveText('1,234.50');
@@ -70,7 +74,7 @@ for (const scenario of [
     });
 }
 
-test('Holdings applies a pre-market Chart recovery without a provider label or broker pulse', async ({page}) => {
+test('Holdings marks a fresh Yahoo Chart pre-market recovery with its actual observation time', async ({page}) => {
     await page.clock.setFixedTime(new Date('2026-12-18T13:44:00Z'));
     await mockInvestmentReadApis(page, {
         startingCash: 10_000,
@@ -89,6 +93,7 @@ test('Holdings applies a pre-market Chart recovery without a provider label or b
         success: true,
         quotes: [{
             ticker: 'QQQ', price: 124.56, timestamp: '2026-12-18 08:43',
+            observed_at: '2026-12-18T08:43:56-05:00', status: 'live',
             session: 'pre', session_date: '2026-12-18', market: 'US', source: 'yahoo_chart',
         }],
     }}));
@@ -99,7 +104,10 @@ test('Holdings applies a pre-market Chart recovery without a provider label or b
     await expect(row.locator('[data-investment-live-field="market_value"]')).toHaveText('1,245.60');
     await expect(panel.locator('[data-investment-live-field="summary_total_equity"]')).toHaveText('10,245.60');
     await expect(panel).not.toContainText(/yahoo|longbridge|fallback/i);
-    await expect(page.locator('[data-investment-equity-live-marker]')).toBeHidden();
+    const last = row.locator('[data-investment-live-field="last"]');
+    await expect(last).toHaveAttribute('data-quote-status', 'live');
+    await expect(last).toHaveAttribute('title', /Live.*Yahoo Chart.*18 Dec 2026 08:43:56 ET/);
+    await expect(row.locator('.investment-holdings-daily-pnl-badge:visible')).not.toHaveCount(0);
 });
 
 test('Holdings restores the baseline when a later overnight response omits a ticker', async ({page}) => {
@@ -116,7 +124,7 @@ test('Holdings restores the baseline when a later overnight response omits a tic
         };
         const setTimeout = window.setTimeout.bind(window);
         window.setTimeout = (callback, delay, ...args) => {
-            if (delay === 60_000 && typeof callback === 'function') {
+            if (delay === 15_000 && typeof callback === 'function') {
                 window.testPollQuotes = () => callback(...args);
                 return 0;
             }
@@ -175,17 +183,20 @@ test('Holdings restores the baseline when a later overnight response omits a tic
     await page.evaluate(() => { window.testQuoteTime = '2026-12-07T02:09:00Z'; });
     await poll();
     await expect(value(qqq, 'last')).toHaveAttribute('data-investment-live-number', '120');
+    await expect(value(qqq, 'last')).toHaveAttribute('data-quote-status', 'unavailable');
     await expect(value(qqq, 'market_value')).toHaveAttribute('data-investment-live-number', '1200');
     await expect(badges(qqq)).toHaveCount(0);
     await expect(value(spy, 'last')).toHaveAttribute('data-investment-live-number', '125');
     await expect(badges(spy)).not.toHaveCount(0);
 
-    // After New York midnight the preceding evening still belongs to this trading date.
+    // The evening has the same trading date but is too old for a live badge after midnight.
     quotes = [...quotes, {...oldQqqQuote, session_date: sessionDate, timestamp: ''}];
     await page.evaluate(() => { window.testQuoteTime = '2026-12-07T05:10:00Z'; });
     await poll();
     await expect(value(spy, 'last')).toHaveAttribute('data-investment-live-number', '125');
-    await expect(badges(spy)).not.toHaveCount(0);
+    await expect(badges(spy)).toHaveCount(0);
+    await expect(value(spy, 'last')).toHaveAttribute('data-quote-status', 'delayed');
+    await expect(value(spy, 'last')).toHaveAttribute('title', /Delayed.*6 Dec 2026 21:08 ET/);
     await expect(value(qqq, 'last')).toHaveAttribute('data-investment-live-number', '120');
     await expect(badges(qqq)).toHaveCount(0);
 

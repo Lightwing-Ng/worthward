@@ -1,6 +1,6 @@
 """Build the foundation web-runtime context.
 
-Code version: v0.5.4
+Code version: v0.7.0
 - Changed: Parse ISO ledger dates directly and fingerprint eligible price and FX stores.
 """
 
@@ -11,7 +11,9 @@ from datetime import date, datetime
 
 from app.infrastructure.storage import read_market_frame
 from app.core.object_sqlite import read_structured_object
+from app.services.analysis.comparisons import current_one_day_compare_trading_date
 from app.services.investment.importing.support import PRIVATE_INVESTMENT_EVIDENCE_PATH
+from app.services.market.quote_snapshot import QuoteSnapshots
 from app.services.market.market_cap import FX_RATE_SPECS, fx_store_path_for, load_fx_history
 
 
@@ -212,10 +214,6 @@ def build_foundation_context(context: dict[str, object]) -> dict[str, object]:
 
     session = context["session"]
 
-    threading = context["threading"]
-
-    time = context["time"]
-
     update_investment_store_payload = context["update_investment_store_payload"]
 
     verify_investment_source_artifacts = context["verify_investment_source_artifacts"]
@@ -365,7 +363,11 @@ def build_foundation_context(context: dict[str, object]) -> dict[str, object]:
     ) -> DateConstraintPayload:
         date_frames: list[pd.DataFrame] = []
         refresh_failures: list[str] = []
-        live_session_date = pd.Timestamp.now(tz="Asia/Shanghai").date()
+        live_session_date = current_one_day_compare_trading_date(
+            tickers,
+            pd.Timestamp.now(tz="Asia/Shanghai"),
+            include_overnight=include_overnight_flag,
+        )
         has_live_session_date = False
         requested_dates = {
             parsed.date()
@@ -690,12 +692,10 @@ def build_foundation_context(context: dict[str, object]) -> dict[str, object]:
             if not is_configured_money_market_ticker(ticker)
         ]
 
-    investment_realtime_quote_cache_lock = threading.Lock()
-
-    investment_realtime_quote_cache: dict[
-        tuple[str, ...],
-        tuple[float, datetime, tuple[str, str, str] | None, list[dict[str, object]]],
-    ] = {}
+    quote_snapshots = QuoteSnapshots(
+        (fetch_longbridge_realtime_quotes, fetch_yfinance_realtime_quotes, fetch_yahoo_chart_realtime_quotes),
+        INVESTMENT_REALTIME_QUOTE_TTL_SECONDS,
+    )
 
     def is_configured_money_market_ticker(ticker: str) -> bool:
         return (
@@ -1209,82 +1209,14 @@ def build_foundation_context(context: dict[str, object]) -> dict[str, object]:
                 fallback_candidate = description
         return fallback_candidate
 
-    def us_realtime_quote_scope(reference: datetime) -> tuple[str, str, str]:
-        session_state = nyse_market_session_state(reference, include_overnight=True)
-        return (
-            str(session_state.get("session") or "off"),
-            str(session_state.get("session_date") or ""),
-            str(session_state.get("exchange_overnight_phase") or "off"),
-        )
-
     def load_investment_realtime_quote_snapshot(
         open_tickers: list[str] | set[str] | tuple[str, ...],
     ) -> tuple[list[dict[str, object]], datetime]:
-        requested_at = pd.Timestamp.now(tz="UTC")
-        requested_tickers = list(
-            dict.fromkeys(
-                str(ticker).strip().upper()
-                for ticker in (open_tickers or [])
-                if str(ticker or "").strip()
-            )
-        )
-        requested_tickers = exclude_configured_money_market_tickers(requested_tickers)
-        if not requested_tickers:
-            return [], requested_at
-        has_us_tickers = any(infer_ticker_market(ticker) == "US" for ticker in requested_tickers)
-        requested_scope = us_realtime_quote_scope(requested_at) if has_us_tickers else None
-        cache_key = tuple(sorted(requested_tickers))
-        now_monotonic = time.monotonic()
-        with investment_realtime_quote_cache_lock:
-            cached_entry = investment_realtime_quote_cache.get(cache_key)
-            if cached_entry is not None:
-                cached_monotonic, fetched_at, cached_scope, cached_quotes = cached_entry
-                if (
-                        cached_scope == requested_scope
-                        and now_monotonic - cached_monotonic <= INVESTMENT_REALTIME_QUOTE_TTL_SECONDS
-                ):
-                    return [dict(item) for item in cached_quotes], fetched_at
-        # Prefer configured Longbridge live quotes during supported US sessions.
-        # Batch yfinance requests recover only the unresolved tickers, preserving
-        # Longbridge as the authoritative source whenever it returned a quote.
-        quotes = fetch_longbridge_realtime_quotes(requested_tickers)
-        resolved_tickers = {
-            str(item.get("ticker") or "").strip().upper() for item in quotes
-        }
-        for provider in (fetch_yfinance_realtime_quotes, fetch_yahoo_chart_realtime_quotes):
-            unresolved_tickers = [
-                ticker for ticker in requested_tickers if ticker not in resolved_tickers
-            ]
-            if not unresolved_tickers:
-                break
-            for quote in provider(unresolved_tickers):
-                quote_ticker = str(quote.get("ticker") or "").strip().upper()
-                if quote_ticker in unresolved_tickers and quote_ticker not in resolved_tickers:
-                    quotes.append(quote)
-                    resolved_tickers.add(quote_ticker)
-        fetched_at = pd.Timestamp.now(tz="UTC")
-        fetched_scope = us_realtime_quote_scope(fetched_at) if has_us_tickers else None
-        if fetched_scope is not None and requested_scope != fetched_scope:
-            # Do not store a batch assembled across session boundaries. A slow
-            # fallback may also outlast the session of already resolved quotes.
-            session, session_date, _ = fetched_scope
-            return [
-                quote for quote in quotes
-                if quote.get("source") not in {"longbridge", "yahoo_chart"}
-                or (
-                    quote.get("session") == session and quote.get("session_date") == session_date
-                )
-                or (session == "off" and quote.get("source") == "longbridge" and quote.get("session") == "post")
-            ], fetched_at
-        if resolved_tickers.issuperset(requested_tickers):
-            with investment_realtime_quote_cache_lock:
-                investment_realtime_quote_cache[cache_key] = (
-                    time.monotonic(),
-                    fetched_at,
-                    fetched_scope,
-                    [dict(item) for item in quotes],
-                )
-        return quotes, fetched_at
+        requested = list(dict.fromkeys(
+            str(ticker).strip().upper()
+            for ticker in open_tickers or [] if str(ticker or "").strip()
+        ))
+        return quote_snapshots.load(exclude_configured_money_market_tickers(requested))
 
     def load_investment_realtime_quotes(
         open_tickers: list[str] | set[str] | tuple[str, ...],
@@ -1539,8 +1471,8 @@ def build_foundation_context(context: dict[str, object]) -> dict[str, object]:
         "get_cash_equivalent_tickers": get_cash_equivalent_tickers,
         "get_investment_earliest_ticker_dates": get_investment_earliest_ticker_dates,
         "invalidate_investment_transactions_cache": invalidate_investment_transactions_cache,
-        "investment_realtime_quote_cache": investment_realtime_quote_cache,
-        "investment_realtime_quote_cache_lock": investment_realtime_quote_cache_lock,
+        "investment_realtime_quote_cache": quote_snapshots.cache,
+        "investment_realtime_quote_cache_lock": quote_snapshots.lock,
         "investment_settings": investment_settings,
         "is_configured_money_market_ticker": is_configured_money_market_ticker,
         "iter_investment_store_ticker_aliases": iter_investment_store_ticker_aliases,

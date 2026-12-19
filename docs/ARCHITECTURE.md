@@ -1,6 +1,6 @@
 # Architecture guide
 
-Documentation version: `v1.152.4`
+Documentation version: `v1.153.0`
 
 ## Canonical SQLite persistence
 
@@ -966,9 +966,39 @@ replacement for the cumulative account result.
 The annotated Unrealized P&L amount and its daily badge opt into the reusable
 `animated-number.js` controller. The existing Holdings money formatters and
 numeric-display parts remain the display authority; animation never computes
-returns or changes quote polling. The quote endpoint remains
-`/api/investment/realtime-quotes`, with the existing 60-second browser cadence.
-Other Holdings metrics retain their existing presentation.
+returns or changes quote polling. Other Holdings metrics retain their
+existing presentation.
+
+### Shared US quote snapshot
+
+Investment and the current one-day Prices view use the same
+`/api/investment/realtime-quotes` response. Active, visible views schedule
+15-second polls and avoid overlapping requests. The server coalesces
+overlapping symbols within one process, caches verified observations for
+12 seconds from request start, and checks the exchange clock again on
+delivery. The scope includes the New York session, trading date, and
+exchange overnight phase. Age is measured from `observed_at`, independent
+of provider receipt time in `fetched_at`. A missing ticker stays eligible for
+the next request even when the other symbols are cached.
+
+The adapter chain tries Longbridge, yfinance, and Yahoo Chart. A regular
+Longbridge CLI row with no timestamp can trigger a bounded lookup of
+timestamped trades. The snapshot rejects nonpositive prices, missing or
+future timestamps, and inconsistent US trading dates. After 180 seconds,
+or when an observation predates the exchange overnight open in its active
+phase, a quote becomes `delayed`. A later valid observation can replace it.
+A prior completed session can supply a `last_available` value during overnight
+trading or a `market_closed` value during closure. Responses identify
+`missing_tickers`, `failures`, and `partial` explicitly.
+
+History freshness additionally considers completed US regular-session gaps.
+The date-column projection counts distinct minutes for six months and daily
+observations for a year, starting with available history. Automatic repair
+uses the existing history refresh path. It reserves at most one two-day
+minute window per cache every 15 minutes and retries each date after six
+hours. Daily repair extends the incremental overlap to the earliest
+eligible gap. Neither the quote endpoint nor its browser timer initiates
+these repairs.
 
 `createAnimatedNumber(element, {value, format, parts})` returns `update` and
 `destroy`. Digit strips retain position and velocity when retargeted, using
@@ -1946,9 +1976,12 @@ for market-close evidence.
 During US overnight, pre-market, and post-market sessions, the high-precision
 Overview ranges retain the completed regular-session minute curve through the
 exchange calendar's scheduled close. They connect its last available point to
-one live valuation at the New York wall-clock minute, which can precede the
-overnight trading date. The live valuation equals Holdings Total equity.
-Future regular-session minutes remain unavailable until the session starts.
+one live valuation at the newest eligible observation's New York minute,
+which can precede the overnight trading date. A separate valuation timestamp
+records when the total was computed. When the US session is active, all
+held US securities that require market prices must have live observations
+before Overview can append a live total. The live valuation equals Holdings
+Total equity. Future minutes remain unavailable until the session starts.
 
 Daily-range equity and Stock details price views also keep their observed
 regular close and connect it to one eligible extended-hours endpoint. A

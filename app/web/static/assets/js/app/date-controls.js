@@ -1,4 +1,4 @@
-/* Code version: v1.1.0 */
+/* Code version: v1.2.0 */
 (() => {
     const create = (context) => {
         const {
@@ -1369,6 +1369,11 @@
                 defaultPeriod: defaults.period || "1y",
             });
             const activePeriod = $("#period")?.value || defaults.period || "1y";
+            const hasOvernightSwitch = overnightInput && !overnightInput.disabled;
+            const overnightChoice = hasOvernightSwitch && overnightInput.checked ? true : null;
+            const priceOvernightChoice = hasOvernightSwitch && overnightInput.checked !== overnightInput.defaultChecked
+                ? overnightInput.checked
+                : currentUrlState.overnight;
             const rangeState = {
                 rangeMode,
                 period: activePeriod,
@@ -1393,7 +1398,7 @@
                         : [defaults.ticker_a || "QQQ", defaults.ticker_b || "JEPQ"],
                 returnMode: priceOnlyInput?.checked ? "price" : includeDividendsInput?.checked ? "dividends" : "total",
                 extendedHours: Boolean(extendedHoursInput?.checked && !extendedHoursInput.disabled),
-                overnight: Boolean(overnightInput?.checked && !overnightInput.disabled),
+                overnight: state.currentView === "prices" ? priceOvernightChoice : overnightChoice,
                 showChips: Boolean(
                     state.currentView === "prices"
                     && getComparisonMetric() === "price"

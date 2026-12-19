@@ -1,7 +1,8 @@
 /**
  * Investment transaction and valuation helpers.
  *
- * Code version: v1.128.0
+ * Code version: v1.129.0
+ * - Changed: Allow verified Yahoo quotes across all active US sessions.
  * - Fixed: Keep current valuations and account-level realized FX consistent.
  * - Added: Pass explicit lot assignments into portfolio sell attribution.
  * - Added: Independent portfolio sell attribution for Stock details.
@@ -370,8 +371,9 @@ export function resolveRealtimeQuoteSource(quotes = []) {
 export function isRealtimeQuotePulseProviderEligible(quote) {
     const market = String(quote?.market || 'US').trim().toUpperCase();
     const session = String(quote?.session || '').trim().toLowerCase();
-    if (market !== 'US' || !['overnight', 'pre', 'post'].includes(session)) return true;
-    return String(quote?.source || '').trim().toLowerCase() === 'longbridge';
+    if (market !== 'US') return true;
+    return ['intraday', 'overnight', 'pre', 'post'].includes(session)
+        && ['longbridge', 'yfinance', 'yahoo_chart', 'mixed'].includes(String(quote?.source || '').trim().toLowerCase());
 }
 
 export function classifyInvestmentUsRealtimeSession({weekday, hour, minute} = {}) {
@@ -837,7 +839,7 @@ export function createInvestmentDataUtils({
     };
 }
 
-export const INVESTMENT_DATA_UTILS_MODULE_VERSION = 'v1.128.0';
+export const INVESTMENT_DATA_UTILS_MODULE_VERSION = 'v1.129.0';
 
 export function isInvestmentRealizedPnlUnavailable(summary) {
     if (typeof summary?.realizedPnlUnavailable === 'boolean') {
