@@ -1,4 +1,4 @@
-/* Code version: v0.31.1 */
+/* Code version: v0.35.0 */
 (() => {
 	const bootstrap = window.WORTHWARD_BOOTSTRAP = window.WORTHWARD_BOOTSTRAP || {};
 	const state = window.WORTHWARD_APP;
@@ -30,7 +30,7 @@
 		});
 	};
 
-	const REFRESH_MS = 45000;
+	const REFRESH_MS = 15000;
 	const Y_AXIS_MIN_WIDTH = 36;
 	const LOGO_SIZE = 20;
 	const LIVE_MARKER_LOGO_OFFSET = (LOGO_SIZE / 2) + 14;
@@ -81,7 +81,8 @@
 
 	const priceCompareRuntime = window.WORTHWARD_PRICE_COMPARE_RUNTIME;
 	if (!priceCompareRuntime) return;
-	const {animatePriceSubplotOrder, createPriceSubplotHandleJelly, escapeTooltipHtml} = priceCompareRuntime;
+	const {animatePriceSubplotOrder, createPriceSubplotHandleJelly} = priceCompareRuntime;
+	const {bindPriceMarketMarker, escapeTooltipHtml, readPriceComparisonSelection, reconcileLivePriceSeries, syncPriceListingUnit} = priceCompareRuntime;
 	const {
 		applySessionDividerStroke,
 		buildIntradayDayGroups,
@@ -886,7 +887,7 @@
 		label.dataset.priceHoverPlacementKey = placementKey;
 	};
 
-	const commitSharedHover = (dataIndex, sourceChart, pointerY, {series, profiles, showCurrency, period}) => {
+	const commitSharedHover = (dataIndex, sourceChart, pointerY, {series, profiles, currencies, showCurrency, period}) => {
 		if (!Number.isInteger(dataIndex) || dataIndex < 0 || !(sourceChart?.canvas instanceof HTMLCanvasElement)) {
 			hideSharedHover();
 			return;
@@ -920,16 +921,20 @@
 				{period},
 			);
 			if (listElement) {
-				listElement.innerHTML = series.map((item) => {
+				listElement.innerHTML = series.map((item, index) => {
 					const profile = profiles.find((candidate) => candidate.ticker === item.ticker) || {};
 					const price = Array.isArray(item.prices) ? item.prices[dataIndex] : null;
 					const value = finiteNumber(price);
+					const observation = item.latestQuote?.index === dataIndex ? item.latestQuote : item.candlestick_prices?.[dataIndex];
+					const source = period === "1d" ? priceCompareRuntime.quoteSourceLabel(observation) : "";
+					const quoteLabel = observation?.quote_only ? document.querySelector("[data-price-listing-unit]")?.dataset.quoteLabel : "";
+					const detail = [source, observation?.interval_minutes === 5 ? "5 min" : "", quoteLabel].filter(Boolean).join(" · ");
 					return `
 						<div class="chart-tooltip-row">
 							<span class="chart-tooltip-dot" style="background:${escapeTooltipHtml(item.color || "currentColor")}"></span>
 							${profile.logo_url ? `<img class="chart-tooltip-logo" src="${escapeTooltipHtml(profile.logo_url)}" alt="">` : "<span></span>"}
-							<span class="chart-tooltip-label">${escapeTooltipHtml(item.ticker)}</span>
-							<span class="chart-tooltip-value">${value === null ? "—" : escapeTooltipHtml(formatPrice(value, currencyForTicker(item.ticker), showCurrency))}</span>
+							<span class="chart-tooltip-label">${escapeTooltipHtml(item.ticker)}${detail ? " · " + escapeTooltipHtml(detail) : ""}</span>
+							<span class="chart-tooltip-value">${value === null ? "—" : escapeTooltipHtml(formatPrice(value, currencies[index], showCurrency))}</span>
 						</div>
 					`;
 				}).join("");
@@ -1355,7 +1360,9 @@
 		const chipsEnabled = isChipsEnabled();
 		syncChipsPresentation(chipsEnabled);
 		if (!chipsEnabled) setChipsStatus();
-		const series = Array.isArray(state.chart?.series) ? state.chart.series : [];
+		const {period: requestedPeriod, includeOvernight} = readPriceComparisonSelection();
+		const sourceSeries = Array.isArray(state.chart?.series) ? state.chart.series : [];
+		const series = requestedPeriod === "1d" ? priceQuotes.project(sourceSeries, includeOvernight) : sourceSeries;
 		const profiles = Array.isArray(state.chart?.profiles) ? state.chart.profiles : [];
 		const chipRequestKey = chipsRequestKey();
 		const chipPayload = chipsEnabled ? getCachedChipsPayload(chipRequestKey) : null;
@@ -1379,15 +1386,7 @@
 		let shouldLoadFallbackChips = chipsEnabled && !hasCompleteChipPayload;
 		const currencies = series.map((item) => currencyForTicker(item.ticker));
 		const showCurrency = new Set(currencies).size > 1;
-		const requestedPeriod = window.WORTHWARD_WORKSPACE_URL_STATE?.parseWorkspaceUrlState?.(window.location.href)?.period
-			|| new URLSearchParams(window.location.search).get("period")?.toLowerCase()
-			|| "";
 		const sharedRawDates = Array.isArray(series[0]?.raw_dates) ? series[0].raw_dates : [];
-		const pageParams = new URLSearchParams(window.location.search);
-		const overnightInput = document.querySelector("#include_overnight_hours");
-		const includeOvernight = pageParams.get("overnight") === "1"
-			|| pageParams.get("include_overnight") === "1"
-			|| Boolean(overnightInput?.checked);
 		const hasUsSessionExtendedHours = sharedRawDates.some((value) => {
 			const minute = parseRawMinute(value);
 			return Number.isFinite(minute) && ((minute % 1440) < ((9 * 60) + 30) || (minute % 1440) >= (16 * 60));
@@ -1410,6 +1409,7 @@
 			: [];
 		const theme = readTheme();
 		const dateAxisCanvasFont = `400 12px ${getComputedStyle(document.body).fontFamily}`;
+		const sessionTickIndexes = marketSessionEvents.map(({index}) => index);
 		hideSharedHover();
 		destroyPriceCharts();
 		let sharedYAxisWidth = Y_AXIS_MIN_WIDTH;
@@ -1419,21 +1419,23 @@
 			const isBottomSubplot = () => canvas.closest("[data-price-subplot]") === document.querySelector("#price_subplot_region > [data-price-subplot]:last-child");
 			const item = series[index];
 			if (!item) return;
-			const marketMarker = marketForTicker(item.ticker) === "US"
-				&& /^[A-Z]+(?:[.-][A-Z])?(?:\.US)?$/i.test(item.ticker)
-				? canvas.parentElement?.querySelector("[data-price-market-session-marker]")
-				: null;
 			const prices = Array.isArray(item.prices) ? item.prices.map(finiteNumber) : [];
 			const rawDates = Array.isArray(item.raw_dates) ? item.raw_dates : [];
 			const labels = rawDates.length ? rawDates : (item.dates || []);
 			const sharedXAxisDates = sharedRawDates.length === labels.length ? sharedRawDates : labels;
 			const sharedRangeFirstIndex = 0;
 			const sharedRangeLastIndex = Math.max(0, labels.length - 1);
-			const validIndexes = prices.flatMap((value, valueIndex) => value === null ? [] : [valueIndex]);
-			if (!validIndexes.length) return;
-			const firstIndex = validIndexes[0];
-			const lastIndex = validIndexes[validIndexes.length - 1];
-			const lastPrice = prices[lastIndex];
+			const oneDay = requestedPeriod === "1d";
+			const priceCandles = Array.isArray(item.candlestick_prices) ? item.candlestick_prices : [];
+			const isObservedBar = (candle) => candle?.synthetic !== true && !candle?.quote_only && (finiteNumber(candle?.v) ?? 1) > 0;
+			const lastIndex = prices.findLastIndex((value, index) => value !== null
+				&& (!oneDay || item.latestQuote?.index === index || priceCandles[index]?.quote_only || isObservedBar(priceCandles[index])));
+			const lastPrice = prices[lastIndex] ?? null;
+			const lastObservation = oneDay ? item.latestQuote ?? priceCandles[lastIndex] : null;
+			const hasListingLabel = syncPriceListingUnit(canvas, item, lastObservation, rawDates[lastIndex]);
+			const noData = canvas.parentElement?.querySelector("[data-price-subplot-no-data]");
+			if (noData) noData.hidden = requestedPeriod !== "1d" || lastPrice !== null;
+			if (lastPrice === null && (requestedPeriod !== "1d" || !labels.length)) return;
 			const currency = currencies[index];
 			const intraday = rawDates.some((value) => /[ T]\d{2}:\d{2}$/.test(String(value)) && !/[ T]00:00$/.test(String(value)));
 			const isOneDayTimeAxis = requestedPeriod === "1d" && intraday;
@@ -1441,13 +1443,16 @@
 			const isShortMultiDayRange = intradayDayGroups.length >= 2 && intradayDayGroups.length <= 5;
 			const profile = profiles.find((candidate) => candidate.ticker === item.ticker) || {};
 			const seriesColor = theme.accent || "#0055cc";
-			const priceCandles = Array.isArray(item.candlestick_prices) ? item.candlestick_prices : [];
-			const hasOneDayCandlesticks = requestedPeriod === "1d"
+			const hasOneDayCandlesticks = oneDay
 				&& priceCandles.length === labels.length
 				&& priceCandles.some((candle) => (
-					candle?.synthetic !== true
+					isObservedBar(candle)
 					&& [candle?.o, candle?.h, candle?.l, candle?.c].every((value) => finiteNumber(value) !== null)
 				));
+			const marketMarker = bindPriceMarketMarker(canvas, {
+				market: marketForTicker(item.ticker), oneDay, rawDate: rawDates[lastIndex],
+				candle: lastObservation, tradingDate: state.chart?.tradingDate, includeOvernight,
+			});
 			const candlePriceValues = hasOneDayCandlesticks
 				? priceCandles.flatMap((candle) => [candle?.l, candle?.h]).map(finiteNumber).filter((value) => value !== null)
 				: [];
@@ -1644,7 +1649,10 @@
 			const closingLogoPlugin = {
 				id: `priceClosingLogo${index}`,
 				afterDatasetsDraw(chart) {
-					if (!chart.chartArea || lastPrice === null) return;
+					if (!chart.chartArea) return;
+					if (oneDay) marketSession.setPlotPosition(chart, marketMarker,
+						chart.scales.x.getPixelForValue(lastIndex), chart.scales.y.getPixelForValue(lastPrice));
+					if (lastPrice === null) return;
 					const horizontalAlignment = getThemeAlignedLogoX(chart);
 					const priceClosePosition = {
 						x: horizontalAlignment.canvasX,
@@ -1666,12 +1674,8 @@
 					const centerX = sourcePosition.x + ((targetPosition.x - sourcePosition.x) * motionProgress);
 					const centerY = sourcePosition.y + ((targetPosition.y - sourcePosition.y) * motionProgress);
 					if (!Number.isFinite(centerX) || !Number.isFinite(centerY)) return;
-					if (marketMarker) {
-						marketMarker.style.left = `${Math.max(12, centerX - LIVE_MARKER_LOGO_OFFSET)}px`;
-						marketMarker.style.top = `${centerY}px`;
-						chart.$priceMarketSessionMarker = marketMarker;
-						marketSession.syncMarker(marketMarker);
-					}
+					if (!oneDay) marketSession.setPlotPosition(chart, marketMarker,
+						Math.max(12, centerX - LIVE_MARKER_LOGO_OFFSET), centerY);
 					chart.$closingLogoPosition = {x: centerX, y: centerY};
 					chart.$closingLogoAlignment = horizontalAlignment;
 					chart.canvas.dataset.logoHorizontalAlignment = "global-theme-toggle-center";
@@ -1817,7 +1821,7 @@
 						sharedXAxisDates[0], sharedXAxisDates[sharedXAxisDates.length - 1],
 						formatAxisLines(sharedXAxisDates[0])?.join("|"),
 						formatAxisLines(sharedXAxisDates[sharedXAxisDates.length - 1])?.join("|"),
-						marketSessionEvents.map((event) => event.index).join(","),
+						sessionTickIndexes.join(","),
 						chart.ctx.font, document.fonts?.status || "",
 					].join(":");
 					let axisCache = chart.$priceDateAxisCache;
@@ -1847,7 +1851,7 @@
 									? String(sharedXAxisDates[axisIndex] || "")
 									: String(sharedXAxisDates[axisIndex] || "").slice(0, 10)
 							),
-							specialIndexes: marketSessionEvents.map((event) => event.index),
+							specialIndexes: sessionTickIndexes,
 							includeSpecialIndexes: isOneDayTimeAxis,
 						});
 					}
@@ -1899,7 +1903,7 @@
 						const low = finiteNumber(candle?.l);
 						const close = finiteNumber(candle?.c);
 						const volume = finiteNumber(candle?.v);
-						if (candle?.synthetic === true || (volume !== null && volume <= 0)) return;
+						if (candle?.quote_only || candle?.synthetic === true || (volume !== null && volume <= 0)) return;
 						if ([open, high, low, close].some((value) => value === null)) return;
 						const x = chart.scales.x.getPixelForValue(candleIndex);
 						const highY = chart.scales.y.getPixelForValue(high);
@@ -1976,10 +1980,13 @@
 					labels,
 					datasets: [{
 						label: item.ticker,
-						data: prices,
+						data: lastPrice === null ? prices.map(() => null) : prices,
 						borderColor: seriesColor,
 						borderWidth: 1.5,
-						pointRadius: 0,
+						pointRadius: oneDay && (item.latestQuote || priceCandles.some((candle) => candle?.quote_only))
+							? prices.map((_, i) => item.latestQuote?.index === i ? 3 : priceCandles[i]?.quote_only ? 1.5 : 0)
+							: 0,
+						pointBackgroundColor: seriesColor,
 						pointHitRadius: 12,
 						pointHoverRadius: 3,
 						showLine: !hasOneDayCandlesticks,
@@ -2001,7 +2008,7 @@
 					responsive: true,
 					maintainAspectRatio: false,
 					animation: false,
-					layout: {padding: {top: 8, right: RIGHT_GUTTER, bottom: isBottomSubplot() ? 28 : 4, left: 0}},
+					layout: {padding: {top: hasListingLabel || oneDay ? 23 : 8, right: RIGHT_GUTTER, bottom: isBottomSubplot() ? 28 : 4, left: 0}},
 					interaction: {mode: "index", intersect: false},
 					onHover(event, activeElements, chartInstance) {
 						const activeCostState = chartInstance.$costDistribution || fullChipState;
@@ -2060,6 +2067,7 @@
 							grid: {display: false},
 							border: {display: false},
 							ticks: {
+								display: lastPrice !== null,
 								color: theme.muted,
 								padding: 8,
 								callback: (value) => formatPriceAxis(value, currency, false),
@@ -2111,15 +2119,16 @@
 		if (chipsEnabled && shouldLoadFallbackChips && !chipPayload) void loadChips();
 	};
 
+	const priceQuotes = priceCompareRuntime.createPriceQuotePoller({
+		state, marketForTicker, isPriceComparison, renderPriceSubplots,
+	});
+
 	const refreshLivePrices = async () => {
-		if (!isPriceComparison()) return;
+		if (!isPriceComparison() || liveRequestController) return;
 		const pageParams = new URLSearchParams(window.location.search);
-		const workspaceState = window.WORTHWARD_WORKSPACE_URL_STATE?.parseWorkspaceUrlState?.(window.location.href);
-		const period = workspaceState?.period || (pageParams.get("period") || "").toLowerCase();
-		const rangeMode = workspaceState?.rangeMode || (pageParams.get("range") || "period").toLowerCase();
+		const {period, rangeMode, tradingDate: selectedTradingDate, includeOvernight} = readPriceComparisonSelection();
 		if (!state.endpoints?.compareLive || !["1d", "3d", "1w"].includes(period)) return;
 		if (rangeMode === "exact" && period !== "1d") return;
-		const selectedTradingDate = workspaceState?.date || pageParams.get("trading_date") || pageParams.get("exact_trading_date") || "";
 		const currentComparisonDate = String(state.comparisonCurrentDate || "").trim();
 		if (rangeMode === "exact" && (!currentComparisonDate || selectedTradingDate !== currentComparisonDate)) return;
 		const tickers = (state.chart?.series || [])
@@ -2134,13 +2143,13 @@
 			params.set("live_date", selectedTradingDate);
 		}
 		if (pageParams.get("extended-hours") === "1" || pageParams.get("extended_hours") === "1") params.set("extended_hours", "1");
-		if (pageParams.get("overnight") === "1") params.set("overnight", "1");
+		if (period === "1d") params.set("overnight", includeOvernight ? "1" : "0");
 		params.set("refresh", "1");
 		const requestFingerprint = `${window.location.pathname}?${pageParams.toString()}`;
 		const requestSerial = ++liveRequestSerial;
-		liveRequestController?.abort();
 		const requestController = new AbortController();
 		liveRequestController = requestController;
+		const timeout = window.setTimeout(() => requestController.abort(), 60000);
 		try {
 			const response = await fetch(`${state.endpoints.compareLive}?${params.toString()}`, {
 				headers: {Accept: "application/json"},
@@ -2149,23 +2158,41 @@
 			const payload = await response.json();
 			const currentParams = new URLSearchParams(window.location.search);
 			const currentFingerprint = `${window.location.pathname}?${currentParams.toString()}`;
-			if (requestSerial !== liveRequestSerial || requestFingerprint !== currentFingerprint) return;
+			if (requestController.signal.aborted || requestSerial !== liveRequestSerial || requestFingerprint !== currentFingerprint) return;
 			if (!response.ok || !payload.success || !Array.isArray(payload.series)) return;
 			state.comparisonCurrentDate = payload.currentComparisonDate || state.comparisonCurrentDate;
-			const hasLivePrice = payload.series.some((item) => (
-				Array.isArray(item?.prices)
-				&& item.prices.some((value) => finiteNumber(value) !== null)
-			));
-			if (!hasLivePrice) return;
-			state.chart.series = payload.series;
-			if (rangeMode !== "exact" && payload.liveDate) {
-				state.chart.tradingDate = payload.liveDate;
-			}
-			updatePriceCompareHeadingDate(rangeMode === "exact" ? selectedTradingDate : payload.liveDate);
+			if (rangeMode === "exact" && payload.liveDate !== selectedTradingDate) return;
+			const sameDate = payload.liveDate === state.chart.tradingDate;
+			if (rangeMode !== "exact" && !sameDate && state.chart.tradingDate
+				&& !payload.series.some((item) => item?.prices?.some((value) => finiteNumber(value) !== null))) return;
+			const nextSeries = reconcileLivePriceSeries(state.chart.series, payload.series, {
+				sameDate,
+				sources: payload.sources,
+			});
+			if (!nextSeries) return;
+			const hadMarketMarker = [...priceCharts.values()].some((chart) => chart.$priceMarketSessionMarker);
+			if (!sameDate) priceQuotes.clear();
+			state.chart.series = nextSeries;
+			if (payload.liveDate) state.chart.tradingDate = payload.liveDate;
+			updatePriceCompareHeadingDate(payload.liveDate);
 			renderPriceSubplots();
+			marketSession.setListingSessions(payload.marketSessions);
+			if (!hadMarketMarker || !sameDate) void marketSession.refresh().then(priceQuotes.refresh);
 		} catch (_error) {
 		} finally {
+			window.clearTimeout(timeout);
 			if (liveRequestController === requestController) liveRequestController = null;
+		}
+	};
+
+	const refreshPriceWorkspace = async () => {
+		if (document.hidden || !isPriceComparison()) return;
+		const session = await marketSession.refresh();
+		if (document.hidden || !isPriceComparison()) return;
+		void priceQuotes.refresh(session);
+		const usActive = session?.is_realtime_allowed && (session.session !== "overnight" || readPriceComparisonSelection().includeOvernight);
+		if (usActive || state.chart?.series?.some((item) => marketForTicker(item.ticker) !== "US")) {
+			void refreshLivePrices();
 		}
 	};
 
@@ -2197,6 +2224,7 @@
 	};
 
 	bootstrap.initPriceCompareWorkspace = () => {
+		priceQuotes.clear();
 		resetChipsRetry();
 		bindChipsToggle();
 		teardownPriceSubplotOrdering();
@@ -2208,28 +2236,19 @@
 			stopPriceCompareWorkspace();
 			return;
 		}
+		marketSession.reset();
+		marketSession.setListingSessions();
 		renderPriceSubplots();
-		void marketSession.refresh();
+		if (readPriceComparisonSelection().period === "1d") void refreshPriceWorkspace();
+		else void marketSession.refresh();
 		teardownPriceSubplotOrdering = initializePriceSubplotOrdering();
 		updatePriceCompareHeadingDate();
-		const initialParams = new URLSearchParams(window.location.search);
-		const initialWorkspaceState = window.WORTHWARD_WORKSPACE_URL_STATE?.parseWorkspaceUrlState?.(window.location.href);
-		const initialPeriod = (
-			initialWorkspaceState?.period
-			|| initialParams.get("period")
-			|| initialParams.get("range")
-			|| ""
-		).toLowerCase();
-		if (initialPeriod === "1d") void refreshLivePrices();
 		if (!refreshTimer) {
-			refreshTimer = window.setInterval(() => {
-				void marketSession.refresh();
-				void refreshLivePrices();
-			}, REFRESH_MS);
+			refreshTimer = window.setInterval(refreshPriceWorkspace, REFRESH_MS);
 		}
 	};
 	document.addEventListener("visibilitychange", () => {
-		if (!document.hidden && isPriceComparison()) void marketSession.refresh();
+		if (!document.hidden && isPriceComparison()) void refreshPriceWorkspace();
 	});
 	bootstrap.refreshPriceCompareLive = refreshLivePrices;
 	bootstrap.formatPriceSharedTooltipDate = formatSharedTooltipDate;
@@ -2240,6 +2259,10 @@
 		if (refreshTimer) window.clearInterval(refreshTimer);
 		refreshTimer = 0;
 		marketSession.reset();
+		priceQuotes.clear();
+		liveRequestSerial += 1;
+		liveRequestController?.abort();
+		liveRequestController = null;
 		resetChipsRetry();
 		chipsRequestSerial += 1;
 		chipsRequestController?.abort();

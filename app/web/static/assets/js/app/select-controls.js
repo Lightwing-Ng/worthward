@@ -1,4 +1,4 @@
-/* Code version: v1.3.2 */
+/* Code version: v1.3.3 */
 (() => {
     const create = (context) => {
         const {
@@ -154,6 +154,8 @@
             );
             overnightField.hidden = !canUseOvernight;
             overnightInput.disabled = !canUseOvernight;
+            const optOut = overnightField.querySelector("[data-overnight-opt-out]");
+            if (optOut instanceof HTMLInputElement) optOut.disabled = !canUseOvernight;
             if (!canUseOvernight) overnightInput.checked = false;
         };
 

@@ -1,6 +1,6 @@
 """NYSE trading-calendar primitives shared across application layers.
 
-Code version: v1.3.0
+Code version: v1.4.0
 """
 
 from __future__ import annotations
@@ -178,6 +178,36 @@ def nyse_session_at_local_minute(
     return session
 
 
+def nyse_exchange_overnight_windows(trading_date: date) -> list[dict[str, object]]:
+    """Return half-open exchange windows for one trading date, in New York wall time."""
+    if trading_date < _EXCHANGE_OVERNIGHT_FIRST_TRADING_DATE or not is_nyse_trading_day(trading_date):
+        return []
+
+    prior_day = trading_date - timedelta(days=1)
+    follows_full_session = is_nyse_trading_day(prior_day) and not is_nyse_early_close(prior_day)
+
+    def wall_time(day: date, minute: int) -> str:
+        return f"{day.isoformat()} {_format_minute_clock(minute)}"
+
+    exchange_open = wall_time(prior_day, _EXCHANGE_OVERNIGHT_OPEN_MINUTE)
+    return [
+        {
+            "kind": "maintenance" if follows_full_session else "pre_open",
+            "start": wall_time(prior_day, _NYSE_POSTMARKET_CLOSE_MINUTE),
+            "end": exchange_open,
+        },
+        {
+            "kind": "exchange_overnight",
+            "start": exchange_open,
+            "end": wall_time(trading_date, _NYSE_OVERNIGHT_CLOSE_MINUTE),
+            "venue_closes": {
+                venue: wall_time(trading_date, close_minute)
+                for venue, close_minute in _EXCHANGE_OVERNIGHT_VENUE_CLOSES
+            },
+        },
+    ]
+
+
 def _exchange_overnight_schedule(
         trading_date: date,
         session: str,
@@ -261,6 +291,9 @@ def nyse_market_session_state(
     }
     if include_overnight:
         phase, venues = _exchange_overnight_schedule(trading_date, session, total_minutes)
+        windows = nyse_exchange_overnight_windows(trading_date)
+        state["exchange_overnight_windows"] = windows
+        state["exchange_pause_kind"] = windows[0]["kind"] if phase == "pre_exchange" and windows else None
         state["exchange_overnight_phase"] = phase
         state["exchange_overnight_venues"] = venues
         state["next_status_change_at"] = _next_nyse_status_change_at(anchor)

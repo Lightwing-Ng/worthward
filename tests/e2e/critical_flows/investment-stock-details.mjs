@@ -1,4 +1,4 @@
-/* Code version: v1.4.4 */
+/* Code version: v1.4.5 */
 import {
     expect,
     test,
@@ -806,7 +806,7 @@ test('redraws the Overview live endpoint and breathing marker when the first reg
 
         const nativeSetTimeout = window.setTimeout.bind(window);
         window.setTimeout = (callback, delay, ...args) => {
-            if (delay === 60_000 && typeof callback === 'function') {
+            if (delay === 15_000 && typeof callback === 'function') {
                 window.__testTriggerInvestmentOverviewRealtimePoll = () => callback(...args);
                 return 0;
             }

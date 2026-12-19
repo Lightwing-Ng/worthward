@@ -1,6 +1,6 @@
 """Build the investment market live web-runtime context.
 
-Code version: v0.4.0
+Code version: v0.5.0
 """
 
 from __future__ import annotations
@@ -379,7 +379,9 @@ def build_investment_market_live_context(
                     "quotes": [],
                     "failures": failures,
                     "count": 0,
-                    "source": "yfinance",
+                    "source": "unavailable",
+                    "missing_tickers": [],
+                    "partial": False,
                 }
             )
             response.status_code = 400
@@ -399,21 +401,31 @@ def build_investment_market_live_context(
                 for ticker in requested_tickers
             ]
 
-        # Always return 200 with whatever we got (partial is common for large ticker sets
-        # or slow symbols). The 502 was causing visible errors and making import feel stuck.
-        # Failures are reported to the caller for diagnostics.
+        received = {row["ticker"] for row in quotes}
+        missing = [
+            symbol for symbol in requested_tickers
+            if symbol not in received and not is_configured_money_market_ticker(symbol)
+        ]
+        reported = {failure["ticker"] for failure in failures}
+        failures.extend({
+            "ticker": symbol,
+            "status": "unavailable",
+            "error": "No verified quote is available for this session.",
+        } for symbol in missing if symbol not in reported)
         response = jsonify(
             {
                 "success": bool(quotes) or (len(requested_tickers) == 0),
                 "quotes": quotes,
                 "failures": failures,
+                "missing_tickers": missing,
+                "partial": bool(quotes and failures),
                 "count": len(quotes),
                 "source": (
                     "mixed"
                     if len({str(item.get("source") or "") for item in quotes}) > 1
                     else str(quotes[0].get("source") or "yfinance")
                     if quotes
-                    else "yfinance"
+                    else "unavailable"
                 ),
                 "fetched_at": fetched_at.strftime("%Y-%m-%d %H:%M:%S%z"),
             }

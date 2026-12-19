@@ -1,6 +1,6 @@
 """Build the comparison web-runtime context.
 
-Code version: v0.3.3
+Code version: v0.6.0
 """
 
 from __future__ import annotations
@@ -10,6 +10,12 @@ from app.core.markets.sessions import (
     market_session_segments,
 )
 from app.infrastructure.storage import read_market_frame
+from app.services.analysis.comparisons import (
+    align_one_day_compare_datasets_by_time,
+    current_one_day_compare_trading_date,
+    one_day_compare_exchange_windows,
+    one_day_compare_market_windows,
+)
 from app.services.market.logos import build_local_alias_search_items
 
 
@@ -622,6 +628,7 @@ def build_comparison_context(context: dict[str, object]) -> dict[str, object]:
         ticker: str,
         *,
         refresh_stale: bool = False,
+        refresh_missing: bool = True,
     ) -> pd.DataFrame:
         path = next(
             (
@@ -635,6 +642,8 @@ def build_comparison_context(context: dict[str, object]) -> dict[str, object]:
             intraday_history_store_path_for(ticker, "1m"),
         )
         if not path.exists() or path.stat().st_size == 0:
+            if not refresh_missing:
+                raise ValueError(f"Local 1-minute market data for {ticker} is unavailable.")
             refresh_one_minute_store(ticker)
             path = next(
                 (
@@ -689,6 +698,7 @@ def build_comparison_context(context: dict[str, object]) -> dict[str, object]:
         include_overnight_flag: bool = False,
         trading_date: object | None = None,
         refresh_stale_local: bool = False,
+        as_of: pd.Timestamp | None = None,
     ) -> pd.DataFrame:
         if infer_ticker_market(ticker) == "US" and include_overnight_flag:
             intraday_dataset = fetch_request_compare_one_day_overnight_history(
@@ -701,6 +711,10 @@ def build_comparison_context(context: dict[str, object]) -> dict[str, object]:
                     ticker,
                     trading_date,
                 )
+            if as_of is not None:
+                intraday_dataset = prepare_intraday_dataset_for_compare(intraday_dataset, ticker)
+                observed_end = as_of.tz_convert("America/New_York").tz_localize(None)
+                intraday_dataset = intraday_dataset.loc[intraday_dataset["Date"] <= observed_end].copy()
             if intraday_dataset.empty:
                 raise ValueError(
                     f"Overnight companion data for {ticker} does not include {trading_date}."
@@ -820,6 +834,7 @@ def build_comparison_context(context: dict[str, object]) -> dict[str, object]:
         include_extended_hours_flag: bool,
         force_refresh: bool,
         include_overnight_flag: bool = False,
+        refresh_stale_local: bool = False,
     ) -> tuple[pd.DataFrame, str]:
         if infer_ticker_market(ticker) == "US" and include_overnight_flag:
             intraday_dataset = fetch_request_compare_one_day_overnight_history(
@@ -880,12 +895,19 @@ def build_comparison_context(context: dict[str, object]) -> dict[str, object]:
                     exc,
                 )
 
-        intraday_dataset = load_local_compare_one_day_intraday_dataset(ticker)
-        intraday_dataset = slice_intraday_dataset_to_market_trading_date(
-            intraday_dataset,
-            ticker,
-            live_trading_date,
-        )
+        try:
+            intraday_dataset = load_local_compare_one_day_intraday_dataset(
+                ticker, refresh_missing=False, refresh_stale=refresh_stale_local
+            )
+            intraday_dataset = slice_intraday_dataset_to_market_trading_date(
+                intraday_dataset,
+                ticker,
+                live_trading_date,
+            )
+        except (ImportError, OSError, ValueError, KeyError, TypeError):
+            if infer_ticker_market(ticker) == "US":
+                raise
+            intraday_dataset = pd.DataFrame()
         if intraday_dataset.empty and infer_ticker_market(ticker) != "US":
             try:
                 intraday_dataset = fetch_one_minute_history_for_trading_date(
@@ -969,7 +991,7 @@ def build_comparison_context(context: dict[str, object]) -> dict[str, object]:
         include_overnight_flag: bool,
         force_refresh: bool,
     ) -> tuple[list[pd.DataFrame], str]:
-        """Build a current-day axis while allowing a market to remain pending."""
+        """Build a selected one-day axis while allowing a market to remain pending."""
         parsed_target_date = pd.to_datetime(target_trading_date, errors="coerce")
         parsed_live_session_date = pd.to_datetime(live_session_date, errors="coerce")
         if pd.isna(parsed_target_date) or pd.isna(parsed_live_session_date):
@@ -977,6 +999,26 @@ def build_comparison_context(context: dict[str, object]) -> dict[str, object]:
 
         target_date_value = parsed_target_date.date()
         live_session_date_value = parsed_live_session_date.date()
+        reference = pd.Timestamp.now(tz="Asia/Shanghai")
+        current_calendar_date = current_one_day_compare_trading_date(
+            tickers, reference, include_overnight=include_overnight_flag
+        )
+        use_calendar = (
+            len({infer_ticker_market(ticker) for ticker in tickers}) > 1
+            or (include_extended_hours_flag and target_date_value == current_calendar_date)
+            or bool(one_day_compare_exchange_windows(tickers, target_date_value))
+        )
+        if use_calendar:
+            aligned_datasets, _sources = load_calendar_compare_one_day_datasets(
+                tickers,
+                trading_date=target_date_value,
+                reference=reference,
+                include_extended_hours_flag=include_extended_hours_flag,
+                include_overnight_flag=include_overnight_flag,
+                force_refresh=force_refresh and target_date_value == current_calendar_date,
+            )
+            return aligned_datasets, target_date_value.isoformat()
+
         axis_trading_date = (
             resolve_compare_axis_trading_date(tickers, target_date_value)
             if target_date_value == live_session_date_value
@@ -1061,6 +1103,66 @@ def build_comparison_context(context: dict[str, object]) -> dict[str, object]:
             "%Y-%m-%d"
         )
 
+    def load_calendar_compare_one_day_datasets(
+        tickers: list[str],
+        *,
+        trading_date: object,
+        reference: pd.Timestamp,
+        include_extended_hours_flag: bool,
+        include_overnight_flag: bool,
+        force_refresh: bool,
+        refresh_stale_local: bool = False,
+    ) -> tuple[list[pd.DataFrame], list[str]]:
+        """Fetch each listing's selected local trading date and share its real time axis."""
+        market_windows = [
+            one_day_compare_market_windows(
+                ticker,
+                trading_date,
+                include_extended_hours=include_extended_hours_flag,
+                include_overnight=include_overnight_flag,
+            )
+            for ticker in tickers
+        ]
+        now_new_york = reference.tz_convert("America/New_York").tz_localize(None)
+        datasets: list[pd.DataFrame] = []
+        sources: list[str] = []
+        for ticker, windows in zip(tickers, market_windows, strict=True):
+            if windows and windows[0][0] <= now_new_york:
+                try:
+                    dataset, source = load_live_compare_one_day_intraday_dataset(
+                        ticker,
+                        live_trading_date=trading_date,
+                        include_extended_hours_flag=include_extended_hours_flag,
+                        include_overnight_flag=include_overnight_flag,
+                        force_refresh=force_refresh,
+                        refresh_stale_local=refresh_stale_local,
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    LOGGER.info(
+                        "No one-day compare bars for %s on %s: %s",
+                        ticker,
+                        trading_date,
+                        exc,
+                    )
+                else:
+                    datasets.append(dataset)
+                    sources.append(source)
+                    continue
+            datasets.append(pd.DataFrame({"Date": pd.Series(dtype="datetime64[ns]"), "Close": []}))
+            sources.append("pending")
+
+        aligned = align_one_day_compare_datasets_by_time(
+            datasets,
+            tickers,
+            market_windows,
+            reference=reference,
+            exchange_windows=one_day_compare_exchange_windows(tickers, trading_date),
+        )
+        return aligned, [
+            source if frame["Close"].notna().any() else "pending"
+            for frame, source in zip(aligned, sources, strict=True)
+        ]
+
     def append_live_compare_intraday_dataset(
         ticker: str,
         intraday_dataset: pd.DataFrame,
@@ -1095,6 +1197,7 @@ def build_comparison_context(context: dict[str, object]) -> dict[str, object]:
         ticker: str,
     ) -> pd.DataFrame:
         reference_frame = build_empty_compare_axis_dataset(reference_dataset)
+        reference_frame.attrs.update(live_dataset.attrs)
 
         live_prepared = fill_intraday_market_session_gaps(
             prepare_intraday_dataset_for_compare(live_dataset, ticker),
@@ -1115,7 +1218,10 @@ def build_comparison_context(context: dict[str, object]) -> dict[str, object]:
             )
             if live_row is None:
                 continue
-            for column in ("Open", "High", "Low", "Close", "Adj Close", "Volume"):
+            for column in (
+                "Open", "High", "Low", "Close", "Adj Close", "Volume",
+                "Synthetic", "QuoteSource", "IntervalMinutes",
+            ):
                 if column in live_row.index:
                     reference_frame.at[row_index, column] = live_row[column]
 
@@ -1527,6 +1633,7 @@ def build_comparison_context(context: dict[str, object]) -> dict[str, object]:
         "build_benchmark_series_payloads": build_benchmark_series_payloads,
         "build_compare_series_payload": build_compare_series_payload,
         "build_current_compare_one_day_datasets": build_current_compare_one_day_datasets,
+        "current_one_day_compare_trading_date": current_one_day_compare_trading_date,
         "build_dca_backtest_redirect": build_dca_backtest_redirect,
         "build_empty_compare_axis_dataset": build_empty_compare_axis_dataset,
         "build_empty_compare_axis_series_payload": build_empty_compare_axis_series_payload,
@@ -1544,6 +1651,7 @@ def build_comparison_context(context: dict[str, object]) -> dict[str, object]:
         "is_market_regular_session_active_for_ticker": is_market_regular_session_active_for_ticker,
         "load_compare_one_day_intraday_dataset": load_compare_one_day_intraday_dataset,
         "load_live_compare_one_day_intraday_dataset": load_live_compare_one_day_intraday_dataset,
+        "load_calendar_compare_one_day_datasets": load_calendar_compare_one_day_datasets,
         "load_local_compare_one_day_intraday_dataset": load_local_compare_one_day_intraday_dataset,
         "load_target_compare_one_day_intraday_dataset": load_target_compare_one_day_intraday_dataset,
         "map_live_intraday_dataset_to_reference_axis": map_live_intraday_dataset_to_reference_axis,

@@ -1,4 +1,4 @@
-/* Personal Stock-details cost lots share the price-chart scale. Code version: v1.6.2 */
+/* Personal Stock-details cost lots share the price-chart scale. Code version: v1.6.3 */
 
 import {expect, test} from '@playwright/test';
 import {mockInvestmentReadApis, setSidebarExpanded} from '../critical_flows/support.mjs';
@@ -37,7 +37,7 @@ async function installStockDetailsClock(page, timestamp, captureRealtimePoll = f
         if (captureRealtimePoll) {
             const nativeSetTimeout = window.setTimeout.bind(window);
             window.setTimeout = (callback, delay, ...args) => {
-                if (delay === 60_000 && typeof callback === 'function') {
+                if (delay === 15_000 && typeof callback === 'function') {
                     window.__testTriggerStockDetailsRealtimePoll = () => callback(...args);
                     return 0;
                 }

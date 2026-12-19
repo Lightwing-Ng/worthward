@@ -1,7 +1,10 @@
 """
 Broker-backed market data services.
 
-Code version: v0.20.1
+Code version: v0.21.0
+- Fixed: Compare live US sessions with one-minute bars and retain bounded
+  historical coverage outside the recent-bar limit.
+- Added: US history status checks completed sessions and reports missing bars.
 - Added: Legacy SDK quote contexts explicitly request US overnight data.
 - Fixed: Daily candles now resolve their trading dates in each ticker's native
   market timezone instead of applying New York dates to every market.
@@ -34,7 +37,7 @@ from app.core.preferences.broker import (
     uses_longbridge_cli_oauth,
 )
 from app.core.debug_reporting import load_optional_debug_endpoint, post_debug_event
-from app.core.markets.calendar import latest_completed_nyse_trading_day
+from app.core.markets.calendar import latest_completed_nyse_trading_day, nyse_market_session_state
 from app.core.markets.identity import (
     MARKET_TIMEZONES,
     infer_ticker_market,
@@ -43,6 +46,11 @@ from app.core.markets.identity import (
 from app.core.markets.sessions import market_included_bar_segments
 from app.infrastructure.longbridge_cli import run_longbridge_cli_json, test_longbridge_cli_connection
 from app.infrastructure.longbridge_sdk import build_longbridge_sdk_config
+from app.infrastructure.market_history_coverage import (
+    MarketStoreBounds,
+    repair_due,
+    us_session_gaps,
+)
 from app.infrastructure.storage import (
     ensure_market_store_dir,
     history_store_path_for,
@@ -1021,11 +1029,20 @@ def _cli_extended_candlestick_rows_to_frame(candlesticks: list[dict[str, Any]]) 
         raw_ts = candle.get("time")
         if raw_ts is None:
             continue
-        ts_nyt = _parse_longbridge_timestamp(raw_ts).tz_convert(NEW_YORK_TIMEZONE)
+        try:
+            ts_nyt = _parse_longbridge_timestamp(raw_ts).tz_convert(NEW_YORK_TIMEZONE)
+            # The CLI sometimes leaves optional fields blank in extended hours.
+            values = _cli_candlestick_values({
+                **candle,
+                "turnover": candle.get("turnover") or 0,
+                "volume": candle.get("volume") or 0,
+            })
+        except (TypeError, ValueError, OverflowError):
+            continue
         rows.append(
             {
                 "Date": ts_nyt.tz_localize(None),
-                **_cli_candlestick_values(candle),
+                **values,
                 "Session": _normalize_longbridge_trade_session(candle.get("session")),
             }
         )
@@ -1074,44 +1091,41 @@ def fetch_longbridge_compare_one_day_history(
         raise ValueError(f"Invalid Longbridge comparison trading date: {trading_date}.")
 
     if uses_longbridge_cli_oauth(settings):
-        if parsed_trading_date is not None:
-            target_date = parsed_trading_date.date()
-            start_date = target_date - timedelta(days=1)
-            arguments = [
-                "kline",
-                "history",
-                symbol,
-                "--period",
-                "5m",
-                "--start",
-                start_date.isoformat(),
-                "--end",
-                target_date.isoformat(),
-                "--session",
-                "all",
-                "--format",
-                "json",
-            ]
-        else:
-            arguments = [
-                "kline",
-                symbol,
-                "--period",
-                "1m",
-                "--count",
-                "1000",
-                "--session",
-                "all",
-                "--format",
-                "json",
-            ]
-        payload = run_longbridge_cli_json(
-            settings,
-            arguments,
-            timeout_seconds=45,
-            enable_overnight=True,
+        day = parsed_trading_date.date() if parsed_trading_date is not None else None
+        session = nyse_market_session_state(include_overnight=True)
+        active = day is None or (
+            session["is_realtime_allowed"] and session["session_date"] == day.isoformat()
         )
-        frame = _cli_extended_candlestick_rows_to_frame(payload if isinstance(payload, list) else [])
+
+        def load_bars(minutes: int) -> pd.DataFrame:
+            if minutes == 1:
+                arguments = ["kline", symbol, "--period", "1m", "--count", "1000"]
+            else:
+                arguments = [
+                    "kline", "history", symbol, "--period", "5m",
+                    "--start", (day - timedelta(days=1)).isoformat(), "--end", day.isoformat(),
+                ]
+            payload = run_longbridge_cli_json(
+                settings,
+                [*arguments, "--session", "all", "--format", "json"],
+                timeout_seconds=25 if active else 45,
+                enable_overnight=True,
+            )
+            bars = _cli_extended_candlestick_rows_to_frame(payload if isinstance(payload, list) else [])
+            bars["IntervalMinutes"] = minutes
+            return bars
+
+        frame = load_bars(1 if active else 5)
+        if active and day is not None and len(frame) >= 1000:
+            # A full session can outgrow the recent-bar cap. Never overlap a
+            # five-minute aggregate with the one-minute bars that compose it.
+            first = frame["Date"].min().floor("5min")
+            if first > pd.Timestamp(day) - pd.Timedelta(hours=4):
+                try:
+                    older = load_bars(5)
+                    frame = pd.concat([older.loc[older["Date"] < first], frame], ignore_index=True)
+                except Exception:  # The recent bars remain usable after a history timeout.
+                    LOGGER.info("Unable to extend recent Longbridge comparison bars for %s.", symbol)
     else:
         _, _, period_enum, adjust_type_enum = _load_longbridge_openapi()
         trade_session_enum = _load_longbridge_trade_session_enum()
@@ -1140,7 +1154,7 @@ def fetch_longbridge_compare_one_day_history(
         frame = _extended_candlestick_rows_to_frame(list(candlesticks or []))
 
     if frame.empty:
-        raise ValueError(f"No full-session 1-minute market data returned for {ticker} via Longbridge.")
+        raise ValueError(f"No full-session market data returned for {ticker} via Longbridge.")
     return (
         frame.drop_duplicates(subset=["Date"], keep="last")
         .sort_values("Date")
@@ -1403,6 +1417,31 @@ def _read_existing_one_minute_store_for_refresh(path, ticker: str) -> pd.DataFra
         ) from exc
 
 
+def fetch_longbridge_minute_window(
+        ticker: str, settings: BrokerSettings, first: date, last: date,
+) -> pd.DataFrame:
+    """Request one small regular-session window without paging back from today."""
+    if not 0 <= (last - first).days <= 1:
+        raise ValueError("Minute repair is limited to two calendar days.")
+    symbol = normalize_longbridge_symbol(ticker)
+    if uses_longbridge_cli_oauth(settings):
+        payload = run_longbridge_cli_json(
+            settings,
+            [
+                "kline", "history", symbol, "--period", "1m", "--adjust", "forward",
+                "--start", first.isoformat(), "--end", last.isoformat(), "--format", "json",
+            ],
+            timeout_seconds=15,
+        )
+        return _cli_candlestick_rows_to_frame(payload if isinstance(payload, list) else [], ticker)
+
+    _, _, period_enum, adjust_type_enum = _load_longbridge_openapi()
+    batch = get_longbridge_quote_context(settings).history_candlesticks_by_date(
+        symbol, period_enum.Min_1, _resolve_longbridge_adjust_type(adjust_type_enum), first, last,
+    )
+    return _candlestick_rows_to_frame(list(batch), ticker)
+
+
 def refresh_longbridge_one_minute_store(ticker: str, settings: BrokerSettings) -> pd.DataFrame:
     ensure_market_store_dir()
     path = intraday_history_store_path_for(ticker, "1m")
@@ -1438,8 +1477,8 @@ def refresh_longbridge_one_minute_store(ticker: str, settings: BrokerSettings) -
         return new_dataset
 
 
-def read_market_store_date_bounds(path: Path) -> tuple[pd.Timestamp, pd.Timestamp] | None:
-    """Read and normalize the date-only projection once for market store status."""
+def read_market_store_date_bounds(path: Path) -> MarketStoreBounds | None:
+    """Report first and last dates and US session gaps from one date projection."""
     try:
         if path.stat().st_size == 0:
             return None
@@ -1449,7 +1488,12 @@ def read_market_store_date_bounds(path: Path) -> tuple[pd.Timestamp, pd.Timestam
         return None
     if dates.empty:
         return None
-    return dates.min(), dates.max()
+    interval = "1m" if path.stem.endswith("_1m") else "1d"
+    gaps = us_session_gaps(
+        path.stem.removesuffix(f"_{interval}"), dates, interval=interval,
+        last_completed=latest_completed_nyse_trading_day(pd.Timestamp.now(tz=timezone.utc)).date(),
+    )
+    return MarketStoreBounds(dates.min(), dates.max(), gaps)
 
 
 def has_recent_one_minute_store(ticker: str) -> bool:
@@ -1469,7 +1513,18 @@ def _has_complete_market_store_span(
     bounds: tuple[pd.Timestamp, pd.Timestamp], *, interval: str,
 ) -> bool:
     minimum_span_days = ONE_MINUTE_MIN_SPAN_DAYS if interval == "1m" else DAILY_MIN_SPAN_DAYS
-    return (bounds[1] - bounds[0]).days >= minimum_span_days
+    return (bounds[1] - bounds[0]).days >= minimum_span_days and not getattr(bounds, "gaps", ())
+
+
+def _can_reuse_market_store(path: Path) -> bool:
+    """Retry internal holes on a schedule, independently of the latest date."""
+    bounds = read_market_store_date_bounds(path)
+    if bounds is None or not _is_market_data_fresh(bounds[1]):
+        return False
+    if path.stem.endswith("_1m") and bounds[1] == bounds[1].normalize():
+        # Legacy date-only summaries carry no intraday evidence.
+        return True
+    return not bounds.gaps or not repair_due(path, bounds.gaps)
 
 
 def is_one_minute_store_complete(ticker: str) -> bool:
@@ -1482,8 +1537,7 @@ def is_one_minute_store_complete(ticker: str) -> bool:
 
 
 def is_one_minute_store_fresh(ticker: str) -> bool:
-    bounds = read_market_store_date_bounds(intraday_history_store_path_for(ticker, "1m"))
-    return bounds is not None and _is_market_data_fresh(bounds[1])
+    return _can_reuse_market_store(intraday_history_store_path_for(ticker, "1m"))
 
 
 def is_daily_store_complete(ticker: str) -> bool:
@@ -1496,8 +1550,7 @@ def is_daily_store_complete(ticker: str) -> bool:
 
 
 def is_daily_store_fresh(ticker: str) -> bool:
-    bounds = read_market_store_date_bounds(history_store_path_for(ticker))
-    return bounds is not None and _is_market_data_fresh(bounds[1])
+    return _can_reuse_market_store(history_store_path_for(ticker))
 
 
 def classify_market_store_date_bounds(

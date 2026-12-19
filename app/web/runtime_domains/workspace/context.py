@@ -1,12 +1,13 @@
 """Build the workspace web-runtime context.
 
-Code version: v0.2.4
+Code version: v0.6.0
 """
 
 from __future__ import annotations
 
 from functools import partial
 
+from app.services.analysis.comparisons import one_day_compare_exchange_windows
 from app.services.market.market_data import YfinanceDownloadError
 from app.web.runtime_domains.workspace.dependencies import (
     WORKSPACE_RUNTIME_DEPENDENCIES as WORKSPACE_RUNTIME_DEPENDENCIES,
@@ -795,9 +796,25 @@ def build_workspace_context(context: dict[str, object]) -> dict[str, object]:
                             and c.supports_compare_overnight(control_tickers, period)
                             and c.has_compare_overnight_market_data_source()
                         )
+                        live_exchange_price = False
+                        if current_view == "prices" and comparison_metric == "price" and period == "1d" and range_mode != "exact":
+                            compare_date = c.current_one_day_compare_trading_date(
+                                control_tickers,
+                                c.pd.Timestamp.now(tz="Asia/Shanghai"),
+                                include_overnight=True,
+                            )
+                            live_exchange_price = bool(
+                                one_day_compare_exchange_windows(control_tickers, compare_date)
+                            )
                         if not show_overnight_toggle:
                             include_overnight = False
-                        elif include_overnight:
+                        elif (
+                            live_exchange_price
+                            and overnight_tickers == control_tickers
+                            and not any(key in c.request.args for key in ("overnight", "include_overnight"))
+                        ):
+                            include_overnight = True
+                        if include_overnight:
                             control_tickers = [
                                 c.canonical_compare_overnight_ticker(ticker)
                                 for ticker in control_tickers
@@ -1015,8 +1032,8 @@ def build_workspace_context(context: dict[str, object]) -> dict[str, object]:
                             requested_end=exact_end or None,
                         )
 
-                        # Auto-switch to Exact mode if we're in Relative mode and any ticker couldn't fetch full recent data
-                        if range_mode != "exact" and len(failed_fetches) > 0:
+                        # Intraday Prices can recover missing daily coverage from minute feeds.
+                        if range_mode != "exact" and failed_fetches and not live_exchange_price:
                             # Get the minimal max date across all datasets (latest available data is bounded by the ticker with incomplete data)
                             common_max_end = min(
                                 dataset["Date"].max() for dataset in datasets
@@ -1123,9 +1140,10 @@ def build_workspace_context(context: dict[str, object]) -> dict[str, object]:
                             )
                             if not target_trading_date:
                                 raise ValueError("Select a shared trading date.")
-                            live_session_date = c.pd.Timestamp.now(
-                                tz="Asia/Shanghai"
-                            ).date()
+                            live_session_date = c.current_one_day_compare_trading_date(
+                                validated_tickers, c.pd.Timestamp.now(tz="Asia/Shanghai"),
+                                include_overnight=include_overnight,
+                            )
                             selected_markets = {
                                 c.infer_ticker_market(ticker)
                                 for ticker in validated_tickers
@@ -1147,6 +1165,8 @@ def build_workspace_context(context: dict[str, object]) -> dict[str, object]:
                                 ).date()
                                 == live_session_date
                                 and len(selected_markets) == 1
+                                and not include_overnight
+                                and not include_extended_hours
                             ):
                                 aligned_datasets = c.truncate_intraday_datasets_to_common_live_timestamp(
                                     aligned_datasets
@@ -1288,20 +1308,64 @@ def build_workspace_context(context: dict[str, object]) -> dict[str, object]:
                                 c.is_market_regular_session_active_for_ticker(ticker)
                                 for ticker in validated_tickers
                             )
-                            if period == "1d":
+                            has_current_calendar_data = False
+                            current_sources = []
+                            comparison_now = c.pd.Timestamp.now(tz="Asia/Shanghai")
+                            calendar_date = c.current_one_day_compare_trading_date(
+                                validated_tickers,
+                                comparison_now,
+                                include_overnight=period == "1d" and include_overnight,
+                            )
+                            scheduled_exchange_windows = (
+                                one_day_compare_exchange_windows(validated_tickers, calendar_date)
+                                if current_view == "prices" and period == "1d"
+                                else []
+                            )
+                            if period == "1d" and (len(selected_markets) > 1 or include_overnight or scheduled_exchange_windows):
+                                try:
+                                    current_datasets, current_sources = (
+                                        c.load_calendar_compare_one_day_datasets(
+                                            validated_tickers,
+                                            trading_date=calendar_date,
+                                            reference=comparison_now,
+                                            include_extended_hours_flag=include_extended_hours,
+                                            include_overnight_flag=include_overnight,
+                                            force_refresh=False,
+                                            refresh_stale_local=len(selected_markets) > 1,
+                                        )
+                                    )
+                                except ValueError as exc:
+                                    c.LOGGER.info(
+                                        "Unable to load the current comparison session: %s", exc
+                                    )
+                                else:
+                                    has_current_calendar_data = bool(scheduled_exchange_windows and include_overnight) or any(
+                                        source != "pending" for source in current_sources
+                                    )
+                                if has_current_calendar_data:
+                                    aligned_datasets = current_datasets
+                                    chart_trading_date_value = calendar_date.isoformat()
+                                    exact_start_value = chart_trading_date_value
+                                    exact_end_value = chart_trading_date_value
+                                    on_demand_tickers = [
+                                        ticker for ticker, source in zip(
+                                            validated_tickers, current_sources, strict=True
+                                        ) if source in {"yfinance_exact", "yahoo_chart_exact"}
+                                    ]
+                                    if on_demand_tickers:
+                                        on_demand_notice = (
+                                            "Loaded on-demand 1-minute data for "
+                                            f"{', '.join(on_demand_tickers)}."
+                                        )
+                                        notice = f"{notice} {on_demand_notice}" if notice else on_demand_notice
+                            if period == "1d" and not has_current_calendar_data:
                                 all_selected_tickers_are_us = all(
                                     c.infer_ticker_market(ticker) == "US"
                                     for ticker in validated_tickers
                                 )
-                                refresh_stale_local = (
-                                    len(
-                                        {
-                                            c.infer_ticker_market(ticker)
-                                            for ticker in validated_tickers
-                                        }
-                                    )
-                                    > 1
-                                )
+                                # Calendar reads already checked the local cache. Avoid
+                                # retrying a failed refresh during historical fallback.
+                                refresh_stale_local = len(selected_markets) > 1 and not current_sources
                                 loaded_intraday_datasets: list[
                                     c.pd.DataFrame | None
                                 ] = []
@@ -1314,6 +1378,9 @@ def build_workspace_context(context: dict[str, object]) -> dict[str, object]:
                                                 include_extended_hours_flag=include_extended_hours,
                                                 include_overnight_flag=include_overnight,
                                                 refresh_stale_local=refresh_stale_local,
+                                                as_of=comparison_now
+                                                if all_selected_tickers_are_us and include_overnight
+                                                else None,
                                             )
                                         )
                                     except Exception as exc:  # noqa: BLE001
@@ -1506,75 +1573,23 @@ def build_workspace_context(context: dict[str, object]) -> dict[str, object]:
                                         break
                                     if not recovered_alignment:
                                         raise alignment_error
-                                reference_timestamp = c.pd.Timestamp(
-                                    aligned_datasets[0]["Date"].max()
-                                )
-                                if reference_timestamp.tzinfo is None:
-                                    reference_timestamp = (
-                                        reference_timestamp.tz_localize(
-                                            "America/New_York"
+                                for ticker, dataset in zip(
+                                    validated_tickers, aligned_datasets, strict=True
+                                ):
+                                    observed_dates = dataset.loc[dataset["Close"].notna(), "Date"]
+                                    if not observed_dates.empty:
+                                        chart_trading_date_value = (
+                                            c.market_trading_date_for_timestamp(
+                                                observed_dates.max(), ticker
+                                            ).isoformat()
                                         )
-                                    )
+                                        break
                                 else:
-                                    reference_timestamp = (
-                                        reference_timestamp.tz_convert(
-                                            "America/New_York"
-                                        )
+                                    raise ValueError(
+                                        "The selected tickers do not have one-day intraday data yet."
                                     )
-                                chart_trading_date_value = (
-                                    reference_timestamp.tz_convert(
-                                        c.market_timezone_for_ticker(
-                                            validated_tickers[0]
-                                        )
-                                    ).strftime("%Y-%m-%d")
-                                )
                                 exact_start_value = chart_trading_date_value
                                 exact_end_value = chart_trading_date_value
-                                has_current_intraday_data = any(
-                                    dataset is not None
-                                    and live_session_date
-                                    in {
-                                        c.market_trading_date_for_timestamp(
-                                            value, ticker
-                                        )
-                                        for value in dataset["Date"]
-                                    }
-                                    for ticker, dataset in zip(
-                                        validated_tickers, loaded_intraday_datasets
-                                    )
-                                )
-                                if len(selected_markets) > 1 and (
-                                    should_append_relative_live
-                                    or has_current_intraday_data
-                                ):
-                                    try:
-                                        aligned_datasets, _axis_trading_date = (
-                                            c.build_current_compare_one_day_datasets(
-                                                validated_tickers,
-                                                daily_datasets=datasets,
-                                                target_trading_date=live_session_date,
-                                                live_session_date=live_session_date,
-                                                include_extended_hours_flag=include_extended_hours,
-                                                include_overnight_flag=include_overnight,
-                                                force_refresh=True,
-                                            )
-                                        )
-                                        chart_trading_date_value = c.pd.Timestamp(
-                                            live_session_date
-                                        ).strftime("%Y-%m-%d")
-                                        exact_start_value = chart_trading_date_value
-                                        exact_end_value = chart_trading_date_value
-                                    except (
-                                        ImportError,
-                                        OSError,
-                                        ValueError,
-                                        KeyError,
-                                        TypeError,
-                                    ) as exc:
-                                        c.LOGGER.info(
-                                            "Unable to render the current mixed-market one-day axis; keeping the local comparison: %s",
-                                            exc,
-                                        )
                             for ticker in [] if period == "1d" else validated_tickers:
                                 intraday_dataset = c.fetch_history(
                                     ticker,

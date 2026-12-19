@@ -1,4 +1,4 @@
-/* Code version: v1.1.2 */
+/* Code version: v1.1.3 */
 import {
     expect,
     test,
@@ -396,14 +396,16 @@ test('keeps investment pagination visible at the lower resize limit', async ({pa
     await expect(page.locator('.investment-stock-details-price-chart-canvas')).toBeVisible();
     await expect(page.locator('[data-investment-history-page-target="2"]')).toBeVisible();
 
+    // The sidebar and view animations can move the handle after it first becomes visible.
+    await expect(page.locator('.app-shell')).not.toHaveClass(/\bis-sidebar-animating\b/);
+    const viewSurface = page.locator('#investment_view_surface');
+    await expect.poll(() => viewSurface.evaluate((element) => element.style.height)).toBe('');
     const resizer = page.locator('#investment_section_resizer');
+    await resizer.hover();
     const resizerBox = await resizer.boundingBox();
     expect(resizerBox).not.toBeNull();
-    await page.mouse.move(
-        resizerBox.x + (resizerBox.width / 2),
-        resizerBox.y + (resizerBox.height / 2),
-    );
     await page.mouse.down();
+    await expect(resizer).toHaveClass(/\bis-resizing\b/);
     await page.mouse.move(
         resizerBox.x + (resizerBox.width / 2),
         page.viewportSize().height + 200,

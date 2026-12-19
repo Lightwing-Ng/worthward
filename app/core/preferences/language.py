@@ -1,7 +1,7 @@
 """
 Language preference persistence and translation helpers.
 
-Code version: v0.13.1
+Code version: v0.14.0
 """
 
 from __future__ import annotations
@@ -152,6 +152,30 @@ SETTINGS_TRANSLATION_ROWS = _build_translation_rows(
         ("Market cap history", "市值歷史", "市值历史"),
         ("Price performance", "價格表現", "价格表现"),
         ("Price history", "價格歷史", "价格历史"),
+        ("New York time", "紐約時間", "纽约时间"),
+        ("US exchange schedule in New York time", "美國交易所時段（紐約時間）", "美国交易所时段（纽约时间）"),
+        ("Exchange/SIP maintenance", "交易所／SIP 檢修", "交易所／SIP 检修"),
+        ("Before exchange open", "交易所夜盤開市前", "交易所夜盘开市前"),
+        ("Official exchange overnight", "交易所官方夜盤", "交易所官方夜盘"),
+        ("Live", "即時", "实时"),
+        ("Delayed", "延遲", "延迟"),
+        ("Last available", "最近可用報價", "最近可用报价"),
+        ("Market closed", "已休市", "已休市"),
+        ("Quote unavailable", "暫無報價", "暂无报价"),
+        ("Quote only", "僅有報價", "仅有报价"),
+        ("Pre-market", "盤前", "盘前"),
+        ("Regular session", "正盤", "正盘"),
+        ("Post-market", "盤後", "盘后"),
+        ("Overnight", "夜盤", "夜盘"),
+        ("Observation time unavailable", "未提供行情時間", "未提供行情时间"),
+        ("Latest refresh unavailable", "最近一次更新失敗", "最近一次刷新失败"),
+        ("Latest price delayed", "最新價格延遲", "最新价格延迟"),
+        ("Overnight price before exchange open", "交易所夜盤開市前的夜盤價格", "交易所夜盘开市前的夜盘价格"),
+        ("Market open · Latest minute delayed", "交易中 · 最新分鐘行情延遲", "交易中 · 最新分钟行情延迟"),
+        ("Market open · Waiting for minute prices", "交易中 · 等待分鐘行情", "交易中 · 等待分钟行情"),
+        ("US overnight prices are excluded", "目前區間未包含美股夜盤行情", "当前区间未包含美股夜盘行情"),
+        ("Live price", "即時價格", "实时价格"),
+        ("No minute prices for this trading date", "該交易日暫無分鐘行情", "该交易日暂无分钟行情"),
         ("Ticker comparison", "股票代號比較", "股票代码比较"),
         ("Price comparisons support up to 5 tickers. Remove an extra ticker before switching.", "價格比較最多支援 5 個股票代號。切換前請移除多餘的股票代號。", "价格比较最多支持 5 个股票代码。切换前请移除多余的股票代码。"),
         ("Resolve the highlighted ticker before switching metrics.", "切換指標前請先修正醒目的股票代號。", "切换指标前请先修正突出显示的股票代码。"),

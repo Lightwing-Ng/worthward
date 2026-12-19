@@ -1,6 +1,6 @@
 """Explicit dependency contract for the workspace web-runtime namespace.
 
-Code version: v1.2.0
+Code version: v1.3.0
 """
 
 from __future__ import annotations
@@ -97,6 +97,7 @@ WORKSPACE_RUNTIME_DEPENDENCIES: tuple[str, ...] = (
     "chart_config",
     "collect_strategy_form_values",
     "configured_money_market_quote_currencies",
+    "current_one_day_compare_trading_date",
     "defaults",
     "ensure_latest_backtest_caches",
     "ensure_latest_daily_caches",
@@ -122,6 +123,7 @@ WORKSPACE_RUNTIME_DEPENDENCIES: tuple[str, ...] = (
     "list_local_market_tickers",
     "load_backtest_execution_mode",
     "load_broker_settings",
+    "load_calendar_compare_one_day_datasets",
     "load_cash_equivalent_tickers",
     "load_compare_one_day_intraday_dataset",
     "load_date_display_settings",

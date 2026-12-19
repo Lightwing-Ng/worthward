@@ -1,11 +1,12 @@
 /**
  * Realized P&L attribution for daily and intraday equity chart points.
  *
- * Code version: v1.0.2
+ * Code version: v1.0.3
+ * - Changed: Load the updated quote eligibility helper.
  * - Fixed: Undated account balances enter the latest day after credited income.
  */
 
-import {isInvestmentRealizedPnlUnavailable} from '../data-utils.js?v=investment-data-utils-v1.128.0';
+import {isInvestmentRealizedPnlUnavailable} from '../data-utils.js?v=investment-data-utils-v1.129.0';
 
 export function getInvestmentChartAccountKey(ticker, account) {
     return JSON.stringify([ticker, account.broker, account.accountToken, account.currency]);

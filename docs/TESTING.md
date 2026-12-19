@@ -1,6 +1,15 @@
 # Testing guide
 
-Documentation version: `v1.104.8`
+Documentation version: `v1.105.0`
+
+## Historical test copies
+
+Automatic pytest discovery recognizes an untracked numbered copy only when
+its unnumbered sibling is tracked, its code version is strictly older, and
+its raw bytes match a Git revision of that same module. A new or edited
+test, a missing sibling, a tracked copy, or incomplete Git evidence keeps the
+file eligible for collection. The hook never moves or edits files. An explicit
+pytest file argument can still run an archived revision for diagnosis.
 
 ## SQLite persistence verification
 

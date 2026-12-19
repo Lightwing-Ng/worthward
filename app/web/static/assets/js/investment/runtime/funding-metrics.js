@@ -1,7 +1,8 @@
 /**
  * Funding and broker-benefit metric calculations.
  *
- * Code version: v1.9.1
+ * Code version: v1.9.2
+ * - Changed: Load the updated quote eligibility helper.
  * - Changed: Reuse the dashboard's aggregate summaries for the same valuation.
  * - Added: Count IBKR Forex reports and eligible details once per account.
  * - Added: Index daily cash, fees, and rewards once per historical chart replay.
@@ -29,7 +30,7 @@
 import {
     isInvestmentRealizedPnlUnavailable,
     isInvestmentUnrealizedPnlUnavailable,
-} from '../data-utils.js?v=investment-data-utils-v1.128.0';
+} from '../data-utils.js?v=investment-data-utils-v1.129.0';
 import {getIbkrRealizedForexPnl} from '../data-utils/ibkr-realized-forex.js?v=investment-ibkr-realized-forex-v1.0.0';
 
 const BROKER_REWARD_LABELS = {

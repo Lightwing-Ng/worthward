@@ -1,7 +1,8 @@
 /**
  * Range controls and internal-transfer matching.
  *
- * Code version: v1.1.5
+ * Code version: v1.2.0
+ * - Changed: Keep each quote at its observed minute and record valuation time separately.
  * - Fixed: Measure the Overview range pill before its first visible frame.
  * - Fixed: Extended-hours equity connects one live endpoint to the completed regular curve.
  * - Fixed: A pill selection moves the pill in the click's own task and no longer hides
@@ -1185,7 +1186,9 @@ function getInvestmentOverviewRealtimeMinuteKey(sessionState = runtime.getSafeIn
 
 function rememberInvestmentOverviewRealtimeLinePoint(realtimePoint) {
         const sessionState = runtime.getSafeInvestmentMarketSessionState();
-        const minuteKey = getInvestmentOverviewRealtimeMinuteKey(sessionState);
+        const valuationMinute = getInvestmentOverviewRealtimeMinuteKey(sessionState);
+        if (!valuationMinute) return false;
+        const minuteKey = realtimePoint?.realtime_timestamp;
         const totalEquity = runtime.getOptionalInvestmentNumber(
             realtimePoint?.aggregate_total_equity ?? realtimePoint?.total_equity,
         );
@@ -1212,7 +1215,9 @@ function rememberInvestmentOverviewRealtimeLinePoint(realtimePoint) {
             point: {
                 ...realtimePoint,
                 date: minuteKey,
-                realtime_timestamp: minuteKey,
+                valuation_timestamp: realtimePoint.valuation_timestamp || sessionState.as_of,
+                realtime_session: sessionState.session,
+                realtime_session_date: sessionState.session_date,
                 is_intraday_equity: true,
                 is_extended_session_equity: isExtendedSession,
                 is_realtime: true,
@@ -1227,7 +1232,9 @@ function mergeInvestmentOverviewRealtimeLinePoints(linePoints = []) {
         const currentMinuteKey = getInvestmentOverviewRealtimeMinuteKey(sessionState);
         if (!currentMinuteKey) return sourcePoints;
         const pointsByMinute = runtime.investmentOverviewRealtimeLinePointsByMinute;
-        const realtimeEntry = pointsByMinute.get(currentMinuteKey);
+        const realtimeEntry = Array.from(pointsByMinute.values()).find(({point}) => point?.is_realtime
+            && point.realtime_session === sessionState.session
+            && point.realtime_session_date === sessionState.session_date);
         if (sessionState.session !== 'intraday') {
             const sessionDate = runtime.normalizeLedgerDate(sessionState.session_date);
             const regularBoundary = sessionState.session === 'post'
@@ -1264,8 +1271,9 @@ function mergeInvestmentOverviewRealtimeLinePoints(linePoints = []) {
             return entry;
         });
         if (realtimeEntry && !realtimeEntry.point?.is_extended_session_equity
-            && !mergedPoints.some((entry) => entry.date === currentMinuteKey)) {
-            mergedPoints.push(realtimeEntry);
+            && !mergedPoints.some((entry) => entry.date === realtimeEntry.date)) {
+            const next = mergedPoints.findIndex((entry) => entry.date > realtimeEntry.date);
+            mergedPoints.splice(next < 0 ? mergedPoints.length : next, 0, realtimeEntry);
         }
         return mergedPoints;
     }

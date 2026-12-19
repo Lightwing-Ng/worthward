@@ -1,4 +1,4 @@
-/* Code version: v1.0.4
+/* Code version: v1.0.5
  * Intercepted account evidence keeps P&L component availability independent.
  */
 import {expect, test} from '@playwright/test';
@@ -25,7 +25,7 @@ async function preparePage(page) {
     await page.addInitScript(() => {
         const nativeSetTimeout = window.setTimeout.bind(window);
         window.setTimeout = (callback, delay, ...args) => {
-            if (delay === 60_000 && typeof callback === 'function') {
+            if (delay === 15_000 && typeof callback === 'function') {
                 window.__testPnlQuotePoll = () => callback(...args);
                 return 0;
             }

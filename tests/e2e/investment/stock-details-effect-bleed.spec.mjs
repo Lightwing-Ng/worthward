@@ -1,4 +1,4 @@
-/* Code version: v1.3.1
+/* Code version: v1.3.2
  * The inline Holdings share drawer follows its owning row.
  */
 import {expect, test} from '@playwright/test';
@@ -385,6 +385,8 @@ for (const motion of ['reduce', 'no-preference']) {
 
         const scroll = page.locator('#investment_holdings_panel .investment-holdings-table-scroll');
         const rows = scroll.locator('tr[data-investment-holdings-ticker]');
+        await expect(rows).toHaveCount(38);
+        await expect(page.locator('#workspace_modal_overlay')).toBeHidden();
         const edges = motion === 'reduce' ? ['bottom', 'top', 'bottom'] : ['top', 'bottom', 'top'];
         for (const [index, edge] of edges.entries()) {
             const row = rows.nth(18 + index);

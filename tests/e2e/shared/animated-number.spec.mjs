@@ -1,4 +1,4 @@
-/* Code version: v1.0.1
+/* Code version: v1.0.2
  * Real shared assets animate numbers without duplicate loops or stale rest geometry.
  * Plain reference pixels share the tested value's native painting context.
  */
@@ -336,7 +336,7 @@ test('Holdings animates unrealized and daily P&L while preserving negative tones
     await page.addInitScript(() => {
         const nativeTimeout = window.setTimeout.bind(window);
         window.setTimeout = (callback, delay, ...args) => {
-            if (delay === 60_000 && typeof callback === 'function') {
+            if (delay === 15_000 && typeof callback === 'function') {
                 window.__animatedNumberQuotePoll = () => callback(...args);
                 return 0;
             }

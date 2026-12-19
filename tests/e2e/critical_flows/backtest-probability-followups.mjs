@@ -1,4 +1,4 @@
-/* Code version: v1.3.3 */
+/* Code version: v1.3.4 */
 import {
     expect,
     test,
@@ -942,9 +942,10 @@ test('keeps available Bayesian ranges near the three-month price-field cell size
 
     const readHoverGeometry = async (range) => {
         await page.goto(`/workspaces/backtest?ticker=NVDA&range=${range}&strategy=bayesian-price-field`);
-        await page.waitForFunction(() => Boolean(
-            window.Chart?.getChart?.(document.querySelector('#tradePriceChart')),
-        ));
+        // The chart instance exists before the first layout settles the canvas height.
+        await expect(page.locator('#tradePriceChart')).toHaveAttribute(
+            'data-trade-chart-ready', '1', {timeout: 30_000},
+        );
         const anchor = await page.evaluate(() => {
             const canvas = document.querySelector('#tradePriceChart');
             const chart = window.Chart?.getChart?.(canvas);

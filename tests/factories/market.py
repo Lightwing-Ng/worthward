@@ -1,4 +1,4 @@
-"""Factories for test market data and results. Code version: v1.4.0."""
+"""Factories for test market data and results. Code version: v1.5.0."""
 
 from __future__ import annotations
 
@@ -36,6 +36,28 @@ class FakeStrategy:
 def ticker_base_price(ticker: str) -> float:
     """Return the deterministic base close used by market-frame factories."""
     return _TICKER_BASE_PRICES.get(str(ticker or "").strip().upper(), 150.0)
+
+
+def us_quote(
+    ticker: str,
+    *,
+    source: str = "yfinance",
+    observed_at: str = "2026-12-18T10:00:00-05:00",
+    session: str = "intraday",
+) -> dict:
+    """Build a timestamped public-symbol observation, independent of the classifier under test."""
+    local = pd.Timestamp(observed_at).tz_convert("America/New_York")
+    day = local.date() + pd.Timedelta(days=int(local.hour >= 20))
+    return {
+        "ticker": ticker,
+        "price": ticker_base_price(ticker),
+        "market": "US",
+        "timestamp": local.strftime("%Y-%m-%d %H:%M"),
+        "observed_at": local.isoformat(),
+        "session_date": day.isoformat(),
+        "session": session,
+        "source": source,
+    }
 
 
 def ohlc_frame_for_dates(ticker: str, dates: list[str]) -> pd.DataFrame:

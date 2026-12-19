@@ -1,7 +1,7 @@
 /**
  * Settings style-token demos, controls, and share-preview composition.
  *
- * Code version: v1.4.3
+ * Code version: v1.4.4
  * - Fixed: Pagination range specimens use the current page when choosing a range target.
  * - Fixed: Bind allocation specimens to the production range controller.
  * - Fixed: Keep the style-token resizer's accessible range current when its
@@ -14,7 +14,7 @@
  */
 
 import {getNumericDisplayParts} from '../numeric-display.js?v=numeric-display-v1.3.1';
-import '../app/strategy-controls.js?v=app-strategy-controls-v1.3.1';
+import '../app/strategy-controls.js?v=app-strategy-controls-v1.3.2';
 import '../loading-indicator.js?v=loading-indicator-v1.0.0';
 
 export function createSettingsStyleTokenController({

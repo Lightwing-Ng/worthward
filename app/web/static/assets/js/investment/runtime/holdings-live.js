@@ -1,7 +1,8 @@
 /**
  * Holdings live values and Stock-details panel rendering.
  *
- * Code version: v1.9.3
+ * Code version: v1.10.0
+ * - Changed: Show the source, timing, and status of US prices.
  * - Changed: Index each loaded close history once and accept a quote batch's valuation.
  * - Changed: Keep the pending settlement marker on Holdings cash during quote updates.
  * - Fixed: Share the current valuation with Metrics and preserve unavailable cash.
@@ -120,6 +121,23 @@ function formatInvestmentHoldingsCash(value) {
         return hasPending ? `*${amount}` : amount;
     }
 
+function renderInvestmentQuoteAttributes(field, ticker) {
+        if (field !== 'last' && field !== 'stock_last_price') return '';
+        const presentation = runtime.getInvestmentQuotePresentation?.(ticker);
+        if (!presentation) return '';
+        const title = runtime.escapeHtml(presentation.title);
+        return ` data-quote-status="${presentation.status}" title="${title}" aria-description="${title}"`;
+    }
+
+function syncInvestmentQuoteAttributes(node, ticker) {
+        if (!node) return;
+        const presentation = runtime.getInvestmentQuotePresentation?.(ticker);
+        if (!presentation) return;
+        node.dataset.quoteStatus = presentation.status;
+        node.title = presentation.title;
+        node.setAttribute('aria-description', presentation.title);
+    }
+
 function renderInvestmentLiveValue(field, value, {
         ticker = '',
         formatter = (nextValue) => String(nextValue ?? '').trim() || '-',
@@ -138,7 +156,7 @@ function renderInvestmentLiveValue(field, value, {
         const accessibleValue = animatedAttr
             ? `<span class="animated-number-sr" data-animated-number-sr>${runtime.escapeHtml(displayText)}</span>`
             : '';
-        return `<span class="investment-live-value${classToken}"${animatedAttr} data-investment-live-field="${runtime.escapeHtml(field)}"${tickerAttr}${numberAttr} data-investment-live-display="${runtime.escapeHtml(displayText)}">${innerHtml}${accessibleValue}</span>`;
+        return `<span class="investment-live-value${classToken}"${animatedAttr} data-investment-live-field="${runtime.escapeHtml(field)}"${tickerAttr}${numberAttr}${renderInvestmentQuoteAttributes(field, ticker)} data-investment-live-display="${runtime.escapeHtml(displayText)}">${innerHtml}${accessibleValue}</span>`;
     }
 
 function calculateHoldingsSummaryAllocation(value, totalEquity) {
@@ -271,6 +289,9 @@ function syncInvestmentHoldingsLiveBadgeVisibility() {
         ));
         holdingRows.forEach((row) => {
             if (!(row instanceof HTMLTableRowElement)) return;
+            syncInvestmentQuoteAttributes(
+                row.querySelector('[data-investment-live-field="last"]'), row.dataset.investmentHoldingsTicker,
+            );
             const liveEligible = runtime.shouldShowInvestmentHoldingLiveBadge(
                 row.dataset.investmentHoldingsTicker,
             );
@@ -667,6 +688,7 @@ function syncInvestmentHoldingsRealtimeValues(realtimeState = getInvestmentHoldi
                 const dailyRealizedNode = row.querySelector('[data-investment-live-field="daily_realized_pnl"]');
                 const dailyUnrealizedNode = row.querySelector('[data-investment-live-field="daily_unrealized_pnl"]');
                 const weightNode = row.querySelector('[data-investment-live-field="position_weight"]');
+                syncInvestmentQuoteAttributes(lastNode, summary.ticker);
                 const lastCell = lastNode?.closest('td');
                 const unrealizedCell = unrealizedNode?.closest('td');
                 const previousLastPrice = Number(lastNode?.dataset.investmentLiveNumber);
@@ -943,6 +965,8 @@ function syncInvestmentHoldingsRealtimeValues(realtimeState = getInvestmentHoldi
 
 function syncInvestmentStockDetailsLivePulse() {
         if (!(runtime.investmentStockDetailsPanel instanceof HTMLElement)) return;
+        const last = runtime.investmentStockDetailsPanel.querySelector('[data-investment-live-field="stock_last_price"]');
+        if (last) syncInvestmentQuoteAttributes(last, last.dataset.investmentLiveTicker);
         const metrics = runtime.investmentStockDetailsPanel.querySelector('.investment-stock-details-metrics');
         if (metrics instanceof HTMLElement) {
             // Realtime eligibility belongs to the chart marker, never to metric-card chrome.
@@ -1048,7 +1072,7 @@ function renderInvestmentStockDetailsLiveMetricValueSpan(metric, activeTicker) {
             ? ` data-investment-live-number="${runtime.escapeHtml(String(numeric))}"`
             : '';
         const tickerAttr = activeTicker ? ` data-investment-live-ticker="${runtime.escapeHtml(activeTicker)}"` : '';
-        return `<span class="${className}" data-investment-live-field="${runtime.escapeHtml(metric?.liveField || '')}"${tickerAttr}${numberAttr} data-investment-live-display="${runtime.escapeHtml(display)}">${runtime.renderWorkspaceMetricValueContent(display)}</span>`;
+        return `<span class="${className}" data-investment-live-field="${runtime.escapeHtml(metric?.liveField || '')}"${tickerAttr}${numberAttr}${renderInvestmentQuoteAttributes(metric?.liveField, activeTicker)} data-investment-live-display="${runtime.escapeHtml(display)}">${runtime.renderWorkspaceMetricValueContent(display)}</span>`;
     }
 
 function renderInvestmentStockDetailsMetricCard(metric, metricIndex, activeTicker) {
