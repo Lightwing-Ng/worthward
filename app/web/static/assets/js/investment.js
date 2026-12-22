@@ -1,7 +1,7 @@
 /**
  * Investment workspace composition entry.
  *
- * Code version: v2.184.0
+ * Code version: v2.185.0
  * - Changed: Refresh active quotes every 15 seconds and show quote status and time.
  * - Optimized: Reuse valuations and render the selected history page once.
  * - Changed: Show one Holdings cash amount with a pending settlement marker.
@@ -114,8 +114,8 @@ import {createInvestmentEquityChartRuntime} from './investment/runtime/equity-ch
 import {createInvestmentExportHistoryRuntime} from './investment/runtime/export-history.js?v=investment-export-history-v1.5.2';
 import {createInvestmentFundingMetricsRuntime} from './investment/runtime/funding-metrics.js?v=investment-funding-metrics-v1.9.2';
 import {createInvestmentHistoryPaginationRuntime} from './investment/runtime/history-pagination.js?v=investment-history-pagination-v1.1.1';
-import {createInvestmentHoldingsLiveRuntime} from './investment/runtime/holdings-live.js?v=investment-holdings-live-v1.10.0';
-import {createInvestmentHoldingsWorkspaceRuntime} from './investment/runtime/holdings-workspace.js?v=investment-holdings-workspace-v1.10.1';
+import {createInvestmentHoldingsLiveRuntime} from './investment/runtime/holdings-live.js?v=investment-holdings-live-v1.10.1';
+import {createInvestmentHoldingsWorkspaceRuntime} from './investment/runtime/holdings-workspace.js?v=investment-holdings-workspace-v1.11.0';
 import {createHsbcCreditCardImportRuntime} from './investment/runtime/credit-card-import.js?v=hsbc-credit-card-import-v1.6.1';
 import {createInvestmentImportWorkflowRuntime} from './investment/runtime/import-workflows.js?v=investment-import-workflows-v1.7.3';
 import {
@@ -123,12 +123,12 @@ import {
     waitForInvestmentLoadingPaint,
 } from './investment/runtime/metrics-import.js?v=investment-metrics-import-v1.8.1';
 import {createInvestmentRangeTransferRuntime} from './investment/runtime/range-transfer.js?v=investment-range-transfer-v1.2.0';
-import {createInvestmentRealtimeChartRuntime} from './investment/runtime/realtime-chart.js?v=investment-realtime-chart-v1.5.0';
+import {createInvestmentRealtimeChartRuntime} from './investment/runtime/realtime-chart.js?v=investment-realtime-chart-v1.5.1';
 import {createInvestmentShareLinkedHoverRuntime} from './investment/runtime/share-linked-hover.js?v=investment-share-linked-hover-v1.2.0';
 import {
     createInvestmentStockHistoryFilterRuntime,
     INVESTMENT_VIEW_SURFACE_HEIGHT_RELEASED_EVENT,
-} from './investment/runtime/stock-history-filters.js?v=investment-stock-history-filters-v1.6.1';
+} from './investment/runtime/stock-history-filters.js?v=investment-stock-history-filters-v1.6.2';
 import {createInvestmentTransactionTableRuntime} from './investment/runtime/transaction-table.js?v=investment-transaction-table-runtime-v1.6.5';
 import {createInvestmentWorkspaceControlsRuntime} from './investment/runtime/workspace-controls.js?v=investment-workspace-controls-v1.5.5';
 
@@ -183,7 +183,7 @@ import {
     normalizeInvestmentStockDetailsIntradayRows,
     normalizeInvestmentIntradayMinuteKey,
     normalizeInvestmentRange,
-} from './investment/stock-details.js?v=investment-stock-details-v0.44.9';
+} from './investment/stock-details.js?v=investment-stock-details-v0.45.0';
 import {
     INVESTMENT_REALTIME_MODULE_VERSION,
     createInvestmentLiveValueAnimator,
@@ -233,7 +233,7 @@ const chartAxis = window.WORTHWARD_CHART_AXIS || {};
 const preferenceStorage = window.WORTHWARD_STORAGE || {local: window.localStorage};
 
 window.WORTHWARD_INVESTMENT_MODULE_VERSIONS = Object.freeze({
-    entry: 'v2.184.0',
+    entry: 'v2.185.0',
     chartOrbit: INVESTMENT_CHART_ORBIT_MODULE_VERSION,
     dataUtils: INVESTMENT_DATA_UTILS_MODULE_VERSION,
     importFeedback: INVESTMENT_IMPORT_FEEDBACK_MODULE_VERSION,
@@ -792,6 +792,7 @@ Object.assign(runtime, createInvestmentDataUtils({
                 runtime.state.investmentStockDetailsVisibleLayoutTimer = 0;
             }
         },
+        classifyInvestmentRealizedCashFlow: runtime.classifyInvestmentRealizedCashFlow,
         compareInvestmentTransactions: runtime.compareInvestmentTransactions,
         sortInvestmentTransactionsForReplay: runtime.sortInvestmentTransactionsForReplay,
         sortInvestmentTaxLotTransactions: runtime.sortInvestmentTaxLotTransactions,
@@ -1344,12 +1345,14 @@ Object.assign(runtime, createInvestmentDataUtils({
         if (document.visibilityState === 'hidden' || runtime.state.investmentPageDisposed) return;
         if (!runtime.state.investmentProcessedTransactionsCache?.length
             || runtime.state.investmentAggregateSecurityTransferState?.blocked) return;
+        runtime.bindHoldingsLogoFallbacks(document.getElementById('investment_holdings_panel'));
         runtime.refreshInvestmentQuoteFreshness();
-        if (Date.now() - runtime.state.investmentMarketSessionStateLoadedAt >= runtime.INVESTMENT_REALTIME_QUOTE_POLL_MS) {
-            void runtime.pollInvestmentRealtimeQuotes();
-        }
+        void runtime.investmentRealtimeQuotePoller.poll({allowInactive: true});
     };
     document.addEventListener('visibilitychange', resumeInvestmentPage);
+    document.addEventListener('resume', resumeInvestmentPage);
+    window.addEventListener('focus', resumeInvestmentPage);
+    window.addEventListener('online', resumeInvestmentPage);
     window.addEventListener('pageshow', (event) => {
         if (event.persisted) resumeInvestmentPage();
     });

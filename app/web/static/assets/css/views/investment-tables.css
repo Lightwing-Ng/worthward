@@ -1,4 +1,4 @@
-/* Code version: v1.8.10 */
+/* Code version: v1.8.11 */
 
 .scrollable-data-table-shell,
 .investment-holdings-table-shell {
@@ -422,6 +422,22 @@
     white-space: nowrap;
 }
 
+.investment-holdings-daily-pnl-badge[data-quote-status="delayed"] {
+    position: relative;
+}
+
+.investment-holdings-daily-pnl-badge[data-quote-status="delayed"]::before {
+    content: "";
+    position: absolute;
+    inset-inline-end: calc(100% + 0.2em);
+    inset-block-start: 50%;
+    transform: translateY(-50%);
+    inline-size: 0.8em;
+    block-size: 0.8em;
+    background: var(--theme-muted);
+    mask: url("../../../images/clock.fill.svg") center / contain no-repeat;
+}
+
 .investment-holdings-daily-pnl-badge[hidden] {
     display: none;
 }
@@ -788,7 +804,6 @@
     padding: 3px 8px;
 }
 
-.investment-holdings-summary-row .investment-holdings-summary-instruments,
 .investment-holdings-summary-row .investment-holdings-summary-metric-label {
     color: var(--theme-muted);
     font-size: var(--font-ui-xs);
@@ -797,17 +812,9 @@
 }
 
 .investment-holdings-summary-row button.investment-holdings-overview-toggle {
-    font-family: inherit;
-    font-size: var(--font-table-body);
-    font-weight: var(--font-weight-medium);
-}
-
-.investment-holdings-summary-instruments {
-    flex: none;
-    min-width: 0;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    display: block;
+    inline-size: 100%;
+    min-block-size: 24px;
 }
 
 .investment-holdings-summary-metrics {

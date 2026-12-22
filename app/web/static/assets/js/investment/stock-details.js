@@ -1,7 +1,7 @@
 /**
  * Investment stock-details composition and chart runtime.
  *
- * Code version: v0.44.9
+ * Code version: v0.45.0
  * - Changed: Load the updated quote eligibility helper.
  * - Changed: Load the shared account FX and valuation utilities.
  * - Added: Use local lot assignments in Portfolio realized P&L.
@@ -61,10 +61,12 @@ import {
     resolveInvestmentTradeMarkerColorWithAlpha,
     resolveInvestmentTradeMarkerRadius,
 } from './trade-marker-glow.js?v=investment-trade-marker-glow-v1.0.2';
+import {resolveStockDetailsHover} from './stock-details-hover.js?v=investment-stock-details-hover-v1.0.0';
 import {
     buildInvestmentIntradayDayBoundaries,
     buildInvestmentIntradayDayFallbackIndex,
     buildInvestmentStockDetailsRealizedPnlTimeline,
+    createInvestmentStockDetailsIncomeLookup,
     getInvestmentStockDetailsAveragePriceLabel,
     getInvestmentStockDetailsTransactionSessionType,
     getInvestmentTradeSessionType,
@@ -77,7 +79,7 @@ import {
     resolveInvestmentStockDetailsCumulativeRealizedPnl,
     resolveInvestmentStockDetailsDailySnapshotIndex,
     resolveInvestmentStockDetailsTrailingOffHoursAnchorDayKey,
-} from './stock-details-range.js?v=investment-stock-details-range-v1.0.0';
+} from './stock-details-range.js?v=investment-stock-details-range-v1.1.0';
 import {
     createInvestmentStockDetailsMetrics,
 } from './stock-details-metrics.js?v=investment-stock-details-metrics-v1.1.0';
@@ -99,7 +101,7 @@ import {
 
 const aggregateInvestmentStockDetailPositionStates = aggregateInvestmentScopedPositionStates;
 
-export const INVESTMENT_STOCK_DETAILS_MODULE_VERSION = 'v0.44.9';
+export const INVESTMENT_STOCK_DETAILS_MODULE_VERSION = 'v0.45.0';
 
 export function resolveInvestmentStockDetailsHistoricalUnrealizedPnl(snapshot, {
     ledgerDate,
@@ -209,6 +211,7 @@ export function createInvestmentStockDetailsUtils({
     buildInvestmentPortfolioSellAttribution,
     buildRenderedSplitFactorHints,
     buildTickerPriceIndex,
+    classifyInvestmentRealizedCashFlow,
     clearInvestmentHistoryHighlights,
     clearInvestmentStockDetailHighlights,
     clearInvestmentStockDetailsVisibleLayoutTimer,
@@ -486,6 +489,11 @@ export function createInvestmentStockDetailsUtils({
             realizedPnlByDate,
             normalizeLedgerDate,
         );
+        const incomeAt = createInvestmentStockDetailsIncomeLookup({
+            detailRows, accounts: pnlSummary.realizedPnlAccounts || [], baseCurrency,
+            normalizeLedgerDate, getNormalizedTransactionType, classifyInvestmentRealizedCashFlow,
+            getTransactionLotScope, getTransactionAmount,
+        });
         const fallbackRealizedPnl = parseInvestmentOptionalNumber(
             canonicalReconciliation
             && Object.prototype.hasOwnProperty.call(canonicalReconciliation, 'realizedPnl')
@@ -494,6 +502,9 @@ export function createInvestmentStockDetailsUtils({
         );
         const resolveHistoricalRealizedPnl = (ledgerDate, isLatestPoint = false) => {
             if (isInvestmentRealizedPnlUnavailable(pnlSummary)) return null;
+            if (canonicalReconciliation?.timelineCoverage === 'latest_only') {
+                return isLatestPoint ? fallbackRealizedPnl : null;
+            }
             if (realizedPnlTimeline.length) {
                 return resolveInvestmentStockDetailsCumulativeRealizedPnl(realizedPnlTimeline, ledgerDate);
             }
@@ -595,13 +606,16 @@ export function createInvestmentStockDetailsUtils({
             return Number.isFinite(price) && price > 0 ? { ...target, price } : null;
         };
         let livePointIndex = -1;
+        let livePointDateKey = '';
         const syncPriceEndpoint = () => {
             const target = getRealtimePulseTarget();
             const label = normalizeInvestmentIntradayMinuteKey(target?.timestamp) || target?.dateKey;
             labels.length = historicalPointCount;
             closeValues.length = historicalPointCount;
             livePointIndex = -1;
+            livePointDateKey = '';
             if (!target || !label || label < latestVisibleHistoryLabel) return;
+            livePointDateKey = normalizeLedgerDate(target.dateKey);
             if (label === latestVisibleHistoryLabel && target.price === closeValues.at(-1)) {
                 livePointIndex = historicalPointCount - 1;
                 return;
@@ -854,11 +868,19 @@ export function createInvestmentStockDetailsUtils({
             );
         };
         const preRangeTransactions = [];
+        const laterPostings = new Map();
+        const historyDate = normalizeLedgerDate(latestVisibleHistoryLabel);
         const transactionsBySnapshotIndex = chronologicalRows.reduce((accumulator, txn) => {
             const snapshotIndex = resolveAveragePriceSnapshotIndex(txn);
             if (!Number.isInteger(snapshotIndex)) {
                 if (isTransactionBeforeVisibleRange(txn)) {
                     preRangeTransactions.push(txn);
+                } else if (shouldRenderRealtimePulse) {
+                    const day = normalizeLedgerDate(txn?.date);
+                    if (day && day > historyDate) {
+                        if (!laterPostings.has(day)) laterPostings.set(day, []);
+                        laterPostings.get(day).push(txn);
+                    }
                 }
                 return accumulator;
             }
@@ -971,8 +993,7 @@ export function createInvestmentStockDetailsUtils({
         preRangeTransactions.forEach((txn) => {
             applyStockDetailsTransactionToStates(txn);
         });
-        labels.forEach((label, index) => {
-            const snapshotTxns = transactionsBySnapshotIndex.get(index) || [];
+        const recordSnapshot = (label, index, snapshotTxns) => {
             let buyQuantity = 0;
             let sellQuantity = 0;
             snapshotTxns.forEach((txn) => {
@@ -995,17 +1016,13 @@ export function createInvestmentStockDetailsUtils({
                 normalizedTicker,
                 getTickerQuoteCurrency,
             );
-            const close = parseInvestmentOptionalNumber(closeValues[index]);
+            const close = index === null ? null : parseInvestmentOptionalNumber(closeValues[index]);
             const averagePrice = parseInvestmentOptionalNumber(aggregateState.averagePrice);
-            averagePriceSeries.push(
-                averagePrice !== null && averagePrice > 0
-                    ? averagePrice
-                    : null,
-            );
+            if (index !== null) averagePriceSeries.push(averagePrice > 0 ? averagePrice : null);
             stockSnapshotsByDate.set(String(label), {
                 chips: buildInvestmentStockDetailsChipSnapshot(stockStates, {
                     date: String(label),
-                    price: closeValues[index],
+                    price: close,
                     quoteCurrency,
                     priceAnchorsByState: chipPriceAnchorsByState,
                 }),
@@ -1018,35 +1035,43 @@ export function createInvestmentStockDetailsUtils({
                 sellQuantity,
                 buySellLedgerNos,
             });
-        });
+        };
+        labels.forEach((label, index) => recordSnapshot(label, index, transactionsBySnapshotIndex.get(index) || []));
+        // Replay postings after the last price without inventing a close or moving a trade backward.
+        const postingDays = [...laterPostings.keys()].sort();
+        postingDays.forEach(day => recordSnapshot(day, null, laterPostings.get(day)));
+        const latestPostingDay = postingDays.at(-1);
+        const hasLedgerTail = () => latestPostingDay > (livePointDateKey || historyDate);
 
         const chipChart = createInvestmentStockDetailsChipChart(
             investmentStockDetailsPanel.querySelector('[data-investment-stock-chips]'),
             {resolveTheme: resolveInvestmentTheme, getPriceChart: getInvestmentStockDetailsPriceChartInstance},
         );
-        const getStockSnapshot = (index) => stockSnapshotsByDate.get(String(
-            index === historicalPointCount ? latestVisibleHistoryLabel : labels[index],
-        ));
+        const getStockSnapshot = (index, ledgerOnly = false) => {
+            if (ledgerOnly) return stockSnapshotsByDate.get(latestPostingDay);
+            if (index !== historicalPointCount) return stockSnapshotsByDate.get(String(labels[index]));
+            const day = postingDays.findLast(day => day <= livePointDateKey);
+            return stockSnapshotsByDate.get(day || latestVisibleHistoryLabel);
+        };
         syncPriceEndpoint();
         let activeChipIndex = labels.length - 1;
         let activeChipSnapshot = null;
-        const syncChipSnapshot = (index = labels.length - 1) => {
+        const syncChipSnapshot = (index = labels.length - 1, ledgerOnly = false) => {
             activeChipIndex = index;
-            const snapshot = getStockSnapshot(index)?.chips;
-            const rawPrice = closeValues[index];
+            const snapshot = getStockSnapshot(index, ledgerOnly)?.chips;
+            const rawPrice = ledgerOnly ? null : closeValues[index];
             const price = rawPrice === null || rawPrice === undefined ? null : Number(rawPrice);
             if (!snapshot) return;
-            const date = index === historicalPointCount
-                ? (useIntradayCandles ? String(labels[index]) : normalizeLedgerDate(labels[index]))
-                : snapshot.date;
             const sameSource = activeChipSnapshot?.source === snapshot;
             const nextPrice = Number.isFinite(price) ? price : null;
-            if (sameSource && activeChipSnapshot.price === nextPrice && activeChipSnapshot.date === date) return;
-            activeChipSnapshot = {source: snapshot, price: nextPrice, date};
-            const pricedSnapshot = snapshot.price === nextPrice
+            const nextDate = !ledgerOnly && index === livePointIndex && livePointDateKey ? livePointDateKey : snapshot.date;
+            if (sameSource && activeChipSnapshot.price === nextPrice && activeChipSnapshot.date === nextDate) return;
+            activeChipSnapshot = {source: snapshot, price: nextPrice, date: nextDate};
+            const repriced = snapshot.price === nextPrice
                 ? snapshot
                 : repriceInvestmentStockDetailsChipSnapshot(snapshot, nextPrice);
-            chipChart?.render(date === snapshot.date ? pricedSnapshot : {...pricedSnapshot, date});
+            // The current quote dates its display valuation, not the historical lot snapshot.
+            chipChart?.render(repriced.date === nextDate ? repriced : {...repriced, date: nextDate});
         };
         syncChipSnapshot();
 
@@ -1303,7 +1328,11 @@ export function createInvestmentStockDetailsUtils({
             afterDatasetsDraw(chartInstance) {
                 const { ctx, chartArea, scales, tooltip } = chartInstance;
                 const x = chartInstance._activeInvestmentStockDetailsGuideX;
-                const dateParts = parseRawDate(labels[chartInstance._activeInvestmentStockDetailsGuideIndex]);
+                const guideIndex = chartInstance._activeInvestmentStockDetailsGuideIndex;
+                const guideDate = chartInstance._activeInvestmentStockDetailsMarkerType === 'ledger'
+                    ? latestPostingDay : guideIndex === livePointIndex && livePointDateKey
+                        ? livePointDateKey : labels[guideIndex];
+                const dateParts = parseRawDate(guideDate);
                 const rect = canvas.getBoundingClientRect();
                 const stage = canvas.parentElement;
                 window.WORTHWARD_CHART_AXIS.updateHoverDateLabel(hoverDateLabel, {
@@ -1491,22 +1520,10 @@ export function createInvestmentStockDetailsUtils({
                 return;
             }
             const pointIndex = tooltip.dataPoints?.[0]?.dataIndex ?? -1;
-            syncChipSnapshot(pointIndex);
-            const rawDate = labels[pointIndex];
-            const parsedDate = parseRawDate(rawDate);
-            const isLiveEndpoint = pointIndex === historicalPointCount;
-            const snapshot = getStockSnapshot(pointIndex) || {};
-            const buySellLedgerNos = !isLiveEndpoint && Array.isArray(snapshot.buySellLedgerNos)
-                ? snapshot.buySellLedgerNos : [];
-            const shares = parseInvestmentOptionalNumber(snapshot?.shares);
-            const closePrice = parseInvestmentOptionalNumber(closeValues[pointIndex]);
-            const marketValue = Number.isFinite(shares) && Number.isFinite(closePrice) ? shares * closePrice : null;
-            const buyQuantity = isLiveEndpoint ? 0 : Number(snapshot?.buyQuantity);
-            const sellQuantity = isLiveEndpoint ? 0 : Number(snapshot?.sellQuantity);
-            const hoverLedgerDate = normalizeLedgerDate(rawDate);
+            const markerType = String(chart?._activeInvestmentStockDetailsMarkerType || '');
+            const contentKey = [pointIndex, markerType, labels[pointIndex], closeValues[pointIndex], livePointDateKey].join(':');
             const tooltipPresentation = [
-                pointIndex,
-                String(chart?._activeInvestmentStockDetailsMarkerType || ''),
+                contentKey,
                 Math.round(Number(tooltip.caretX) || 0),
                 Math.round(Number(tooltip.caretY) || 0),
             ].join(':');
@@ -1517,6 +1534,22 @@ export function createInvestmentStockDetailsUtils({
                 return;
             }
             activeStockDetailsTooltipPresentation = tooltipPresentation;
+            const ledgerOnly = markerType === 'ledger' && hasLedgerTail();
+            syncChipSnapshot(pointIndex, ledgerOnly);
+            const rawDate = ledgerOnly ? latestPostingDay : labels[pointIndex];
+            const parsedDate = parseRawDate(rawDate);
+            const isEndpoint = ledgerOnly || pointIndex === historicalPointCount;
+            const snapshot = getStockSnapshot(pointIndex, ledgerOnly) || {};
+            const buySellLedgerNos = !isEndpoint && Array.isArray(snapshot.buySellLedgerNos)
+                ? snapshot.buySellLedgerNos : [];
+            const shares = parseInvestmentOptionalNumber(snapshot?.shares);
+            const closePrice = ledgerOnly ? null : parseInvestmentOptionalNumber(closeValues[pointIndex]);
+            const marketValue = Number.isFinite(shares) && Number.isFinite(closePrice) ? shares * closePrice : null;
+            const buyQuantity = isEndpoint ? 0 : Number(snapshot?.buyQuantity);
+            const sellQuantity = isEndpoint ? 0 : Number(snapshot?.sellQuantity);
+            const quoteDate = normalizeLedgerDate(rawDate);
+            const hoverLedgerDate = !ledgerOnly && pointIndex === livePointIndex && livePointDateKey
+                ? livePointDateKey : quoteDate;
             setActiveStockDetailsHoverPointRecord(investmentPointByDate.get(hoverLedgerDate) || null);
             syncInvestmentStockDetailsDonutFromInteraction();
             if (hoverLedgerDate !== activeStockDetailsHoverDate) {
@@ -1542,9 +1575,9 @@ export function createInvestmentStockDetailsUtils({
             const listEl = tooltipEl.querySelector('.chart-tooltip-list');
             dateEl.textContent = parsedDate ? formatTooltipDate(parsedDate) : (tooltip.title?.[0] || '');
             const averagePrice = parseInvestmentOptionalNumber(snapshot?.averagePrice);
-            const realizedPnl = resolveHistoricalRealizedPnl(
-                hoverLedgerDate,
-                pointIndex === labels.length - 1,
+            const isLatest = ledgerOnly || (pointIndex === labels.length - 1 && !hasLedgerTail());
+            const {realizedPnl, netDividends, tradingPnl, otherRealized} = incomeAt(
+                hoverLedgerDate, resolveHistoricalRealizedPnl(hoverLedgerDate, isLatest),
             );
             const unrealizedPnl = resolveHistoricalUnrealizedPnl({...snapshot, close: closePrice}, hoverLedgerDate);
             const buildPnlRow = (label, value, {flat = false} = {}) => {
@@ -1560,39 +1593,23 @@ export function createInvestmentStockDetailsUtils({
                 };
             };
             const tooltipRows = [
-                {
-                    label: 'Position',
-                    value: formatShareCount(shares),
-                    color: resolvedTheme.accentPrimary,
-                },
-                {
-                    label: 'Market value',
-                    value: Number.isFinite(marketValue) ? formatMoney(marketValue) : '--',
-                    color: resolvedTheme.accentSecondary,
-                },
-                {
-                    label: getInvestmentStockDetailsAveragePriceLabel(),
-                    value: Number.isFinite(averagePrice) ? formatMoney(averagePrice) : '--',
-                    color: resolvedTheme.muted,
-                },
-                buildPnlRow('Unrealized P&L', unrealizedPnl, {
-                    flat: shares !== null && Math.abs(shares) <= 1e-9,
-                }),
+                {label: 'Position', value: formatShareCount(shares), color: resolvedTheme.accentPrimary},
+                {label: 'Market value', value: Number.isFinite(marketValue) ? formatMoney(marketValue) : '--', color: resolvedTheme.accentSecondary},
+                {label: getInvestmentStockDetailsAveragePriceLabel(), value: Number.isFinite(averagePrice) ? formatMoney(averagePrice) : '--', color: resolvedTheme.muted},
+                buildPnlRow('Unrealized P&L', unrealizedPnl, {flat: shares !== null && Math.abs(shares) <= 1e-9}),
                 buildPnlRow('Realized P&L', realizedPnl),
+                buildPnlRow('Net dividends', netDividends),
+                buildPnlRow('Trading P&L', tradingPnl),
             ];
+            if (otherRealized !== 0) tooltipRows.push(buildPnlRow('Other realized', otherRealized));
+            if (quoteDate !== hoverLedgerDate) {
+                tooltipRows.push({label: 'P&L date', value: formatTooltipDate(parseRawDate(hoverLedgerDate)), color: resolvedTheme.muted});
+            }
             if (Number.isFinite(buyQuantity) && buyQuantity > 0) {
-                tooltipRows.push({
-                    label: 'Buy shares',
-                    value: formatShareCount(buyQuantity),
-                    color: resolvedTheme.accentPositive,
-                });
+                tooltipRows.push({label: 'Buy shares', value: formatShareCount(buyQuantity), color: resolvedTheme.accentPositive});
             }
             if (Number.isFinite(sellQuantity) && sellQuantity > 0) {
-                tooltipRows.push({
-                    label: 'Sell shares',
-                    value: formatShareCount(sellQuantity),
-                    color: resolvedTheme.accentSecondary,
-                });
+                tooltipRows.push({label: 'Sell shares', value: formatShareCount(sellQuantity), color: resolvedTheme.accentSecondary});
             }
             renderInvestmentChartTooltipRows(listEl, tooltipRows);
             const canvasRect = chart.canvas.getBoundingClientRect();
@@ -1759,6 +1776,7 @@ export function createInvestmentStockDetailsUtils({
             chartInstance.update('none');
             chipChart?.redraw();
         };
+        let hoverPointer = null;
         canvas._syncInvestmentStockDetailsRealtimePulse = () => {
             const yScale = chartInstance.options?.scales?.y;
             if (!yScale) return;
@@ -1772,7 +1790,11 @@ export function createInvestmentStockDetailsUtils({
             yScale.min = nextYScale.min;
             yScale.max = nextYScale.max;
             chartInstance.update('none');
-            syncChipSnapshot(wasTrackingLatest ? labels.length - 1 : activeChipIndex);
+            if (hoverPointer) {
+                syncStockDetailsHoverState(chartInstance, resolveNearestHoverState(chartInstance, hoverPointer), true);
+            } else {
+                syncChipSnapshot(wasTrackingLatest ? labels.length - 1 : activeChipIndex);
+            }
         };
         const readyScheduler = window.WorthwardMotion?.scheduler;
         if (readyScheduler?.frame) {
@@ -1786,63 +1808,17 @@ export function createInvestmentStockDetailsUtils({
         } else {
             window.requestAnimationFrame(() => window.requestAnimationFrame(notifyChartReady));
         }
-        const TRADE_MARKER_SNAP_HORIZONTAL_BARS = 3;
-        const TRADE_MARKER_SNAP_HORIZONTAL_PX = 20;
-        const TRADE_MARKER_SNAP_VERTICAL_PX = 20;
-        const resolveNearestHoverState = (chart, event) => {
-            const chartArea = chart?.chartArea;
-            if (!chartArea || !labels.length) return null;
-            const canvasRect = chart.canvas.getBoundingClientRect();
-            const relativeX = (event.clientX - canvasRect.left) * chart.width / canvasRect.width;
-            const relativeY = (event.clientY - canvasRect.top) * chart.height / canvasRect.height;
-            if (!Number.isFinite(relativeX) || !Number.isFinite(relativeY)
-                || relativeX < chartArea.left || relativeX > chartArea.right
-                || relativeY < chartArea.top || relativeY > chartArea.bottom) return null;
-            const points = chart.getDatasetMeta(0)?.data || [];
-            const intersection = window.WORTHWARD_BACKTEST_PROBABILITY_GRID
-                ?.intersectPolylineAtX(points, relativeX);
-            if (!intersection) return null;
-            const nearestIndex = intersection.index;
-            const guideX = intersection.x;
-            const guideY = intersection.y;
-            const markerCandidates = [...tradeMarkerPoints.buy, ...tradeMarkerPoints.sell];
-            let snappedMarker = null;
-            let snappedMarkerDistance = Number.POSITIVE_INFINITY;
-            markerCandidates.forEach((marker) => {
-                if (!marker || !Number.isInteger(marker.index) || !Number.isFinite(marker.y)) return;
-                if (Math.abs(marker.index - nearestIndex) > TRADE_MARKER_SNAP_HORIZONTAL_BARS) return;
-                const markerPosition = resolveTradeMarkerPixelPosition(chart, marker);
-                const markerX = Number(markerPosition?.x);
-                const markerY = Number(markerPosition?.y);
-                if (!Number.isFinite(markerX) || !Number.isFinite(markerY)) return;
-                if (Math.abs(markerY - relativeY) >= TRADE_MARKER_SNAP_VERTICAL_PX) return;
-                const markerDistance = Math.abs(markerX - relativeX);
-                if (markerDistance >= TRADE_MARKER_SNAP_HORIZONTAL_PX) return;
-                if (markerDistance < snappedMarkerDistance) {
-                    snappedMarkerDistance = markerDistance;
-                    snappedMarker = {
-                        ...marker,
-                        pixelX: markerX,
-                        pixelY: markerY,
-                    };
-                }
-            });
-            if (snappedMarker && Number.isInteger(snappedMarker.index)) {
-                return {
-                    index: snappedMarker.index,
-                    markerType: String(snappedMarker.type || ''),
-                    guideIndex: nearestIndex,
-                    guideX,
-                    guideY,
-                    markerPosition: {
-                        x: snappedMarker.pixelX,
-                        y: snappedMarker.pixelY,
-                    },
-                };
-            }
-            return { index: nearestIndex, guideIndex: nearestIndex, markerType: '', guideX, guideY };
-        };
-        const syncStockDetailsHoverState = (chart, hoverState) => {
+        const markerCandidates = [...tradeMarkerPoints.buy, ...tradeMarkerPoints.sell];
+        const resolveNearestHoverState = (chart, event) => resolveStockDetailsHover(chart, event, {
+            canvasRect: canvas.getBoundingClientRect(),
+            pointCount: labels.length,
+            hasLedgerTail: hasLedgerTail(),
+            livePointIndex,
+            intersectPolylineAtX: window.WORTHWARD_BACKTEST_PROBABILITY_GRID?.intersectPolylineAtX,
+            markerCandidates,
+            resolveTradeMarkerPixelPosition,
+        });
+        const syncStockDetailsHoverState = (chart, hoverState, refresh = false) => {
             const index = hoverState && Number.isInteger(hoverState.index) ? hoverState.index : null;
             chart._activeInvestmentStockDetailsGuideIndex = hoverState?.guideIndex ?? null;
             const guideX = hoverState?.guideX;
@@ -1850,6 +1826,7 @@ export function createInvestmentStockDetailsUtils({
             chart._activeInvestmentStockDetailsGuideX = Number.isFinite(guideX) ? guideX : null;
             chart._activeInvestmentStockDetailsGuideY = Number.isFinite(guideY) ? guideY : null;
             if (!Number.isFinite(guideY)) chart._activeInvestmentStockDetailsGuideBounds = null;
+            const wasLedgerOnly = chart._activeInvestmentStockDetailsMarkerType === 'ledger';
             chart._activeInvestmentStockDetailsMarkerType = index === null
                 ? ''
                 : String(hoverState?.markerType || '');
@@ -1871,6 +1848,10 @@ export function createInvestmentStockDetailsUtils({
                             y: markerY || Number(point?.y) || fallbackY,
                         },
                     );
+                    // Chart.js can reuse the same index across the close and the ledger-only margin.
+                    if (refresh || wasLedgerOnly !== (hoverState?.markerType === 'ledger')) {
+                        externalTooltipHandler({chart, tooltip: chart.tooltip});
+                    }
                 }
             }
             chart.update('none');
@@ -1889,6 +1870,7 @@ export function createInvestmentStockDetailsUtils({
                 const pointer = pendingPointer;
                 pendingPointer = null;
                 if (!pointer || chartCanvas._investmentStockDetailsChart !== chart) return;
+                hoverPointer = pointer;
                 const hoverState = resolveNearestHoverState(chart, pointer);
                 syncStockDetailsHoverState(chart, hoverState);
             };
@@ -1898,6 +1880,7 @@ export function createInvestmentStockDetailsUtils({
                 chartCanvas._hoverSyncRaf = window.requestAnimationFrame(commitHoverFrame);
             }, { signal });
             chartCanvas.addEventListener('mouseleave', () => {
+                hoverPointer = null;
                 pendingPointer = null;
                 if (Number.isInteger(chartCanvas._hoverSyncRaf) && chartCanvas._hoverSyncRaf > 0) {
                     window.cancelAnimationFrame(chartCanvas._hoverSyncRaf);

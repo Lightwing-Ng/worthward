@@ -1,4 +1,4 @@
-/* Code version: v1.0.0 */
+/* Code version: v1.1.0 */
 /** Pure Stock-details range, session, and realized-P&L timeline helpers. */
 
 export function getInvestmentStockDetailsAveragePriceLabel() {
@@ -170,6 +170,73 @@ export function resolveInvestmentStockDetailsCumulativeRealizedPnl(
         (total, entry) => entry?.date <= normalizedTargetDate ? total + Number(entry.value || 0) : total,
         0,
     );
+}
+
+// A broker baseline can combine trading results and income on the last
+// disposal date. Restore the cash postings to their own dates before splitting
+// realized P&L. Never replay sales with a second lot selection for the tooltip.
+export function createInvestmentStockDetailsIncomeLookup({
+    detailRows, accounts, baseCurrency, normalizeLedgerDate, getNormalizedTransactionType,
+    classifyInvestmentRealizedCashFlow, getTransactionLotScope, getTransactionAmount,
+}) {
+    const events = new Map();
+    const eventOn = (date) => {
+        if (!events.has(date)) events.set(date, {dividends: 0, other: 0, correction: 0});
+        return events.get(date);
+    };
+    for (const row of detailRows) {
+        const type = getNormalizedTransactionType(row);
+        if (!['dividend', 'payment_in_lieu', 'foreign_tax_withholding', 'adjustment'].includes(type)
+            || row.source?.excluded_from_broker_pnl === true) continue;
+        // An undated payment cannot be attributed to the first chart point.
+        const date = normalizeLedgerDate(row.date) || '';
+        const scope = getTransactionLotScope(row);
+        const account = accounts.find((item) => (
+            item.broker === scope.broker && item.accountToken === scope.accountToken
+            && item.currency === scope.currency && item.securityId === scope.securityId
+            && item.institution === scope.institution && item.accountType === scope.accountType
+        ));
+        const rate = scope.currency === baseCurrency ? 1 : account?.realizedPnlBaseRate;
+        const amount = getTransactionAmount(row);
+        const value = date && Number.isFinite(amount) && Number.isFinite(rate) && rate > 0
+            ? amount * rate : NaN;
+        const event = eventOn(date);
+        if (classifyInvestmentRealizedCashFlow(row) === 'dividend') event.dividends += value;
+        else event.other += value;
+
+        const reconciliation = account?.reconciliation;
+        const baseline = reconciliation?.baselineDate;
+        const asOf = reconciliation?.asOf?.performanceSnapshot;
+        if (account?.source?.startsWith('broker_performance_snapshot')
+            && baseline && date && date <= asOf && date !== baseline) {
+            eventOn(baseline).correction -= value;
+            event.correction += value;
+        }
+    }
+
+    const totals = {dividends: 0, other: 0, correction: 0};
+    const history = Array.from(events.keys()).sort().map((date) => {
+        const event = events.get(date);
+        totals.dividends += event.dividends;
+        totals.other += event.other;
+        totals.correction += event.correction;
+        return {date, ...totals};
+    });
+    const known = (value) => {
+        if (!Number.isFinite(value)) return null;
+        return Math.abs(value) < 1e-9 ? 0 : value;
+    };
+    return (date, realized) => {
+        const entry = history.findLast((item) => item.date <= date);
+        const {dividends = 0, other = 0, correction = 0} = entry || {};
+        const realizedPnl = Number.isFinite(realized) ? known(realized + correction) : null;
+        return {
+            realizedPnl,
+            netDividends: known(dividends),
+            tradingPnl: realizedPnl === null ? null : known(realizedPnl - dividends - other),
+            otherRealized: known(other),
+        };
+    };
 }
 
 export function getInvestmentTradeSessionType(value, parseDateParts) {

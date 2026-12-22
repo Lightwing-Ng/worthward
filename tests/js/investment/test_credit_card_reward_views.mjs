@@ -1,4 +1,4 @@
-/* Code version: v1.1.2
+/* Code version: v1.1.3
  * RewardCash refreshes preserve dated P&L and investment asset evidence.
  */
 import assert from 'node:assert/strict';
@@ -84,8 +84,8 @@ function makeRuntime(summaries, rewards = {}) {
         getTodayLedgerDate: () => '2026-01-02',
         getInvestmentInterestAccrualOnDate: () => 0,
         getCashEquivalentTickerSet: () => new Set(),
-        hasInvestmentHoldingLiveBadgeSession: () => false,
-        shouldShowInvestmentHoldingLiveBadge: () => false,
+        getInvestmentSummaryDailyBadge: () => ({eligible: false}),
+        getInvestmentHoldingDailyBadge: () => ({eligible: false}),
         formatHoldingsMoney: money, formatSignedHoldingsMoney: money,
         formatHoldingsPercent: money, formatHoldingsPosition: String,
         formatInvestmentCurrentCash: money,
