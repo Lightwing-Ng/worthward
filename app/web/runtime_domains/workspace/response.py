@@ -1,6 +1,6 @@
 """Render the final workspace template from an evaluated workspace context.
 
-Code version: v0.4.0
+Code version: v0.4.1
 """
 
 from __future__ import annotations
@@ -28,6 +28,10 @@ def render_workspace_response(
                 "labels": ctx.PERIOD_LABELS,
                 "daySpans": ctx.PERIOD_DAY_SPANS,
                 "monthSpans": ctx.PERIOD_MONTH_SPANS,
+                "renderedRange": {
+                    "start": values["exact_start_value"],
+                    "end": values["exact_end_value"],
+                },
             },
             series=values["series"],
             profiles_json=[

@@ -1,6 +1,6 @@
 """Build the foundation web-runtime context.
 
-Code version: v0.7.0
+Code version: v0.7.1
 - Changed: Parse ISO ledger dates directly and fingerprint eligible price and FX stores.
 """
 
@@ -338,10 +338,11 @@ def build_foundation_context(context: dict[str, object]) -> dict[str, object]:
         )
         return pd.DataFrame({"Date": pd.to_datetime(dates)})
 
-    def format_compare_intraday_market_local_display_range(
+    def format_compare_intraday_market_local_range(
         datasets: list[pd.DataFrame],
         tickers: list[str],
-    ) -> str:
+    ) -> tuple[str, dict[str, str]]:
+        """Keep the summary and the Exact inputs on the same exchange dates."""
         local_dates: list[pd.Timestamp] = []
         for index, dataset in enumerate(datasets):
             ticker = tickers[index] if index < len(tickers) else ""
@@ -352,8 +353,12 @@ def build_foundation_context(context: dict[str, object]) -> dict[str, object]:
                 pd.to_datetime(frame["Date"], errors="coerce").dropna().tolist()
             )
         if not local_dates:
-            return ""
-        return f"{format_display_date(min(local_dates))} - {format_display_date(max(local_dates))}"
+            return "", {}
+        start, end = min(local_dates), max(local_dates)
+        return f"{format_display_date(start)} - {format_display_date(end)}", {
+            "start": start.date().isoformat(),
+            "end": end.date().isoformat(),
+        }
 
     def build_one_day_intraday_date_constraint_payload(
         tickers: list[str],
@@ -1467,7 +1472,7 @@ def build_foundation_context(context: dict[str, object]) -> dict[str, object]:
         "ensure_investment_transactions_cache_dir": ensure_investment_transactions_cache_dir,
         "exclude_configured_money_market_tickers": exclude_configured_money_market_tickers,
         "fetch_request_compare_one_day_overnight_history": fetch_request_compare_one_day_overnight_history,
-        "format_compare_intraday_market_local_display_range": format_compare_intraday_market_local_display_range,
+        "format_compare_intraday_market_local_range": format_compare_intraday_market_local_range,
         "get_cash_equivalent_tickers": get_cash_equivalent_tickers,
         "get_investment_earliest_ticker_dates": get_investment_earliest_ticker_dates,
         "invalidate_investment_transactions_cache": invalidate_investment_transactions_cache,

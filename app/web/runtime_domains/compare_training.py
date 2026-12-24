@@ -1,6 +1,6 @@
 """Build the compare training web-runtime context.
 
-Code version: v0.5.0
+Code version: v0.5.1
 """
 
 from __future__ import annotations
@@ -46,7 +46,7 @@ def build_compare_training_context(context: dict[str, object]) -> dict[str, obje
 
     best_numeric_metric = context["best_numeric_metric"]
 
-    build_compare_series_payload = context["build_compare_series_payload"]
+    build_return_comparison = context["build_return_comparison"]
 
     current_one_day_compare_trading_date = context[
         "current_one_day_compare_trading_date"
@@ -80,8 +80,6 @@ def build_compare_training_context(context: dict[str, object]) -> dict[str, obje
         "build_supported_periods_for_history_store"
     ]
 
-    build_ttm_dividend_yield_map = context["build_ttm_dividend_yield_map"]
-
     date_constraint_payload_to_json = context["date_constraint_payload_to_json"]
 
     ensure_latest_daily_caches = context["ensure_latest_daily_caches"]
@@ -92,8 +90,8 @@ def build_compare_training_context(context: dict[str, object]) -> dict[str, obje
 
     fetch_longbridge_trade_stats = context["fetch_longbridge_trade_stats"]
 
-    format_compare_intraday_market_local_display_range = context[
-        "format_compare_intraday_market_local_display_range"
+    format_compare_intraday_market_local_range = context[
+        "format_compare_intraday_market_local_range"
     ]
 
     format_display_date = context["format_display_date"]
@@ -161,6 +159,8 @@ def build_compare_training_context(context: dict[str, object]) -> dict[str, obje
     parse_int_value = context["parse_int_value"]
 
     parse_requested_tickers = context["parse_requested_tickers"]
+
+    parse_workspace_return_flags = context["parse_workspace_return_flags"]
 
     pd = context["pd"]
 
@@ -254,24 +254,7 @@ def build_compare_training_context(context: dict[str, object]) -> dict[str, obje
             return jsonify(
                 date_constraint_payload_to_json(build_date_constraint_payload())
             )
-        price_only_flag = (
-            request.args.get("return", "").strip().lower() == "price"
-            or request.args.get(
-                "price_only", request.args.get("price_return_only", "0")
-            )
-            == "1"
-        )
-        include_dividends_flag = (
-            False
-            if price_only_flag
-            else (
-                request.args.get("return", "").strip().lower() == "dividends"
-                or request.args.get(
-                    "dividends", request.args.get("include_dividends", "0")
-                )
-                == "1"
-            )
-        )
+        price_only_flag, include_dividends_flag = parse_workspace_return_flags()
         if is_market_cap_comparison:
             price_only_flag = True
             include_dividends_flag = False
@@ -724,12 +707,16 @@ def build_compare_training_context(context: dict[str, object]) -> dict[str, obje
                     theme["accent_primary"],
                     theme["accent_secondary"],
                 )
-                series = [
-                    build_compare_series_payload(ticker, dataset, color=color)
-                    for ticker, dataset, color in zip(
-                        validated_tickers, aligned_datasets, colors
-                    )
-                ]
+                display_range, rendered_range = format_compare_intraday_market_local_range(
+                    aligned_datasets, validated_tickers
+                )
+                series, dividend_yield_map = build_return_comparison(
+                    validated_tickers,
+                    aligned_datasets,
+                    colors,
+                    end_date=aligned_datasets[0]["Date"].max(),
+                    dividend_mode=resolve_workspace_dividend_mode(*parse_workspace_return_flags()),
+                )
 
                 def last_valid_return(item: SeriesPayload) -> float | None:
                     valid_returns = [
@@ -746,9 +733,6 @@ def build_compare_training_context(context: dict[str, object]) -> dict[str, obje
                     max(valid_performance_returns)
                     if valid_performance_returns
                     else None
-                )
-                dividend_yield_map = build_ttm_dividend_yield_map(
-                    validated_tickers, common_end_date
                 )
                 best_dividend_yield = best_numeric_metric(
                     [dividend_yield_map.get(ticker) for ticker in validated_tickers]
@@ -782,10 +766,8 @@ def build_compare_training_context(context: dict[str, object]) -> dict[str, obje
                             "%Y-%m-%d"
                         ),
                         "liveSessionActive": live_session_active,
-                        "displayRange": format_compare_intraday_market_local_display_range(
-                            aligned_datasets,
-                            validated_tickers,
-                        ),
+                        "displayRange": display_range,
+                        "renderedRange": rendered_range,
                         "sources": {
                             ticker: source
                             for ticker, source in zip(validated_tickers, live_sources)
@@ -901,12 +883,13 @@ def build_compare_training_context(context: dict[str, object]) -> dict[str, obje
                         mapped_live_datasets
                     )
                 )
-            series = [
-                build_compare_series_payload(ticker, dataset, color=color)
-                for ticker, dataset, color in zip(
-                    validated_tickers, mapped_live_datasets, colors
-                )
-            ]
+            series, dividend_yield_map = build_return_comparison(
+                validated_tickers,
+                mapped_live_datasets,
+                colors,
+                end_date=live_trading_date,
+                dividend_mode="price",
+            )
 
             def last_valid_return(item: SeriesPayload) -> float | None:
                 valid_returns = [
@@ -921,9 +904,6 @@ def build_compare_training_context(context: dict[str, object]) -> dict[str, obje
             ]
             best_return = (
                 max(valid_performance_returns) if valid_performance_returns else None
-            )
-            dividend_yield_map = build_ttm_dividend_yield_map(
-                validated_tickers, live_trading_date
             )
             best_dividend_yield = best_numeric_metric(
                 [dividend_yield_map.get(ticker) for ticker in validated_tickers]

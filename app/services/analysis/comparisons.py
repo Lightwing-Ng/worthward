@@ -1,7 +1,7 @@
 """
 Comparison and return-series logic.
 
-Code version: v0.16.0
+Code version: v0.17.0
 """
 
 from __future__ import annotations
@@ -927,12 +927,55 @@ def slice_intraday_datasets_for_compare_period(
     return _align_intraday_datasets_on_union_dates(sliced_datasets)
 
 
+def _comparison_positions(
+        ticker: str,
+        dataset: pd.DataFrame,
+        daily_history: pd.DataFrame,
+        dividend_mode: str,
+        baseline_index: object,
+        intraday: bool,
+) -> tuple[pd.Series, pd.Series]:
+    """Return shares and cash per initial share for each visible observation."""
+    shares = pd.Series(1.0, index=dataset.index)
+    cash = pd.Series(0.0, index=dataset.index)
+    if "Dividends" not in daily_history or not daily_history["Dividends"].gt(0).any():
+        return shares, cash
+
+    # Keep ex-dates that fall on another market's holiday, even if the shared
+    # chart skips that day. A purchase on the first visible ex-date earns nothing.
+    days = market_trading_dates_for_history(dataset, ticker) if intraday else dataset["Date"]
+    actions = daily_history.loc[
+        (daily_history["Date"] > days.loc[baseline_index])
+        & (daily_history["Date"] <= days.max())
+        & (daily_history["Dividends"] > 0),
+        ["Date", "Dividends", "Close"],
+    ].drop_duplicates("Date", keep="last").set_index("Date").sort_index()
+    if actions.empty:
+        return shares, cash
+
+    payments = actions["Dividends"]
+    if dividend_mode == "cash":
+        accumulated = payments.cumsum().reindex(days, method="ffill", fill_value=0.0)
+        return shares, accumulated.set_axis(dataset.index)
+
+    if not actions["Close"].gt(0).all():
+        raise ValueError(f"A positive ex-date close is required to reinvest distributions for {ticker}.")
+    # The dividend is a receivable during the ex-session. Only later sessions
+    # use shares purchased at that close, so no earlier bar sees a future price.
+    factors = (1.0 + payments / actions["Close"]).cumprod()
+    prior = factors.reindex(days - pd.Timedelta(days=1), method="ffill", fill_value=1.0)
+    shares = prior.set_axis(dataset.index)
+    return shares, shares * days.map(payments).fillna(0.0)
+
+
 def build_series_payload(
         ticker: str,
         dataset: pd.DataFrame,
         color: str | None = None,
         *,
         glow: bool = True,
+        daily_history: pd.DataFrame | None = None,
+        dividend_mode: str = "price",
 ) -> SeriesPayload:
     has_intraday_timestamps = dataset["Date"].map(
         lambda value: pd.Timestamp(value).hour != 0 or pd.Timestamp(value).minute != 0
@@ -945,7 +988,15 @@ def build_series_payload(
         raise ValueError(f"The selected range does not contain usable price data for {ticker}.")
     baseline_price = float(baseline_values.iloc[0])
     close_values = pd.to_numeric(dataset["Close"], errors="coerce")
-    normalized_returns = ((close_values / baseline_price) - 1.0) * 100.0
+    position_values = close_values
+    positions = None
+    if daily_history is not None and dividend_mode in {"cash", "reinvest"}:
+        positions = _comparison_positions(
+            ticker, dataset, daily_history, dividend_mode, baseline_values.index[0], has_intraday_timestamps,
+        )
+        shares, cash = positions
+        position_values = close_values * shares + cash
+    normalized_returns = ((position_values / baseline_price) - 1.0) * 100.0
     candlestick_returns = None
     candlestick_prices = None
     ohlcv = None
@@ -1017,13 +1068,12 @@ def build_series_payload(
                 candlestick_prices.append(price_candlestick)
                 continue
             volume = float(volume_value) if pd.notna(volume_value) else None
-            candlestick = {
-                "x": index,
-                "o": round(((float(open_value) / baseline_price) - 1.0) * 100.0, 4),
-                "h": round(((float(high_value) / baseline_price) - 1.0) * 100.0, 4),
-                "l": round(((float(low_value) / baseline_price) - 1.0) * 100.0, 4),
-                "c": round(((float(close_value) / baseline_price) - 1.0) * 100.0, 4),
-            }
+            share_count = float(positions[0].iloc[index]) if positions is not None else 1.0
+            cash_balance = float(positions[1].iloc[index]) if positions is not None else 0.0
+            candlestick = {"x": index}
+            for key, price in zip("ohlc", price_values, strict=True):
+                value = float(price) * share_count + cash_balance
+                candlestick[key] = round(((value / baseline_price) - 1.0) * 100.0, 4)
             price_candlestick = {
                 "x": index,
                 "o": round(float(open_value), 4),

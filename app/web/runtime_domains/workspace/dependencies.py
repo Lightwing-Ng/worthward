@@ -1,6 +1,6 @@
 """Explicit dependency contract for the workspace web-runtime namespace.
 
-Code version: v1.3.0
+Code version: v1.3.1
 """
 
 from __future__ import annotations
@@ -77,6 +77,7 @@ WORKSPACE_RUNTIME_DEPENDENCIES: tuple[str, ...] = (
     "build_portfolio_growth_multipliers",
     "build_portfolio_series_payload",
     "build_portfolio_series_payload_for_shares",
+    "build_return_comparison",
     "build_series_colors",
     "build_settings_url",
     "build_short_intraday_date_constraint_payload",
@@ -90,7 +91,6 @@ WORKSPACE_RUNTIME_DEPENDENCIES: tuple[str, ...] = (
     "build_supported_periods_from_dates",
     "build_trade_url",
     "build_translation_map",
-    "build_ttm_dividend_yield_map",
     "build_view_url",
     "canonical_compare_overnight_ticker",
     "canonicalize_money_market_ticker",
@@ -107,7 +107,7 @@ WORKSPACE_RUNTIME_DEPENDENCIES: tuple[str, ...] = (
     "extract_union_dates",
     "fetch_history",
     "fetch_quote_profile",
-    "format_compare_intraday_market_local_display_range",
+    "format_compare_intraday_market_local_range",
     "format_display_date",
     "format_period_label",
     "get_strategy_ticker_contract",
@@ -155,6 +155,7 @@ WORKSPACE_RUNTIME_DEPENDENCIES: tuple[str, ...] = (
     "parse_requested_shares",
     "parse_requested_tickers",
     "parse_requested_weights",
+    "parse_workspace_return_flags",
     "pd",
     "prepare_intraday_dataset_for_compare",
     "quote_profile_to_json",

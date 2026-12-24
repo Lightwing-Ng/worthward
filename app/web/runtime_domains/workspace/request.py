@@ -1,6 +1,6 @@
 """Build request-derived values for workspace rendering.
 
-Code version: v0.1.1
+Code version: v0.1.2
 """
 
 from __future__ import annotations
@@ -43,21 +43,7 @@ def build_workspace_request_context(
     view_max_tickers = c.max_tickers_for_view(current_view, comparison_metric)
     requested_tickers = c.parse_requested_tickers(current_view, comparison_metric)
     range_mode, period, exact_start, exact_end = c.parse_range_request_args()
-    price_only = c.request.args.get(
-        "return", ""
-    ).strip().lower() == "price" or c.parse_bool_flag(
-        "price_only",
-        "price_return_only",
-        default=bool(c.defaults.get("price_only", False)),
-    )
-    include_dividends = (
-        False
-        if price_only
-        else (
-            c.request.args.get("return", "").strip().lower() == "dividends"
-            or c.parse_bool_flag("dividends", "include_dividends")
-        )
-    )
+    price_only, include_dividends = c.parse_workspace_return_flags()
     stop_loss_enabled = c.parse_bool_flag(
         "stop_loss",
         default=bool(c.defaults.get("backtest_stop_loss", False)),

@@ -1,6 +1,6 @@
 """Shared ownership of repeated Settings and Backtest DOM structures.
 
-Code version: v1.0.1
+Code version: v1.0.2
 """
 
 from __future__ import annotations
@@ -29,6 +29,24 @@ TOKEN_TABLE_PARTIALS = (
 
 def _read(path: Path) -> str:
     return path.read_text(encoding="utf-8")
+
+
+def test_one_macro_owns_relative_and_exact_workspace_controls() -> None:
+    macros = _read(TEMPLATE_ROOT / "_macros.html")
+    assert macros.count("{% macro render_range_controls(") == 1
+    for token in ("labels.range_mode_period", "labels.range_mode_exact", 'id="period_panel"', 'id="exact_panel"'):
+        assert macros.count(token) == 1, token
+    for name in ("_compare_portfolio_sidebar.html", "_backtest_form.html", "_dca_form.html"):
+        assert _read(TEMPLATE_ROOT / name).count("{{ render_range_controls(") == 1, name
+    for template in TEMPLATE_ROOT.rglob("*.html"):
+        if template.name == "_macros.html":
+            continue
+        source = _read(template)
+        assert not re.search(
+            r'\b(?:range_period|range_exact|period_panel|exact_panel|range_mode_period|range_mode_exact)\b'
+            r"""|\bname\s*=\s*["']range["']""",
+            source,
+        ), template
 
 
 def test_one_macro_owns_the_settings_token_table_body() -> None:

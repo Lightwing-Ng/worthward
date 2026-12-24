@@ -1,6 +1,6 @@
 """Dependency-neutral ticker market identity helpers.
 
-Code version: v1.2.1
+Code version: v1.3.0
 """
 
 from __future__ import annotations
@@ -100,3 +100,16 @@ def infer_ticker_market(ticker: object) -> str:
 def market_timezone_for_ticker(ticker: object) -> str:
     """Return the canonical IANA timezone for a ticker's inferred market."""
     return MARKET_TIMEZONES[infer_ticker_market(ticker)]
+
+
+PRICE_QUOTE_CURRENCY_ATTR = "price_quote_currency"
+
+
+def normalize_quote_currency(value: object) -> str | None:
+    """Normalize provider codes without treating Yahoo's GBp as pounds."""
+    code = str(value or "").strip()
+    if code == "GBp":
+        return "GBX"
+    if len(code) == 3 and code.isascii() and code.isalpha():
+        return code.upper()
+    return None

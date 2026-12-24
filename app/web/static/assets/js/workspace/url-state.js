@@ -1,10 +1,10 @@
 /*
  * Canonical Workspace URL state parsing and serialization.
  *
- * Code version: v1.7.0
+ * Code version: v1.7.1
  */
 (() => {
-    const VERSION = "v1.7.0";
+    const VERSION = "v1.7.1";
     const DEFAULT_PERIOD = "1y";
     const PERIOD_VALUES = new Set([
         "1d",
@@ -188,7 +188,8 @@
         const explicit = normalizeLower(params.get("return"));
         if (explicit === "price" || explicit === "total") return explicit;
         if (parseFlag(params, "price_only", "price_return_only")) return "price";
-        return parseFlag(params, "dividends", "include_dividends") ? "dividends" : "total";
+        return explicit === "dividends" || parseFlag(params, "dividends", "include_dividends")
+            ? "dividends" : "total";
     };
 
     const parseWorkspaceUrlState = (input, {defaultPeriod = DEFAULT_PERIOD} = {}) => {

@@ -1,6 +1,6 @@
 """Build the workspace web-runtime context.
 
-Code version: v0.6.0
+Code version: v0.6.1
 """
 
 from __future__ import annotations
@@ -847,13 +847,15 @@ def build_workspace_context(context: dict[str, object]) -> dict[str, object]:
                         dividend_mode = c.resolve_workspace_dividend_mode(
                             price_only, include_dividends
                         )
+                        # Keep cash distributions separate until the chart baseline is known.
+                        history_mode = "price" if current_view == "tickers" else dividend_mode
                         for ticker in validated_tickers:
                             try:
                                 datasets.append(
                                     c.fetch_history(
                                         ticker,
                                         include_dividends,
-                                        dividend_mode=dividend_mode,
+                                        dividend_mode=history_mode,
                                     )
                                 )
                             except ValueError as fetch_exc:
@@ -866,7 +868,7 @@ def build_workspace_context(context: dict[str, object]) -> dict[str, object]:
                                         dataset = handle_fetch_history_failure(
                                             ticker,
                                             include_dividends,
-                                            dividend_mode=dividend_mode,
+                                            dividend_mode=history_mode,
                                         )
                                         datasets.append(dataset)
                                         failed_fetches.append(ticker)
@@ -919,7 +921,7 @@ def build_workspace_context(context: dict[str, object]) -> dict[str, object]:
                                         replacement_dataset = c.fetch_history(
                                             candidate,
                                             include_dividends,
-                                            dividend_mode=dividend_mode,
+                                            dividend_mode=history_mode,
                                         )
                                         replacement = candidate
                                     except (
@@ -1664,6 +1666,8 @@ def build_workspace_context(context: dict[str, object]) -> dict[str, object]:
                             c.COMPARE_PERIODS_1D
                         )
 
+                        common_start = aligned_datasets[0]["Date"].min()
+                        common_end = aligned_datasets[0]["Date"].max()
                         colors = c.build_series_colors(
                             len(validated_tickers),
                             c.theme["accent_primary"],
@@ -1743,6 +1747,15 @@ def build_workspace_context(context: dict[str, object]) -> dict[str, object]:
                                     colors,
                                 )
                             ]
+                        elif current_view == "tickers":
+                            series, dividend_yield_map = c.build_return_comparison(
+                                validated_tickers,
+                                aligned_datasets,
+                                colors,
+                                end_date=common_end,
+                                dividend_mode="price" if period == "1d" else dividend_mode,
+                                daily_datasets=datasets,
+                            )
                         else:
                             if is_market_cap_comparison:
                                 series = [
@@ -1774,8 +1787,6 @@ def build_workspace_context(context: dict[str, object]) -> dict[str, object]:
                                     )
                                 ]
 
-                        common_start = aligned_datasets[0]["Date"].min()
-                        common_end = aligned_datasets[0]["Date"].max()
                         if (
                             current_view in {"tickers", "market-caps", "prices"}
                             and period == "1d"
@@ -1788,13 +1799,14 @@ def build_workspace_context(context: dict[str, object]) -> dict[str, object]:
                             (is_intraday_compare_period and period in {"3d", "1w"})
                             or is_exact_short_intraday_compare
                         ):
-                            display_range = (
-                                c.format_compare_intraday_market_local_display_range(
-                                    aligned_datasets,
-                                    validated_tickers,
-                                )
-                                or f"{c.format_display_date(common_start)} - {c.format_display_date(common_end)}"
+                            display_range, rendered_range = c.format_compare_intraday_market_local_range(
+                                aligned_datasets, validated_tickers
                             )
+                            if rendered_range and range_mode != "exact":
+                                exact_start_value = rendered_range["start"]
+                                exact_end_value = rendered_range["end"]
+                            if not display_range:
+                                display_range = f"{c.format_display_date(common_start)} - {c.format_display_date(common_end)}"
                         else:
                             display_range = f"{c.format_display_date(common_start)} - {c.format_display_date(common_end)}"
                         if current_view == "tickers":
@@ -1816,9 +1828,6 @@ def build_workspace_context(context: dict[str, object]) -> dict[str, object]:
                                     else None
                                 )
                             best_return = c.best_numeric_metric(ending_returns)
-                            dividend_yield_map = c.build_ttm_dividend_yield_map(
-                                validated_tickers, common_end
-                            )
                             best_dividend_yield = c.best_numeric_metric(
                                 [
                                     dividend_yield_map.get(ticker)
