@@ -1,4 +1,4 @@
-/* Code version: v1.0.8 */
+/* Code version: v1.0.9 */
 import {
     expect,
     test,
@@ -803,6 +803,7 @@ test('filters stock-details rows by currency, one day, or one calendar month whi
     await currencyHeader.getByRole('button', {name: 'Currency filter: All'}).click();
     const currencyOptions = page.locator('[data-investment-currency-filter-dropdown] [data-investment-currency-filter-option]');
     await expect(currencyOptions).toHaveText(['All', 'CNH', 'HKD', 'USD']);
+    await expect(page.getByRole('listbox', {name: 'Currency filter'})).toBeInViewport({ratio: 1});
     await page.getByRole('option', {name: 'HKD'}).click();
     await expect(detailRows).toHaveCount(2);
     await expect(detailRows.locator('td:nth-child(6)')).toHaveText(['HKD', 'HKD']);

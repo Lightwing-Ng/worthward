@@ -1,7 +1,8 @@
 /**
  * Binding controls, pagination, and transaction selection.
  *
- * Code version: v1.0.0
+ * Code version: v1.0.1
+ * - Fixed: Keep currency choices reachable near the lower and right viewport edges.
  * - Added: Extracted from the Investment workspace composition root.
  */
 
@@ -1149,16 +1150,32 @@ function openInvestmentCurrencyFilterDropdown(field) {
                     </button>`;
         }).join('');
         const rect = trigger.getBoundingClientRect();
+        const viewport = window.visualViewport;
+        const edge = 12;
+        const gap = 4;
+        const left = (viewport?.offsetLeft || 0) + edge;
+        const top = (viewport?.offsetTop || 0) + edge;
+        const width = (viewport?.width || window.innerWidth) - 2 * edge;
+        const height = (viewport?.height || window.innerHeight) - 2 * edge;
+        const menuWidth = Math.min(width, Math.max(120, Math.ceil(rect.width)));
         dropdown.dataset.filterOwner = field.dataset.filterId || '';
         document.body.appendChild(dropdown);
         Object.assign(dropdown.style, {
             position: 'fixed',
-            left: `${Math.round(rect.left)}px`,
-            top: `${Math.round(rect.bottom + 4)}px`,
-            width: `${Math.max(120, Math.round(rect.width))}px`,
+            left: `${Math.round(Math.max(left, Math.min(rect.left, left + width - menuWidth)))}px`,
+            right: 'auto',
+            width: `${menuWidth}px`,
             zIndex: '10002',
         });
         dropdown.hidden = false;
+        // Measure after portaling so the shared height cap and option wrapping apply.
+        const below = top + height - rect.bottom - gap;
+        const above = rect.top - gap - top;
+        const opensAbove = dropdown.offsetHeight > below && above > below;
+        const available = Math.max(0, Math.floor(opensAbove ? above : below));
+        dropdown.style.maxHeight = `min(var(--shared-select-dropdown-max-height), ${available}px)`;
+        const menuTop = opensAbove ? rect.top - gap - dropdown.offsetHeight : rect.bottom + gap;
+        dropdown.style.top = `${Math.round(menuTop)}px`;
         trigger.setAttribute('aria-expanded', 'true');
         field.classList.add('is-open');
         dropdown.querySelectorAll('[data-investment-currency-filter-option]').forEach((option) => {

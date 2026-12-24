@@ -31,6 +31,8 @@ the same fixed-header marker, including during Settings navigation. Mobile
 parameter cards remove the header inset. Open Settings selectors keep the
 panel material on a separate layer so text in neighboring fields blurs.
 The Stock details time filter uses the standard popover material.
+The Currency menu opens above a low header when it cannot fit below.
+A long currency list scrolls within the available viewport space.
 
 ## Static audit remediation
 
@@ -1524,7 +1526,7 @@ those daily signals on real minute bars; this is not minute-frequency model
 training. Adding technical indicators from local OHLCV would add derived
 features, not the missing external observations or independent accuracy proof.
 
-Documentation version: `v1.292.7`
+Documentation version: `v1.292.8`
 
 Price Field display-lattice expansion, 14 Sep 2026: every Price Field strategy
 now publishes one reusable 20-column by 24-row display lattice with 12 rows
