@@ -1,4 +1,4 @@
-/* Code version: v1.3.3
+/* Code version: v1.4.0
  * The inline Holdings share drawer follows its owning row.
  */
 import {expect, test} from '@playwright/test';
@@ -42,7 +42,7 @@ test('opens the Holdings summary independently of the single expanded ticker', a
     const scroll = panel.locator('.investment-holdings-table-scroll');
     const summary = panel.locator('table[data-table-header] .investment-holdings-summary-row');
     const summaryValue = summary.locator('[data-investment-live-field="summary_market_value"]');
-    const summaryDetails = scroll.locator('tr[data-investment-holdings-overview-row]');
+    const summaryDetails = panel.locator('table[data-table-header] > thead > tr[data-investment-holdings-overview-row]');
     const tickerDetails = scroll.locator('tr[data-investment-holding-detail]');
     const euv = tickerDetails.filter({has: page.locator('#stock_panel .investment-stock-details-price-chart-card')});
     const dramRow = scroll.locator('tr[data-investment-holdings-ticker="DRAM"]');
@@ -84,10 +84,13 @@ test('opens the Holdings summary independently of the single expanded ticker', a
     await expectExpandedChevron(summaryIndicator);
     await expect(summaryDetails.locator('#investment_equity_chart canvas')).toBeVisible();
     await expect(summaryDetails.locator('#investment_dummy_chart')).toBeVisible();
-    await expect(scroll.locator('tbody > tr').first()).toHaveAttribute('data-investment-holdings-overview-row');
+    await expect(scroll.locator('[data-investment-holdings-overview-row]')).toHaveCount(0);
+    await expect(summaryDetails.locator(':scope > td')).toHaveAttribute('colspan', '9');
+    await expect(summary).toHaveJSProperty('sectionRowIndex', 1);
+    await expect(summaryDetails).toHaveJSProperty('sectionRowIndex', 2);
     await expect(tickerDetails).toHaveCount(1);
     await expect(tickerDetails).toHaveAttribute('data-investment-holding-detail', 'EUV');
-    await expect.poll(() => scroll.evaluate((element) => {
+    await expect.poll(() => panel.evaluate((element) => {
         const pairs = [
             ['#investment_equity_chart', '#stock_panel .investment-stock-details-price-chart-card'],
             ['#investment_dummy_chart', '#stock_panel .investment-stock-details-side-card'],
@@ -128,6 +131,45 @@ test('opens the Holdings summary independently of the single expanded ticker', a
     await expect(dramCollapse).toBeVisible();
     await dramCollapse.press('Space');
     await expectDramCollapsed();
+});
+
+test('keeps both Holdings plots aligned while the narrow table scrolls horizontally', async ({page}) => {
+    await page.setViewportSize({width: 390, height: 1_000});
+    await page.emulateMedia({reducedMotion: 'reduce'});
+    await mockStockDetails(page);
+    await page.goto('/trade/investment?view=holdings&ticker=DRAM&range=3m&summary=expanded&summary-range=3m');
+    await setSidebarExpanded(page, false);
+    const panel = page.locator('#investment_holdings_panel');
+    const scroll = panel.locator('.investment-holdings-table-scroll');
+    const assertAligned = () => expect.poll(() => panel.evaluate((element) => {
+        const canvases = [
+            element.querySelector('#investment_equity_chart canvas'),
+            element.querySelector('#stock_panel .investment-stock-details-price-chart-canvas'),
+        ];
+        const plots = canvases.map((canvas) => {
+            const chart = canvas && window.Chart?.getChart(canvas);
+            if (!chart?.chartArea || !chart.scales.y) return null;
+            const bounds = canvas.getBoundingClientRect();
+            const ratio = bounds.width / chart.width;
+            return [chart.chartArea.left, chart.chartArea.right, chart.scales.y.right]
+                .map((position) => bounds.left + position * ratio);
+        });
+        if (plots.some((plot) => !plot)) return Infinity;
+        return Math.max(...plots[0].map((value, index) => Math.abs(value - plots[1][index])));
+    })).toBeLessThanOrEqual(0.5);
+    await assertAligned();
+    const summary = panel.locator('[data-investment-holdings-overview-row]');
+    await expect(summary.locator('#investment_equity_chart canvas')).toBeVisible();
+    const initialLeft = await summary.locator('.investment-holdings-overview-content').evaluate(
+        (element) => element.getBoundingClientRect().left,
+    );
+    await scroll.evaluate((element) => { element.scrollLeft = element.scrollWidth - element.clientWidth; });
+    await expect.poll(() => scroll.evaluate((element) => element.scrollLeft)).toBeGreaterThan(100);
+    await expect.poll(() => summary.locator('.investment-holdings-overview-content').evaluate(
+        (element) => element.getBoundingClientRect().left,
+    )).toBeCloseTo(initialLeft, 0);
+    await assertAligned();
+    await expect.poll(() => scroll.evaluate((element) => element.clientHeight)).toBeGreaterThan(220);
 });
 
 for (const width of [390, 806, 1_024]) {
@@ -257,7 +299,7 @@ test('keeps Holdings height animations continuous when clicks reverse them mid-f
             const widths = () => Array.from(panel.querySelectorAll('table[data-table-header] thead th'))
                 .concat(Array.from(panel.querySelector(tickerToggle).closest('tr').cells))
                 .map((cell) => cell.getBoundingClientRect().width);
-            const reveal = () => scroll.querySelector(`${detailRow} .investment-holding-detail-reveal`);
+            const reveal = () => panel.querySelector(`${detailRow} .investment-holding-detail-reveal`);
             const height = () => reveal()?.getBoundingClientRect().height ?? 0;
             const baselineWidths = widths();
             const rowBackgrounds = () => Array.from(
@@ -284,7 +326,7 @@ test('keeps Holdings height animations continuous when clicks reverse them mid-f
                         ))),
                         horizontalOverflow: scroll.scrollWidth - scroll.clientWidth,
                         rowBackgroundsStable: rowBackgrounds() === baselineBackgrounds,
-                        summaryCount: scroll.querySelectorAll(summaryRow).length,
+                        summaryCount: panel.querySelectorAll(summaryRow).length,
                         tickerCount: scroll.querySelectorAll('[data-investment-holding-detail]').length,
                     };
                 });

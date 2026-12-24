@@ -1,4 +1,4 @@
-/* Tests for the canonical Investment URL state contract. Code version: v1.4.0 */
+/* Tests for the canonical Investment URL state contract. Code version: v1.5.0 */
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -149,15 +149,19 @@ test('migrates legacy Overview range links to the expanded Holdings summary', ()
     assert.equal(parseInvestmentUrlState('/trade/investment?view=holdings').overviewExpanded, false);
 });
 
-test('restores independent ranges for simultaneous summary and ticker disclosures', () => {
+test('resolves conflicting paired ranges once and preserves Auto on reload', () => {
     const input = '/trade/investment?view=holdings&ticker=EUV&range=ytd&summary=expanded&summary-range=1m';
     const state = parseInvestmentUrlState(input);
     assert.equal(state.view, 'stock_details');
     assert.equal(state.ticker, 'EUV');
-    assert.equal(state.range, 'ytd');
+    assert.equal(state.range, '1m');
     assert.equal(state.overviewExpanded, true);
     assert.equal(state.overviewRange, '1m');
-    assert.equal(buildInvestmentUrl(input, state), input);
+    assert.equal(buildInvestmentUrl(input, state), input.replace('range=ytd', 'range=1m'));
+    const auto = '/trade/investment?view=holdings&ticker=EUV&range=auto&summary=expanded';
+    const paired = parseInvestmentUrlState(auto);
+    assert.equal(paired.overviewRange, 'auto');
+    assert.equal(buildInvestmentUrl(auto, paired), auto + '&summary-range=auto');
 });
 
 test('keeps range and the shared Metrics broker scope scoped to the active view', () => {

@@ -1,4 +1,4 @@
-/* Code version: v1.2.3 */
+/* Code version: v1.3.0 */
 import {
     expect,
     test,
@@ -633,7 +633,7 @@ test('keeps the shared Metrics broker scope local and restores it on return', as
     await expect(historyRows).toHaveCount(4);
 });
 
-test('keeps Holdings summary and Stock details ranges isolated and remembered', async ({page}) => {
+test('remembers the shared Holdings range across Metrics navigation and reloads', async ({page}) => {
     await mockInvestmentReadApis(page, {
         brokers: ['boc_hk', 'hsbc'],
         transactions: [
@@ -661,10 +661,11 @@ test('keeps Holdings summary and Stock details ranges isolated and remembered', 
 
     await page.locator('label[for="investment_view_holdings"]').click();
     await page.locator('#investment_holdings_panel [data-table-scroll] [data-investment-stock-link][data-investment-stock-ticker="AAPL"]').click();
-    await expect(page.locator('#investment_stock_details_range_max')).toBeChecked();
+    await expect(page.locator('#investment_stock_details_range_3m')).toBeChecked();
     await page.locator('label[for="investment_stock_details_range_1m"]').click();
     await expect(page.locator('#investment_stock_details_range_1m')).toBeChecked();
-    await expect(page).toHaveURL(/view=holdings.*ticker=AAPL&range=1m.*summary-range=3m/);
+    await expect(page.locator('#investment_equity_range_1m')).toBeChecked();
+    await expect(page).toHaveURL(/view=holdings.*ticker=AAPL&range=1m.*summary-range=1m/);
     const chartCanvas = page.locator('#stock_panel .investment-stock-details-price-chart-canvas');
     await expect.poll(() => chartCanvas.evaluate((canvas) => {
         const chart = window.Chart.getChart(canvas);
@@ -672,9 +673,9 @@ test('keeps Holdings summary and Stock details ranges isolated and remembered', 
     })).toEqual(['2026-06-10', '2026-07-10', 'line']);
 
     await page.reload();
-    await expect(page.locator('#investment_equity_range_3m')).toBeChecked();
+    await expect(page.locator('#investment_equity_range_1m')).toBeChecked();
     await expect(page.locator('#investment_stock_details_range_1m')).toBeChecked();
-    await expect(page).toHaveURL(/view=holdings.*ticker=AAPL&range=1m.*summary-range=3m/);
+    await expect(page).toHaveURL(/view=holdings.*ticker=AAPL&range=1m.*summary-range=1m/);
 
     await page.locator('label[for="investment_view_metrics"]').click();
     await expect(page).toHaveURL(/view=metrics/);

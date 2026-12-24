@@ -1,7 +1,7 @@
 /**
  * Stock-details state and transaction-history filters.
  *
- * Code version: v1.6.2
+ * Code version: v1.7.0
  * - Fixed: Refresh splitter constraints after releasing the temporary view height.
  * - Changed: The portfolio summary opens independently within Holdings.
  * - Changed: Stock details renders reconciled total-equity allocation percentages.
@@ -24,33 +24,12 @@ function bindInvestmentEquityRangeControls(chartPoints = []) {
         const rangeControl = runtime.getInvestmentEquityRangeControl();
         if (!rangeControl) return;
 
-        const checkedInput = rangeControl.querySelector(`input[value="${CSS.escape(runtime.normalizeInvestmentEquityRange(runtime.state.selectedInvestmentEquityRange))}"]`);
-        if (checkedInput instanceof HTMLInputElement) {
-            checkedInput.checked = true;
-        }
-        rangeControl.dataset.active = runtime.normalizeInvestmentEquityRange(runtime.state.selectedInvestmentEquityRange);
-
         const abortController = new AbortController();
         runtime.state.investmentEquityRangeControlAbortController = abortController;
-        const { signal } = abortController;
-        rangeControl.addEventListener('change', (event) => {
-            const nextInput = event.target;
-            if (!(nextInput instanceof HTMLInputElement) || nextInput.name !== 'investment_equity_range') return;
-            const nextRange = runtime.normalizeInvestmentEquityRange(nextInput.value);
-            runtime.state.selectedInvestmentEquityRange = nextRange;
-            runtime.rememberInvestmentPageState({ equityRange: nextRange });
-            syncInvestmentUrl({historyMode: 'replace'});
-            rangeControl.dataset.active = nextRange;
-            const nextIndex = Math.max(0, runtime.INVESTMENT_EQUITY_RANGE_OPTIONS.findIndex((option) => option.value === nextRange));
-            rangeControl.style.setProperty('--segmented-active-index', String(nextIndex));
-            // The pill moves now; the chart is redrawn once its first frame is on screen.
-            runtime.updateInvestmentEquityRangePill();
-            runtime.runAfterInvestmentPillFrame('equity-range', () => {
-                if (signal.aborted) return;
-                const nextChartPoints = runtime.getInvestmentEquityChartInputPoints(chartPoints);
-                runtime.updateInvestmentEquityChartDisplay(nextChartPoints);
-            });
-        }, { signal });
+        const {signal} = abortController;
+        runtime.bindHoldingsRange('equity', rangeControl, signal, () => {
+            runtime.updateInvestmentEquityChartDisplay(runtime.getInvestmentEquityChartInputPoints(chartPoints));
+        });
         window.addEventListener('resize', runtime.updateInvestmentEquityRangePill, { signal });
         if (window.ResizeObserver) {
             const resizeObserver = new ResizeObserver(() => {
@@ -401,6 +380,7 @@ function setInvestmentView(nextView, { syncHash = true } = {}) {
             panel.hidden = panel.dataset.investmentViewPanel !== visibleView;
         });
         runtime.state.activeInvestmentView = normalizedNextView;
+        runtime.reconcileHoldingsRanges();
         runtime.mountInvestmentHoldingsStockDetails();
         if (normalizedNextView === 'metrics') {
             runtime.ensureInvestmentMetricsBrokerScope();

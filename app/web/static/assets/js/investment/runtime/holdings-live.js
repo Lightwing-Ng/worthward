@@ -1,7 +1,7 @@
 /**
  * Holdings live values and Stock-details panel rendering.
  *
- * Code version: v1.10.1
+ * Code version: v1.11.0
  * - Changed: Show the source, timing, and status of US prices.
  * - Changed: Index each loaded close history once and accept a quote batch's valuation.
  * - Changed: Keep the pending settlement marker on Holdings cash during quote updates.
@@ -1518,6 +1518,7 @@ function selectInvestmentStockTicker(ticker, { focusView = false } = {}) {
         if (focusView) {
             runtime.setInvestmentView('stock_details', { syncHash: false });
         }
+        if (runtime.state.selectedInvestmentEquityRange === 'auto') runtime.reconcileHoldingsRanges();
         renderInvestmentStockDetailsPanel(window.WORTHWARD_INVESTMENT_DATA?.ticker_profiles || {});
         if (focusView || runtime.state.activeInvestmentView === 'stock_details') {
             runtime.syncInvestmentUrl({
@@ -1555,7 +1556,9 @@ function applyInvestmentUrlStateFromLocation({render = false} = {}) {
                 runtime.state.selectedInvestmentStockDetailsRange = runtime.normalizeInvestmentStockDetailsRange(urlState.range);
             }
             if (urlState.overviewRange) {
-                runtime.state.selectedInvestmentEquityRange = runtime.normalizeInvestmentEquityRange(urlState.overviewRange);
+                runtime.state.selectedInvestmentEquityRange = urlState.view === 'stock_details'
+                    ? runtime.state.selectedInvestmentStockDetailsRange
+                    : runtime.normalizeInvestmentEquityRange(urlState.overviewRange);
             }
             if (urlState.view !== 'metrics') {
                 runtime.setInvestmentHoldingsOverviewExpanded(urlState.overviewExpanded);
@@ -1592,6 +1595,7 @@ function applyInvestmentUrlStateFromLocation({render = false} = {}) {
             runtime.state.investmentStockDetailsDateFilter = urlState.dateFilter;
             runtime.state.investmentHistoryCurrentPage = urlState.page;
             runtime.setInvestmentView(urlState.view, {syncHash: false});
+            runtime.reconcileHoldingsRanges();
         } finally {
             runtime.state.investmentUrlStateApplying = false;
         }
