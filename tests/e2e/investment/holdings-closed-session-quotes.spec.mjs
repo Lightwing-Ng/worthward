@@ -1,4 +1,4 @@
-/* Holdings quote fallback and overnight rollover. Code version: v1.3.0 */
+/* Holdings quote fallback and overnight rollover. Code version: v1.3.1 */
 
 import {expect, test} from '@playwright/test';
 import {mockInvestmentReadApis} from '../critical_flows/support.mjs';
@@ -215,7 +215,10 @@ test('Holdings shows dated daily P&L for a quiet overnight holding and its mixed
         ...session, ticker, price, status, source: 'longbridge', market: 'US',
         timestamp: '2026-12-20 ' + time.slice(0, 5), observed_at: '2026-12-20T' + time + '-05:00',
     });
-    const fresh = [quote('QQQI', 101, '23:26:01'), quote('DRAM', 102, '23:26:22')];
+    const fresh = [
+        quote('QQQI', 101, '23:26:01'),
+        {...quote('DRAM', 102, '23:26:22'), previous_close: 100},
+    ];
     let quotes = [...fresh, quote('EUV', 99, '22:31:33', 'delayed')];
     await mockInvestmentReadApis(page, {
         startingCash: 10_000,
@@ -224,9 +227,15 @@ test('Holdings shows dated daily P&L for a quiet overnight holding and its mixed
             ticker, currency: 'USD', quantity: 10, price: 90, amount: -900,
         })),
         priceHistoryByTicker: Object.fromEntries(tickers.map(ticker => [
-            ticker, [{date: '2026-12-17', close: 90}, {date: '2026-12-18', close: 100}],
+            // DRAM's missing Friday close would turn a gain into a loss if Thursday were used.
+            ticker, ticker === 'DRAM'
+                ? [{date: '2026-12-17', close: 105}]
+                : [{date: '2026-12-17', close: 90}, {date: '2026-12-18', close: 100}],
         ])),
-        marketSession: {...session, is_trading_day: true, is_realtime_allowed: true},
+        marketSession: {
+            ...session, is_trading_day: true, is_realtime_allowed: true,
+            trading_days: ['2026-12-14', '2026-12-15', '2026-12-16', '2026-12-17', '2026-12-18'],
+        },
         realtimeQuotes: [], intradayRows: () => [],
     });
     await page.route('**/api/investment/realtime-quotes?*', route => route.fulfill({json: {success: true, quotes}}));
@@ -243,6 +252,7 @@ test('Holdings shows dated daily P&L for a quiet overnight holding and its mixed
     const last = row('EUV').locator('[data-investment-live-field="last"]');
     await expect(last).toHaveAttribute('data-quote-status', 'delayed');
     await expectAmount(daily('QQQI'), 10);
+    await expectAmount(badge(row('DRAM'), 'daily_last_price'), 2);
     await expectAmount(daily('DRAM'), 20);
     await expectAmount(daily('EUV'), -10);
     await expectAmount(badge(row('EUV'), 'daily_last_price'), -1);

@@ -1,5 +1,23 @@
-/* Code version: v1.1.5 */
+/* Code version: v1.1.6 */
 import {expect, test} from '@playwright/test';
+import {expectBlurredLabel} from '../support/frosted-glass.mjs';
+
+for (const colorScheme of ['light', 'dark']) {
+    test(`Date menu blurs the Compact field in ${colorScheme} mode`, async ({page}) => {
+        await page.setViewportSize({width: 885, height: 1060});
+        await page.emulateMedia({colorScheme, reducedMotion: 'no-preference'});
+        await page.goto('/settings/general');
+        const trigger = page.locator('[aria-controls="settings_full_date_format_dropdown"]');
+        await trigger.click();
+        const menu = page.locator('#settings_full_date_format_dropdown');
+        await expect(menu).toBeVisible();
+        await menu.evaluate(node => Promise.all(node.getAnimations().map(a => a.finished)));
+        await expectBlurredLabel(menu, 'label[for="settings_short_date_format"]');
+        await page.keyboard.press('Escape');
+        await expect(menu).toBeHidden();
+        await expect(trigger).toBeFocused();
+    });
+}
 
 for (const width of [1024, 390]) {
     for (const colorScheme of ['light', 'dark']) {

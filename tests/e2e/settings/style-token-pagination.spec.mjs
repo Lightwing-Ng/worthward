@@ -1,5 +1,6 @@
-/* Code version: v1.3.8 */
+/* Code version: v1.3.9 */
 import {expect, test} from '@playwright/test';
+import {expectFrostedBackdrop, glassPattern} from '../support/frosted-glass.mjs';
 
 const paginationSelector = '#style_token_pagination_demo';
 const scrollableTableDemoSelector = '[data-style-token-card="scrollable-table"] .style-token-table-demo-shell';
@@ -80,6 +81,32 @@ test('keeps the Style tokens pagination demo circular and makes both hidden rang
     await expect(pagination).toHaveAttribute('data-pagination-current-page', '31');
     await expect(pagination.locator('.local-store-page-button.is-active')).toHaveText('31');
     await expect(pagination.locator('.local-store-pagination-range-picker.is-open')).toHaveCount(0);
+});
+
+test('the open range menu transmits background colors but blurs fine stripes behind the pagination bar', async ({page}) => {
+    await page.emulateMedia({reducedMotion: 'reduce'});
+    await page.goto('/settings/style-tokens');
+    const bar = page.locator(paginationSelector);
+    const picker = bar.locator('[data-pagination-ellipsis="trailing"]');
+    await bar.evaluate(node => node.scrollIntoView({block: 'center', behavior: 'instant'}));
+    await picker.locator('[data-pagination-range-trigger]').hover();
+    const menu = picker.locator('[data-pagination-range-menu]');
+    await expect(menu).toHaveCSS('opacity', '1');
+    // Put the pattern outside the bar so a parent that isolates the backdrop also fails.
+    await menu.evaluate((node, background) => {
+        const bar = node.closest('nav');
+        const host = bar.parentElement.getBoundingClientRect();
+        const box = node.getBoundingClientRect();
+        const pattern = document.createElement('div');
+        Object.assign(pattern.style, {
+            position: 'absolute', pointerEvents: 'none', zIndex: '0',
+            left: `${box.left - host.left}px`, top: `${box.top - host.top}px`,
+            width: `${box.width}px`, height: `${box.height}px`,
+            background,
+        });
+        bar.before(pattern);
+    }, glassPattern);
+    await expectFrostedBackdrop(menu, '[data-pagination-range-menu]');
 });
 
 test('keeps the active indicator pixel-aligned after resizing to the annotated viewport', async ({page}) => {

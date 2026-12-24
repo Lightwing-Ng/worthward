@@ -1,4 +1,4 @@
-/* Code version: v1.8.11 */
+/* Code version: v1.8.12 */
 
 .scrollable-data-table-shell,
 .investment-holdings-table-shell {
@@ -34,21 +34,8 @@
     border: var(--frosted-glass-border);
     box-shadow: 0 8px 22px var(--theme-shadow-ambient);
     isolation: isolate;
-    --investment-holdings-scrollbar-width: 0px;
+    --investment-holdings-scrollbar-width: var(--scrollable-data-table-scrollbar-width);
     --investment-holdings-inline-border-compensation: 1px;
-    --scrollable-data-table-underlay-offset-y: 0px;
-}
-
-.scrollable-data-table-frosted-underlay {
-    position: absolute;
-    inset-block-start: 0;
-    inset-inline: 0;
-    height: var(--scrollable-data-table-header-height);
-    z-index: var(--layer-surface-content);
-    pointer-events: none;
-    overflow: hidden;
-    border-radius: var(--radius-panel) var(--radius-panel) 0 0;
-    opacity: 0.74;
 }
 
 .scrollable-data-table-visual-overlay {
@@ -69,19 +56,6 @@
     border-bottom: 0;
 }
 
-.scrollable-data-table-frosted-underlay-table {
-    transform: translateY(var(--scrollable-data-table-underlay-offset-y));
-    will-change: transform;
-}
-
-.investment-holdings-frosted-underlay-table {
-    width: calc(100% - var(--scrollable-data-table-scrollbar-width));
-}
-
-.investment-history-frosted-underlay-table {
-    width: calc(100% - var(--scrollable-data-table-scrollbar-width));
-}
-
 .scrollable-data-table-shell > .scrollable-data-table[data-table-header],
 .investment-holdings-table-shell > .investment-holdings-table[data-table-header] {
     position: absolute;
@@ -100,7 +74,7 @@
     width: 100%;
 }
 
-.scrollable-data-table-shell > [data-table-interactive-header] {
+.scrollable-data-table-shell > .scrollable-data-table[data-table-interactive-header] {
     pointer-events: auto;
 }
 
@@ -148,12 +122,19 @@
     isolation: isolate;
 }
 
-.investment-holdings-table-scroll {
+/* Keep the live rows in the header's backdrop. The leading space scrolls
+   with the rows and leaves the initial row just below the measured header. */
+.investment-holdings-table-scroll,
+.investment-history-table-scroll {
     position: absolute;
-    inset-block-start: var(--scrollable-data-table-header-height);
-    inset-inline: calc(-1 * var(--investment-holdings-inline-border-compensation));
-    inset-block-end: 0;
+    inset: 0;
     height: auto;
+    padding-block-start: var(--scrollable-data-table-header-height);
+    scroll-padding-block-start: var(--scrollable-data-table-header-height);
+}
+
+.investment-holdings-table-scroll {
+    inset-inline: calc(-1 * var(--investment-holdings-inline-border-compensation));
     border-top-left-radius: 0;
     border-top-right-radius: 0;
     border-bottom-right-radius: inherit;
@@ -422,11 +403,11 @@
     white-space: nowrap;
 }
 
-.investment-holdings-daily-pnl-badge[data-quote-status="delayed"] {
+.investment-holdings-daily-pnl-badge:is([data-quote-status="delayed"], [data-quote-coverage="incomplete"]) {
     position: relative;
 }
 
-.investment-holdings-daily-pnl-badge[data-quote-status="delayed"]::before {
+.investment-holdings-daily-pnl-badge:is([data-quote-status="delayed"], [data-quote-coverage="incomplete"])::before {
     content: "";
     position: absolute;
     inset-inline-end: calc(100% + 0.2em);
@@ -627,7 +608,10 @@
     --investment-holdings-col-allocation-width: 6%;
 }
 
-#investment_holdings_panel .investment-holdings-table-shell,
+#investment_holdings_panel .investment-holdings-table-shell {
+    container-type: size;
+}
+
 #history_table_wrap.investment-history-table-shell {
     container-type: inline-size;
 }
@@ -773,7 +757,11 @@
     box-shadow: none;
 }
 
-.investment-holdings-table[data-table-header] .investment-holdings-summary-row td {
+.investment-holdings-table[data-table-header] .investment-holdings-summary-row > td {
+    /* The nested summary cells share the header surface with the overview. */
+    background: transparent;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
     border: 0;
 }
 
@@ -809,12 +797,6 @@
     font-size: var(--font-ui-xs);
     font-variant-numeric: tabular-nums;
     line-height: 1.3;
-}
-
-.investment-holdings-summary-row button.investment-holdings-overview-toggle {
-    display: block;
-    inline-size: 100%;
-    min-block-size: 24px;
 }
 
 .investment-holdings-summary-metrics {
@@ -2161,8 +2143,7 @@ body.investment-import-broker-open canvas {
     height: 100%;
     min-height: 0;
     transition: transform var(--motion-duration-emphasized) var(--motion-emphasized);
-    --investment-history-scrollbar-width: 0px;
-    --scrollable-data-table-underlay-offset-y: 0px;
+    --investment-history-scrollbar-width: var(--scrollable-data-table-scrollbar-width);
     container-name: investment-history-table-shell;
     container-type: inline-size;
     overflow: visible;
@@ -2175,12 +2156,7 @@ body.investment-import-broker-open canvas {
 }
 
 .investment-history-table-scroll {
-    position: absolute;
-    inset-block-start: var(--scrollable-data-table-header-height);
-    inset-inline: 0;
-    inset-block-end: 0;
     flex: 0 0 auto;
-    height: auto;
     border-radius: 0 0 var(--radius-panel) var(--radius-panel);
 }
 

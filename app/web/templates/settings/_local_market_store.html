@@ -1,4 +1,4 @@
-{# Code version: v1.1.2 #}
+{# Code version: v1.1.3 #}
     <section class="settings-action-package settings-callout-card-primary local-store-maintain-card"
              data-action-package-live="false"
              data-action-package-default-copy="{{ labels.local_store_maintain_note }}"
@@ -17,7 +17,7 @@
     </section>
     <p class="settings-summary" data-layout-role="summary-copy">{{ labels.local_store_summary }}</p>
     <div class="scrollable-data-table-shell local-store-pagination-host local-store-table-shell{% if local_store_total_pages > 1 %} has-floating-pagination{% endif %}" id="local_store_region" data-local-store-region>
-                <table class="settings-table local-store-table scrollable-data-table" aria-hidden="true">
+                <table class="settings-table local-store-table scrollable-data-table" data-table-header aria-hidden="true">
                     <colgroup>
                         <col class="local-store-col-index">
                         <col class="local-store-col-ticker">

@@ -1,5 +1,37 @@
 # Known issues and operating constraints
 
+## Holdings and frosted surfaces, 23 Dec 2026
+
+US Holdings compares the current price with the previous trading day's
+regular close. For verified Longbridge quotes, overnight and premarket
+use the reference from the active session. Regular and postmarket quotes
+use the regular session's reference. When the quote lacks a reference and
+the trading calendar covers the session, a missing close for the preceding
+trading day leaves the daily change unavailable. Older cached closes cannot
+stand in for that date.
+
+The fixed Holdings row sums the daily unrealized changes of eligible open
+positions in the current scope. If only some can be priced, the existing
+clock appears beside the subtotal. Its tooltip and accessible description
+report the count, missing symbols, and any delayed observations. One clock
+covers both conditions. A missing quote never counts as zero. No qualifying
+observations hide the badge, while a verified zero remains visible. This
+does not change the cumulative valuation or qualify a chart for live status.
+
+Holdings, Stock details, and History scroll their live rows behind a single
+fixed header. The measured header height reserves the first row's initial
+position and the visible area for keyboard navigation and row expansion.
+Pagination menus and dock tooltips sample the page independently of their
+parent controls. Loading masks stay in place while the highlight moves.
+The browser regression checks use a striped background in an isolated page
+to detect opaque covers, sharp stripes, and stale table copies.
+
+Language, language history, local market data and strategy parameters use
+the same fixed-header marker, including during Settings navigation. Mobile
+parameter cards remove the header inset. Open Settings selectors keep the
+panel material on a separate layer so text in neighboring fields blurs.
+The Stock details time filter uses the standard popover material.
+
 ## Static audit remediation
 
 The 10 Dec 2026 audit hardened investment and strategy renderers, bounded
@@ -55,10 +87,10 @@ and allocation donut align with the two chart columns in ticker details. The
 summary stays open independently of the single expanded ticker. Legacy Overview
 URLs open the summary and preserve its range. The restored range control paints
 as one row with the selected range indicator at its measured size and position.
-The Holdings summary count button uses the table body size and medium weight
-across viewport widths. Only expanded Holdings rows show an up chevron.
-The summary shows it in the first cell. An open ticker shows a round collapse
-button at the left of its detail toolbar. Activating the button returns focus
+The fixed summary and expanded ticker use the same 24px transparent circular
+button with an upward chevron centered on the number column. The icon appears
+only when expanded. The full summary row remains clickable and the detail
+button retains its 32px hit area. Activating the detail button returns focus
 to the ticker link and closes the detail row. Opening a ticker brings its entire
 row into the Holdings viewport, including when switching from another ticker.
 The chart can extend below the viewport when both cannot fit.
@@ -1492,7 +1524,7 @@ those daily signals on real minute bars; this is not minute-frequency model
 training. Adding technical indicators from local OHLCV would add derived
 features, not the missing external observations or independent accuracy proof.
 
-Documentation version: `v1.292.6`
+Documentation version: `v1.292.7`
 
 Price Field display-lattice expansion, 14 Sep 2026: every Price Field strategy
 now publishes one reusable 20-column by 24-row display lattice with 12 rows

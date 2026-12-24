@@ -1,4 +1,4 @@
-/* Code version: v0.28.8 */
+/* Code version: v0.28.9 */
 
 import {
     buildSettingsUrl,
@@ -450,7 +450,7 @@ import {
 			</section>
 			<p class="settings-summary">${labels.local_store_summary || ""}</p>
 				<div class="scrollable-data-table-shell local-store-pagination-host local-store-table-shell" id="local_store_region" data-local-store-region>
-				<table class="settings-table local-store-table scrollable-data-table" aria-hidden="true">
+				<table class="settings-table local-store-table scrollable-data-table" data-table-header aria-hidden="true">
 					<colgroup>
 						<col class="local-store-col-index">
 						<col class="local-store-col-ticker">

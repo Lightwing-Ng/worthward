@@ -1,4 +1,4 @@
-/* Code version: v1.2.3 */
+/* Code version: v1.2.4 */
 import {
     expect,
     test,
@@ -1033,7 +1033,7 @@ test('keeps Investment price and money groups equal with elastic identity column
             const historyAmountCell = historyRow.cells.item(6);
             const holdingsAllocationBodyRect = holdingsRow.cells.item(8).getBoundingClientRect();
             const historyEquityBodyRect = historyRow.cells.item(10).getBoundingClientRect();
-            const holdingsSummaryRow = holdingsHeader.closest('table')?.tHead?.rows.item(1);
+            const holdingsSummaryRow = holdingsHeader.closest('table')?.tHead?.querySelector('.investment-holdings-summary-row');
             const holdingsMarketValueStyle = getComputedStyle(holdingsMarketValueCell);
             const historyAmountStyle = getComputedStyle(historyAmountCell);
             const holdingsShell = holdingsHeader.closest('.investment-holdings-table-shell');
@@ -1318,6 +1318,7 @@ test('keeps Investment price and money groups equal with elastic identity column
                             headerTop: headerRect?.top ?? 0,
                             headerBottom: headerRect?.bottom ?? 0,
                             scrollTop: scrollRect.top,
+                            bodyOrigin: holdingsBodyTable.getBoundingClientRect().top + holdingsScroll.scrollTop,
                             scrollBottom: scrollRect.bottom,
                             shellTop: shellRect.top,
                             shellBottom: shellRect.bottom,
@@ -1526,9 +1527,9 @@ test('keeps Investment price and money groups equal with elastic identity column
         expect(alignment.fixedLayerGeometry.headerTop).toBeGreaterThanOrEqual(
             alignment.fixedLayerGeometry.shellTop - 1,
         );
-        expect(alignment.fixedLayerGeometry.scrollTop).toBeGreaterThanOrEqual(
-            alignment.fixedLayerGeometry.headerBottom - 1,
-        );
+        const {scrollTop, headerTop, headerBottom, bodyOrigin} = alignment.fixedLayerGeometry;
+        expect(Math.abs(scrollTop - headerTop)).toBeLessThanOrEqual(1);
+        expect(Math.abs(bodyOrigin - headerBottom)).toBeLessThanOrEqual(1);
         expect(alignment.fixedLayerGeometry.scrollBottom).toBeLessThanOrEqual(
             alignment.fixedLayerGeometry.shellBottom + 1,
         );

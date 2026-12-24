@@ -1,4 +1,4 @@
-/* Code version: v1.1.1
+/* Code version: v1.2.0
  * A Holdings refresh shares work only for the current prices and ledger.
  */
 import assert from 'node:assert/strict';
@@ -211,6 +211,33 @@ test('reference and previous closes index each loaded price history once', (t) =
     assert.equal(index.mock.callCount(), 2);
 });
 
+test('a quote supplies the regular close for its trading day without rewriting the daily series', () => {
+    const closes = {TEST: {'2025-12-31': 16}};
+    runtime.state.investmentTickerClosePricesCache = closes;
+    runtime.state.investmentMarketSessionState.trading_days = ['2025-12-31', buyDate];
+    runtime.rememberInvestmentRealtimeQuotes([{
+        ...liveQuote(14), observed_at: date + 'T08:15:00-05:00', previous_close: 13,
+    }]);
+    const summary = {
+        ticker: 'TEST', hasOpenPosition: true, lastPrice: 14, shares: 4, quoteCurrency: 'USD', unrealizedPnl: 16,
+    };
+    assert.equal(runtime.resolveInvestmentHoldingDailyPriceChange(summary), 1);
+    assert.equal(runtime.resolveInvestmentHoldingDailyPnl(summary).unrealized, 4);
+    assert.equal(runtime.resolveInvestmentTickerPreviousClose('TEST', buyDate), 16);
+    assert.deepEqual(closes.TEST, {'2025-12-31': 16});
+});
+
+test('US daily changes require the exact previous trading day when a quote lacks a usable close', () => {
+    runtime.state.investmentMarketSessionState.trading_days = ['2025-12-31', buyDate, date];
+    runtime.state.investmentTickerClosePricesCache = {TEST: {'2025-12-31': 16, [date]: 12}};
+    for (const previous_close of [undefined, null, 0, -1, NaN, Infinity]) {
+        runtime.rememberInvestmentRealtimeQuotes([{...liveQuote(14), previous_close}]);
+        assert.equal(runtime.resolveInvestmentTickerPreviousClose('TEST', date), null);
+    }
+    runtime.state.investmentTickerClosePricesCache = {TEST: {[buyDate]: 13, [date]: 12}};
+    assert.equal(runtime.resolveInvestmentTickerPreviousClose('TEST', date), 13);
+});
+
 test('US badges and both chart targets require a fresh and verified observation', () => {
     const fresh = {
         ...liveQuote(16), status: 'live', timestamp: date + ' 08:12',
@@ -259,14 +286,20 @@ test('a daily change needs a verified timestamp in the current session even when
         ...liveQuote(14), status: 'delayed',
         timestamp: date + ' 08:11', observed_at: '2026-01-05T08:11:02-05:00',
     };
-    const open = [{ticker: 'TEST', hasOpenPosition: true}];
+    const open = [{
+        ticker: 'TEST', hasOpenPosition: true, lastPrice: 14, shares: 4, quoteCurrency: 'USD', unrealizedPnl: 16,
+    }];
     runtime.getMoneyMarketTickerSet = () => new Set(['FUND']);
     runtime.rememberInvestmentRealtimeQuotes([quote]);
     assert.equal(runtime.getInvestmentHoldingDailyBadge('TEST').eligible, true);
     assert.match(runtime.getInvestmentSummaryDailyBadge(open).delayedTitle, /TEST · Delayed.*08:11:02 ET/);
-    assert.equal(runtime.getInvestmentSummaryDailyBadge([...open, {ticker: 'FUND', hasOpenPosition: true}]).eligible, true);
-    assert.equal(runtime.getInvestmentSummaryDailyBadge([...open, {ticker: 'MISSING', hasOpenPosition: true}]).eligible, false);
-    assert.equal(runtime.getInvestmentSummaryDailyBadge([...open, {ticker: 'CLOSED', hasOpenPosition: false}]).eligible, true);
+    assert.equal(runtime.getInvestmentSummaryDailyBadge([...open, {ticker: 'FUND', hasOpenPosition: true}]).coverageTitle, '');
+    const partial = runtime.getInvestmentSummaryDailyBadge([...open, {ticker: 'MISSING', hasOpenPosition: true}]);
+    assert.equal(partial.eligible, true);
+    assert.equal(partial.unrealized, 16);
+    assert.match(partial.coverageTitle, /Daily unrealized P&L.*1 of 2.*\n.*MISSING/);
+    assert.match(partial.delayedTitle, /TEST · Delayed.*08:11:02 ET/);
+    assert.equal(runtime.getInvestmentSummaryDailyBadge([...open, {ticker: 'CLOSED', hasOpenPosition: false}]).coverageTitle, '');
     for (const changes of [
         {observed_at: ''}, {source: 'unknown'}, {missing: true}, {session_date: buyDate},
         {status: 'market_closed'}, {status: 'last_available'}, {status: 'unavailable'},
@@ -281,6 +314,78 @@ test('a daily change needs a verified timestamp in the current session even when
     assert.equal(runtime.getInvestmentHoldingDailyBadge('TEST').eligible, false);
     runtime.state.investmentMarketSessionState = {session: 'off', is_realtime_allowed: false};
     assert.equal(runtime.getInvestmentSummaryDailyBadge(open).eligible, false);
+});
+
+test('daily coverage excludes stale valuations and unknown previous closes but keeps a verified zero', () => {
+    const holding = (ticker, lastPrice) => ({
+        ticker, hasOpenPosition: true, lastPrice, shares: 5, quoteCurrency: 'USD', unrealizedPnl: 25,
+    });
+    const first = holding('TEST', 12);
+    const second = holding('OTHER', 8);
+    const stale = holding('STALE', 200);
+    const all = [first, second, stale];
+    runtime.state.investmentTickerClosePricesCache = {
+        TEST: {[buyDate]: 10}, OTHER: {'2025-12-31': 6}, STALE: {[buyDate]: 100},
+    };
+    runtime.state.investmentMarketSessionState.trading_days = ['2025-12-31', buyDate];
+    const read = () => runtime.getInvestmentSummaryDailyBadge(all);
+    assert.equal(read().eligible, false);
+    assert.equal(read().unrealized, null);
+    runtime.rememberInvestmentRealtimeQuotes([liveQuote(12), {...liveQuote(8), ticker: 'OTHER'}]);
+    const partial = read();
+    assert.equal(partial.unrealized, 10);
+    assert.match(partial.coverageTitle, /1 of 3.*\n.*quote.*STALE\n.*change.*OTHER/);
+    runtime.rememberInvestmentRealtimeQuotes([{...liveQuote(8), ticker: 'OTHER', previous_close: 10}]);
+    assert.equal(read().unrealized, 0);
+    assert.equal(read().eligible, true);
+    assert.match(read().coverageTitle, /2 of 3/);
+    const filtered = runtime.getInvestmentSummaryDailyBadge([first, second]);
+    assert.equal(filtered.eligible, true);
+    assert.equal(filtered.coverageTitle, '');
+    assert.equal(filtered.unrealized, 0);
+    runtime.rememberInvestmentRealtimeQuotes([{...liveQuote(200), ticker: 'STALE'}]);
+    assert.equal(read().unrealized, 500);
+    assert.equal(read().coverageTitle, '');
+    runtime.rememberInvestmentRealtimeQuotes([{...liveQuote(200), ticker: 'STALE', missing: true}]);
+    assert.equal(read().unrealized, 0);
+    assert.match(read().coverageTitle, /STALE/);
+    assert.equal(stale.unrealizedPnl, 25);
+});
+
+test('a freshness-only update keeps daily subtotal coverage within the selected summary scope', () => {
+    runtime.state.investmentTickerSummariesCache = ['TEST', 'OTHER'].map(ticker => ({
+        ticker, hasOpenPosition: true, lastPrice: 12, shares: 2, quoteCurrency: 'USD', unrealizedPnl: 7,
+    }));
+    runtime.rememberInvestmentRealtimeQuotes([liveQuote(12)]);
+    const badge = Object.assign(new HTMLElement(), {
+        dataset: {}, classList: {toggle: noop},
+        setAttribute(key, value) { this[key] = value; },
+        removeAttribute(key) { delete this[key]; },
+        hasAttribute(key) { return key in this; },
+    });
+    const row = {dataset: {summaryScope: 'all'}};
+    const number = Object.assign(new HTMLElement(), {
+        dataset: {}, hasAttribute: () => false,
+        closest: selector => selector === '[data-summary-scope]' ? row : badge,
+    });
+    document.querySelector = selector => selector.includes('summary_daily_unrealized_pnl') ? number : null;
+    runtime.renderWorkspaceMetricValueContent = String;
+    runtime.syncInvestmentHoldingsLiveBadgeVisibility();
+    assert.equal(number.dataset.investmentLiveNumber, '4');
+    assert.equal(badge.dataset.quoteCoverage, 'incomplete');
+    assert.equal(badge.dataset.quoteStatus, undefined);
+    assert.match(badge.title, /OTHER/);
+    row.dataset = {summaryScope: 'filtered', summaryTickers: '["TEST"]'};
+    runtime.syncInvestmentHoldingsLiveBadgeVisibility();
+    assert.equal(number.dataset.investmentLiveNumber, '4');
+    assert.equal(badge.dataset.quoteCoverage, undefined);
+    assert.equal(badge.title, undefined);
+    assert.equal(badge['aria-description'], undefined);
+    row.dataset = {summaryScope: 'both', summaryTickers: '["OTHER"]'};
+    runtime.syncInvestmentHoldingsLiveBadgeVisibility();
+    assert.equal(number.dataset.investmentLiveNumber, '');
+    assert.equal(badge.hidden, true);
+    assert.equal(badge.dataset.quoteCoverage, undefined);
 });
 
 test('an incomplete US batch cannot show a live total even if one price is current', () => {

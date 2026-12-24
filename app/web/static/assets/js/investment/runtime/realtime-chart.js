@@ -1,7 +1,8 @@
 /**
  * Realtime session, quote, and chart synchronization.
  *
- * Code version: v1.5.1
+ * Code version: v1.5.2
+ * - Changed: Holdings owns daily quote coverage and the corresponding subtotal together.
  * - Changed: Verify provider observations before showing live prices and chart markers.
  * - Fixed: Poll open positions first and avoid concurrent broker quote batches.
  * - Changed: Value the table and chart from the same quote batch.
@@ -385,25 +386,6 @@ function getInvestmentHoldingDailyBadge(ticker) {
         if (getInvestmentUsQuoteStatus(quote, observation) !== 'delayed'
             || !isInvestmentUsObservationInSession(quote, observation, calendar)) return {eligible: false};
         return {eligible: true, delayedTitle: getInvestmentQuotePresentation(ticker).title};
-    }
-
-function getInvestmentSummaryDailyBadge(summaries = runtime.state.investmentTickerSummariesCache) {
-        const usActive = getSafeInvestmentMarketSessionState()?.is_realtime_allowed;
-        const delayed = [];
-        let eligible = false;
-        for (const summary of Array.isArray(summaries) ? summaries : []) {
-            if (!summary?.hasOpenPosition) continue;
-            const {ticker} = summary;
-            const badge = getInvestmentHoldingDailyBadge(ticker);
-            if (badge.eligible) {
-                eligible = true;
-                if (badge.delayedTitle) delayed.push(`${ticker} · ${badge.delayedTitle}`);
-            } else if (usActive && !isInvestmentHongKongTicker(ticker)
-                && !runtime.getMoneyMarketTickerSet().has(ticker)) {
-                return {eligible: false};
-            }
-        }
-        return {eligible, delayedTitle: delayed.join('\n')};
     }
 
 function shiftInvestmentCalendarDateKey(dateKey, dayDelta = 0) {
@@ -1573,7 +1555,6 @@ function applyInvestmentAggregatePnlAvailability(tickerSummaries = []) {
         refreshInvestmentQuoteFreshness,
         shouldShowInvestmentHoldingLiveBadge,
         getInvestmentHoldingDailyBadge,
-        getInvestmentSummaryDailyBadge,
         shiftInvestmentCalendarDateKey,
         getInvestmentQuotePresentation,
         shouldUseInvestmentUsRealtimeQuote,

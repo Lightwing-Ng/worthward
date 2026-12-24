@@ -1,4 +1,4 @@
-"""Tests for standard table and shared-filter presentation contracts. Code version: v1.22.4."""
+"""Tests for standard table and shared-filter presentation contracts. Code version: v1.22.5."""
 
 from __future__ import annotations
 
@@ -549,23 +549,27 @@ def test_shared_select_option_highlights_use_pill_geometry() -> None:
     assert "border-radius: var(--shared-select-option-radius);" in option_rule
 
 
-def test_investment_pagination_menu_uses_opaque_frosted_material() -> None:
-    project_root = Path(__file__).resolve().parents[3]
+def test_pagination_range_menu_can_blur_content_outside_the_pill() -> None:
     settings_css = read_css_bundle(
-        project_root / "app/web/static/assets/css/views/settings.css"
+        PROJECT_ROOT / "app/web/static/assets/css/views/settings.css"
     )
-    tokens_css = (
-        project_root / "app/web/static/assets/css/foundation/tokens.css"
-    ).read_text(encoding="utf-8")
 
-    assert "--frosted-glass-opaque-background:" in tokens_css
-    menu_rule = settings_css.split(
-        ".local-store-pagination-range-menu {", maxsplit=1
-    )[1].split("}", maxsplit=1)[0]
-    assert (
-        "background: var(--frosted-glass-opaque-background, "
-        "var(--glass-popover-background));"
-    ) in menu_rule
+    def rule(selector: str) -> str:
+        return settings_css.split(selector + " {", 1)[1].split("}", 1)[0]
+
+    host = ":is(.local-store-pagination--floating, .settings-language-pagination).has-open-range"
+    container = rule(host)
+    pill = rule(host + "::before")
+    menu = rule(".local-store-pagination-range-menu")
+    assert "background: transparent;" in container
+    assert "background: var(--frosted-glass-background);" in pill
+    assert "pointer-events: none;" in pill
+    assert "background: var(--glass-popover-background);" in menu
+    for prefix in ("", "-webkit-"):
+        prop = f"\n    {prefix}backdrop-filter: "
+        assert prop + "none;" in container
+        assert prop + "var(--frosted-glass-blur);" in pill
+        assert prop + "var(--glass-popover-blur);" in menu
 
 
 def test_pagination_range_menu_hides_the_scrollbar_track() -> None:

@@ -1,22 +1,32 @@
 /**
  * Shared investment and workspace split-layout and resizer helpers.
  *
- * Code version: v1.7.3
+ * Code version: v1.7.4
+ * - Fixed: Keep rows and expanded charts clear of the overlaid table header.
+ * - Fixed: Keep the expanded Overview within the Holdings split at its chart minimum.
  * - Fixed: Fit the selected Holdings row before its chart during passive layout.
  * - Fixed: Follow the measured chart bounds while dragging the Holdings divider.
  * - Fixed: Keep Stock-details effects visible until real workspace scrolling is required.
  */
 
-export const INVESTMENT_LAYOUT_MODULE_VERSION = 'v1.7.3';
+export const INVESTMENT_LAYOUT_MODULE_VERSION = 'v1.7.4';
+
+export function getInvestmentTableViewport(scroll) {
+    // The real rows scroll behind the header. Only the area below it is readable.
+    const origin = scroll.getBoundingClientRect().top + scroll.clientTop;
+    const bottom = origin + scroll.clientHeight;
+    const header = scroll.parentElement?.querySelector(':scope > [data-table-header]');
+    const top = Math.max(origin, header?.getBoundingClientRect().bottom ?? origin);
+    return {top, bottom, height: Math.max(0, bottom - top)};
+}
 
 export function revealInvestmentHoldingRow(scroll, row, content, preferredShift = 0) {
-    const viewportTop = scroll.getBoundingClientRect().top + scroll.clientTop;
-    const viewportBottom = viewportTop + scroll.clientHeight;
+    const viewport = getInvestmentTableViewport(scroll);
     const rowTop = row.getBoundingClientRect().top;
     // Fit as much detail as the viewport allows while keeping its owner fully visible.
     const shift = Math.min(
-        Math.floor(rowTop - viewportTop),
-        Math.max(Math.round(preferredShift), Math.ceil(content.getBoundingClientRect().bottom - viewportBottom)),
+        Math.floor(rowTop - viewport.top),
+        Math.max(Math.round(preferredShift), Math.ceil(content.getBoundingClientRect().bottom - viewport.bottom)),
     );
     if (shift !== 0) scroll.scrollBy({top: shift, behavior: 'instant'});
 }
@@ -173,9 +183,7 @@ export function bindInvestmentSectionResizer({
         ));
         const firstDataRow = rows.find((row) => row.matches('[data-investment-holdings-ticker]'))
             || rows[0];
-        if (!isVisibleElement(headerTable) || !isVisibleElement(firstDataRow)) {
-            return baselineMinimum;
-        }
+        if (!isVisibleElement(headerTable)) return baselineMinimum;
 
         const reportHeight = reportCard.getBoundingClientRect().height;
         const shellHeight = tableShell.getBoundingClientRect().height;
@@ -188,19 +196,34 @@ export function bindInvestmentSectionResizer({
             '--investment-history-row-min-height',
             40,
         );
-        const firstDataRowHeight = Math.max(
-            firstDataRow.getBoundingClientRect().height,
-            fallbackRowHeight,
-        );
+        const firstDataRowHeight = isVisibleElement(firstDataRow)
+            ? Math.max(firstDataRow.getBoundingClientRect().height, fallbackRowHeight)
+            : 0;
+        const overviewReveal = headerTable.querySelector('[data-investment-holdings-overview-row]');
+        const overviewDetail = overviewReveal?.querySelector('.investment-holdings-overview-content');
+        const fixedHeaderHeight = headerHeight - (overviewReveal?.getBoundingClientRect().height || 0);
+        const overviewMinimum = isVisibleElement(overviewDetail)
+            ? getInlineDetailControlsHeight(overviewDetail)
+                + readPixelProperty(overviewDetail, '--investment-holding-chart-min-height')
+            : 0;
+        const tickerDetail = tableShell.querySelector('[data-investment-holding-detail] .investment-holding-detail-content');
+        const tickerMinimum = isVisibleElement(tickerDetail)
+            ? getInlineDetailControlsHeight(tickerDetail)
+                + readPixelProperty(tickerDetail, '--investment-holding-chart-min-height')
+            : 0;
+        const overviewChromeHeight = fixedHeaderHeight + firstDataRowHeight + tickerMinimum + 1;
+        const overviewChromeValue = `${overviewChromeHeight}px`;
+        if (tableShell.style.getPropertyValue('--investment-holdings-overview-chrome-height') !== overviewChromeValue) {
+            tableShell.style.setProperty('--investment-holdings-overview-chrome-height', overviewChromeValue);
+        }
         return Math.max(
             baselineMinimum,
-            reportChromeHeight + headerHeight + firstDataRowHeight + 1,
+            reportChromeHeight + fixedHeaderHeight + overviewMinimum + firstDataRowHeight + 1,
         );
     };
     const getInlineHoldingsDetail = () => {
         const scroll = reportCard.querySelector('#investment_holdings_panel:not([hidden]) .investment-holdings-table-scroll');
-        return scroll?.querySelector('tr[data-investment-holding-detail] .investment-holding-detail-content')
-            || scroll?.querySelector('tr[data-investment-holdings-overview-row]:not([hidden]) .investment-holdings-overview-content');
+        return scroll?.querySelector('tr[data-investment-holding-detail] .investment-holding-detail-content');
     };
     const getInlineHoldingsDetailGrid = (detail) => detail?.querySelector(
         '.investment-stock-details-overview, .investment-chart-stack',
@@ -214,7 +237,9 @@ export function bindInvestmentSectionResizer({
         if (!isVisibleElement(detail)) return 0;
         const scroll = detail.closest('.investment-holdings-table-scroll');
         if (!scroll) return 0;
-        const reportChrome = reportCard.getBoundingClientRect().height - scroll.clientHeight;
+        // Match the content box used by cqh, including the rounded header reservation.
+        const reportChrome = reportCard.getBoundingClientRect().height - scroll.clientHeight
+            + readPixelProperty(scroll, 'padding-block-start');
         return Math.ceil(reportChrome
             + getInlineDetailControlsHeight(detail)
             + readPixelProperty(detail, '--investment-holding-chart-min-height')
@@ -222,9 +247,8 @@ export function bindInvestmentSectionResizer({
     };
     const layoutInlineStockDetail = (detail, followDivider = false) => {
         const scroll = detail?.closest('.investment-holdings-table-scroll');
-        const table = scroll?.querySelector(':scope > [data-table-body]');
         const grid = getInlineHoldingsDetailGrid(detail);
-        if (!table || !grid || !scroll.clientHeight) return;
+        if (!scroll?.clientHeight || !grid) return;
         // The container query sizes both charts before paint, using the actual scrollport.
         const bounds = detail.getBoundingClientRect();
         const previousHeight = inlineDetailHeights.get(detail);
@@ -235,10 +259,9 @@ export function bindInvestmentSectionResizer({
             revealInvestmentHoldingRow(scroll, tickerRow, detail);
             return;
         }
-        const tableTop = table.getBoundingClientRect().top;
-        const detailTop = bounds.top - tableTop;
-        const minimumScroll = Math.max(0, Math.ceil(bounds.bottom - tableTop - scroll.clientHeight));
-        const maximumScroll = Math.max(minimumScroll, Math.floor(detailTop));
+        const viewport = getInvestmentTableViewport(scroll);
+        const minimumScroll = Math.max(0, Math.ceil(scroll.scrollTop + bounds.bottom - viewport.bottom));
+        const maximumScroll = Math.max(minimumScroll, Math.floor(scroll.scrollTop + bounds.top - viewport.top));
         const nextScroll = followDivider
             ? minimumScroll
             : Math.min(maximumScroll, Math.max(minimumScroll, scroll.scrollTop));
@@ -389,16 +412,20 @@ export function bindInvestmentSectionResizer({
         const baselineMinimum = Math.min(getBaselineMinimumHeight(), availableHeight / 2);
         const overviewMinimum = Math.max(getOverviewMinimumHeight(baselineMinimum), stockDetailsMinimum);
         const historyMinimum = getHistoryMinimumHeight(baselineMinimum);
-        const needsWorkspaceScroll = stockDetailsActive
+        const overviewExpanded = isVisibleElement(
+            reportCard.querySelector('.investment-holdings-summary-group .investment-holdings-overview-content'),
+        );
+        const chartMinimumActive = stockDetailsActive || overviewExpanded;
+        const needsWorkspaceScroll = chartMinimumActive
             && overviewMinimum + historyMinimum > availableHeight + 1;
         if (needsWorkspaceScroll && !workspaceHeader.hasAttribute('data-investment-workspace-scrollable')) {
             workspaceHeader.setAttribute('data-investment-workspace-scrollable', '');
         } else if (!needsWorkspaceScroll && workspaceHeader.hasAttribute('data-investment-workspace-scrollable')) {
             workspaceHeader.removeAttribute('data-investment-workspace-scrollable');
         }
-        // A short desktop scrolls the workspace instead of flattening the stock
+        // A short desktop scrolls the workspace instead of flattening the
         // chart or removing the history table's minimum visible rows.
-        const range = stockDetailsMinimum > 0 ? {
+        const range = chartMinimumActive ? {
             minimum: overviewMinimum,
             layoutMinimum: overviewMinimum,
             maximum: Math.max(overviewMinimum, availableHeight - historyMinimum),
@@ -490,6 +517,13 @@ export function bindInvestmentSectionResizer({
         if (isStackedLayout()) {
             overviewRatio = Number.NaN;
             clearInlineSplitLayoutStyles();
+            if (reportCard.querySelector('.investment-holdings-summary-group [data-investment-holdings-overview-row]')) {
+                const minimum = Math.max(
+                    getHoldingsMinimumHeight(getBaselineMinimumHeight()),
+                    getStockDetailsMinimumHeight(getInlineHoldingsDetail()),
+                );
+                setInlineStyleIfChanged(workspaceHeader, '--investment-overview-min-height', `${minimum}px`);
+            }
             scheduleOverviewChartResize();
             syncSectionResizerAria();
             return;
@@ -510,8 +544,13 @@ export function bindInvestmentSectionResizer({
         const trackChanged = Math.abs(nextHeight - getValue()) >= 0.5;
         if (trackChanged) setInlineStyleIfChanged(workspaceHeader, '--investment-overview-track', `${nextHeight}px`);
         const detail = getInlineHoldingsDetail();
-        if (detail && !inlineDetailFollowFrame && !detail.parentElement.getAnimations().length) {
-            layoutInlineStockDetail(detail);
+        if (detail && !inlineDetailFollowFrame) {
+            if (detail.parentElement.getAnimations().length) {
+                // Measure the content while its parent reveals it, without moving the row.
+                inlineDetailHeights.set(detail, detail.getBoundingClientRect().height);
+            } else {
+                layoutInlineStockDetail(detail);
+            }
         }
         if (trackChanged) scheduleOverviewChartResize();
         syncSectionResizerAria(range);

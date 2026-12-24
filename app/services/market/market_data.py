@@ -1,8 +1,9 @@
 """
 Market data retrieval services.
 
-Code version: v0.30.0
+Code version: v0.31.0
 
+- Added: Carry the previous trading day's regular close with verified Longbridge quotes.
 - Added: Timestamped US quotes, session-aware comparisons, and bounded history repairs.
 - Added: Bounded US session quote recovery through the read-only Yahoo Chart transport.
 - Fixed: Longbridge selects the session at receipt, validates timed quotes, and follows early closes.
@@ -990,7 +991,17 @@ def _longbridge_realtime_quote_field(row: object, *names: str) -> object | None:
     return None
 
 
-def _longbridge_realtime_quote_value(row: object, session: str) -> tuple[object, object] | None:
+def _longbridge_positive_price(value: object) -> float | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        price = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return price if math.isfinite(price) and price > 0 else None
+
+
+def _longbridge_realtime_quote_value(row: object, session: str) -> tuple[float, object, float | None] | None:
     if session == "pre":
         candidate = _longbridge_realtime_quote_field(row, "pre_market", "pre_market_quote")
     elif session == "post":
@@ -1001,10 +1012,15 @@ def _longbridge_realtime_quote_value(row: object, session: str) -> tuple[object,
         candidate = row
     if candidate is None:
         return None
-    return (
-        _longbridge_realtime_quote_field(candidate, "last", "last_done"),
-        _longbridge_realtime_quote_field(candidate, "timestamp", "time"),
-    )
+    price = _longbridge_positive_price(_longbridge_realtime_quote_field(candidate, "last", "last_done"))
+    if price is None:
+        return None
+    # Overnight and pre-market belong to the next trading day. The outer
+    # reference still belongs to the prior regular session. Post-market
+    # keeps the regular day's change, not just the move since its close.
+    reference = candidate if session in {"overnight", "pre"} else row
+    previous_close = _longbridge_positive_price(_longbridge_realtime_quote_field(reference, "prev_close"))
+    return price, _longbridge_realtime_quote_field(candidate, "timestamp", "time"), previous_close
 
 
 _LONGBRIDGE_QUOTE_TIMESTAMP = re.compile(
@@ -1107,13 +1123,16 @@ def fetch_longbridge_realtime_quotes(tickers: list[str]) -> list[dict[str, objec
         return []
 
     if requested_session == "intraday" and uses_longbridge_cli_oauth(settings):
-        untimed = []
+        untimed = {}
         for item in payload:
             symbol = str(_longbridge_realtime_quote_field(item, "symbol") or "").upper()
             if symbol in symbols_by_ticker.values() and not _longbridge_realtime_quote_field(item, "timestamp", "time"):
-                untimed.append(symbol)
+                untimed[symbol] = _longbridge_realtime_quote_field(item, "prev_close")
         if untimed:
-            payload = [*payload, *_recover_longbridge_regular_trades(settings, untimed)]
+            trades = _recover_longbridge_regular_trades(settings, list(untimed))
+            for trade in trades:
+                trade["prev_close"] = untimed[trade["symbol"]]
+            payload = [*payload, *trades]
 
     received_at = pd.Timestamp.now(tz="UTC")
     session_state = nyse_market_session_state(received_at, include_overnight=True)
@@ -1138,13 +1157,7 @@ def fetch_longbridge_realtime_quotes(tickers: list[str]) -> list[dict[str, objec
         value = _longbridge_realtime_quote_value(row, session)
         if not ticker or value is None:
             continue
-        raw_price, raw_timestamp = value
-        try:
-            price = float(raw_price)
-        except (TypeError, ValueError, OverflowError):
-            continue
-        if not math.isfinite(price) or price <= 0:
-            continue
+        price, raw_timestamp, previous_close = value
         timestamp = _parse_longbridge_timed_quote(raw_timestamp)
         if timestamp is None or timestamp > received_at:
             continue
@@ -1156,6 +1169,7 @@ def fetch_longbridge_realtime_quotes(tickers: list[str]) -> list[dict[str, objec
         results.append({
             "ticker": ticker,
             "price": price,
+            **({"previous_close": previous_close} if previous_close is not None else {}),
             "timestamp": local_timestamp.strftime("%Y-%m-%d %H:%M"),
             "observed_at": local_timestamp.isoformat(),
             "session": session,

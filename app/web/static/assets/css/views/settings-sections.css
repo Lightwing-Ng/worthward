@@ -1,4 +1,4 @@
-/* Code version: v1.4.0 */
+/* Code version: v1.4.1 */
 
 .settings-shell-strategies,
 .settings-strategy-list {
@@ -24,6 +24,8 @@
     border-radius: var(--radius-pill);
     background: var(--glass-chip-background-strong);
     box-shadow: var(--glass-chip-shadow);
+    backdrop-filter: var(--glass-chip-blur);
+    -webkit-backdrop-filter: var(--glass-chip-blur);
     color: var(--text);
     font-size: var(--font-table-body);
     font-weight: var(--font-weight-semibold);
@@ -629,6 +631,8 @@
     padding: 0;
     border-radius: 50%;
     background: var(--glass-chip-background-strong);
+    backdrop-filter: var(--glass-chip-blur);
+    -webkit-backdrop-filter: var(--glass-chip-blur);
     box-shadow: none;
     display: inline-grid;
     place-items: center;
@@ -932,6 +936,25 @@
     z-index: var(--layer-global-popover);
 }
 
+/* Keep the pill's blur on a sibling so the open menu can sample the rows behind it. */
+:is(.local-store-pagination--floating, .settings-language-pagination).has-open-range {
+    background: transparent;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+}
+
+:is(.local-store-pagination--floating, .settings-language-pagination).has-open-range::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    background: var(--frosted-glass-background);
+    backdrop-filter: var(--frosted-glass-blur);
+    -webkit-backdrop-filter: var(--frosted-glass-blur);
+    pointer-events: none;
+}
+
 .local-store-pagination--floating .local-store-page-button {
     appearance: none;
     box-sizing: border-box;
@@ -1163,7 +1186,7 @@
     -ms-overflow-style: none;
     border: var(--frosted-glass-border);
     border-radius: var(--radius-soft);
-    background: var(--frosted-glass-opaque-background, var(--glass-popover-background));
+    background: var(--glass-popover-background);
     background-clip: padding-box;
     box-shadow: var(--glass-popover-shadow);
     backdrop-filter: var(--glass-popover-blur);
@@ -1837,6 +1860,8 @@
     padding: var(--primary-button-pad-block) var(--primary-button-pad-inline);
     border-radius: var(--primary-button-radius);
     background: var(--glass-surface-background-dense);
+    backdrop-filter: var(--glass-chip-blur);
+    -webkit-backdrop-filter: var(--glass-chip-blur);
     color: var(--accent-text);
     border: 1px solid var(--accent-border-soft);
     box-shadow: none;
@@ -1953,6 +1978,8 @@
     }
 
     .settings-strategy-params-table-wrap {
+        /* Mobile parameter cards have no column header or scroll offset. */
+        --scrollable-data-table-header-height: 0px;
         height: auto;
         max-height: none;
         overflow-x: visible;

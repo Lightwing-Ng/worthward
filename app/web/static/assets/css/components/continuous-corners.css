@@ -1,4 +1,4 @@
-/* Code version: v1.4.0 */
+/* Code version: v1.4.1 */
 
 /* Rounded rectangles share one continuous corner profile. Circular markers,
    icon actions, and capsule controls retain their existing round geometry. */
@@ -67,7 +67,6 @@
 /* The shell, frosted header, and data scrollport each clip their own surface. */
 :where(
     .scrollable-data-table-shell,
-    .scrollable-data-table-frosted-underlay,
     .scrollable-data-table-visual-overlay,
     .scrollable-data-table-shell > .scrollable-data-table[data-table-header],
     .investment-holdings-table-shell > .investment-holdings-table[data-table-header],
