@@ -19,6 +19,10 @@ The time scale accepts weekend and overnight timestamps. It does not
 change which sessions the feed covers or the portfolio can value. Drawing
 a gap never creates quotes, valuations, trades, or cost lots.
 
+When the charts push Transaction history toward the bottom of the viewport,
+the currency filter opens above the header if there is more room there.
+The menu scrolls internally if the full list cannot fit on either side.
+
 ## Static audit remediation
 
 The 10 Dec 2026 audit hardened investment and strategy renderers, bounded
@@ -1511,7 +1515,7 @@ those daily signals on real minute bars; this is not minute-frequency model
 training. Adding technical indicators from local OHLCV would add derived
 features, not the missing external observations or independent accuracy proof.
 
-Documentation version: `v1.292.7`
+Documentation version: `v1.292.8`
 
 Price Field display-lattice expansion, 14 Sep 2026: every Price Field strategy
 now publishes one reusable 20-column by 24-row display lattice with 12 rows

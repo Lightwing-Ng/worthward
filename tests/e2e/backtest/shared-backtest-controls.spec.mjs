@@ -1,6 +1,16 @@
-/* Shared Backtest control primitives. Code version: v1.3.5 */
+/* Shared Backtest control primitives. Code version: v1.3.6 */
 import {test, expect} from '@playwright/test';
 import {openBacktestParameterOverlay} from '../support/backtest-parameter-overlay-helper.mjs';
+
+async function waitForPanelExpansion(panel) {
+    // Native toggle events start height animations after the open attribute changes.
+    await panel.evaluate(async (element) => {
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        await Promise.allSettled(element.getAnimations({subtree: true})
+            .filter((animation) => animation.effect?.target instanceof HTMLDetailsElement)
+            .map((animation) => animation.finished));
+    });
+}
 
 for (const colorScheme of ['light', 'dark']) {
     for (const width of [1024, 390]) {
@@ -67,8 +77,12 @@ for (const colorScheme of ['light', 'dark']) {
             await expect(page.locator('#trade_strategy_params_panel > details[open]')).toHaveCount(3);
             const factorGroups = page.locator('[data-collapse="factors"] .strategy-factor-group');
             await expect(factorGroups).toHaveCount(5);
+            const parameterPanel = page.locator('#trade_strategy_params_panel');
+            await waitForPanelExpansion(parameterPanel);
             for (const group of await factorGroups.all()) {
                 await group.locator(':scope > summary').click();
+                await expect(group).toHaveJSProperty('open', true);
+                await waitForPanelExpansion(parameterPanel);
             }
             await expect(page.locator('.strategy-factor-group[open]')).toHaveCount(5);
             await expect(page.locator('[data-collapse="factors"] [data-strategy-param-key]')).toHaveCount(36);

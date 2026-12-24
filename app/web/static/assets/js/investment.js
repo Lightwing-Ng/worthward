@@ -1,7 +1,7 @@
 /**
  * Investment workspace composition entry.
  *
- * Code version: v2.186.0
+ * Code version: v2.186.1
  * - Changed: Compare the portfolio and one ticker on a common calendar axis.
  * - Changed: Refresh active quotes every 15 seconds and show quote status and time.
  * - Optimized: Reuse valuations and render the selected history page once.
@@ -103,7 +103,7 @@
  */
 
 import './loading-indicator.js?v=loading-indicator-v1.0.0';
-import {createInvestmentBindingPaginationRuntime} from './investment/runtime/binding-pagination.js?v=investment-binding-pagination-v1.0.0';
+import {createInvestmentBindingPaginationRuntime} from './investment/runtime/binding-pagination.js?v=investment-binding-pagination-v1.0.1';
 import {createInvestmentDividendAttributionRuntime} from './investment/runtime/dividend-attribution.js?v=investment-dividend-attribution-v1.0.0';
 import {
     adaptInvestmentImportProcessLists,
@@ -234,7 +234,7 @@ const chartAxis = window.WORTHWARD_CHART_AXIS || {};
 const preferenceStorage = window.WORTHWARD_STORAGE || {local: window.localStorage};
 
 window.WORTHWARD_INVESTMENT_MODULE_VERSIONS = Object.freeze({
-    entry: 'v2.186.0',
+    entry: 'v2.186.1',
     chartOrbit: INVESTMENT_CHART_ORBIT_MODULE_VERSION,
     dataUtils: INVESTMENT_DATA_UTILS_MODULE_VERSION,
     importFeedback: INVESTMENT_IMPORT_FEEDBACK_MODULE_VERSION,

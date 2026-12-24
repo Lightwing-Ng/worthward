@@ -1,7 +1,8 @@
 /**
  * Binding controls, pagination, and transaction selection.
  *
- * Code version: v1.0.0
+ * Code version: v1.0.1
+ * - Fixed: Keep the currency menu inside short viewports.
  * - Added: Extracted from the Investment workspace composition root.
  */
 
@@ -1149,16 +1150,33 @@ function openInvestmentCurrencyFilterDropdown(field) {
                     </button>`;
         }).join('');
         const rect = trigger.getBoundingClientRect();
+        const viewport = window.visualViewport;
+        const gap = 4;
+        const margin = 8;
+        const left = (viewport?.offsetLeft ?? 0) + margin;
+        const top = (viewport?.offsetTop ?? 0) + margin;
+        const width = Math.max(0, (viewport?.width ?? window.innerWidth) - margin * 2);
+        const bottom = top + (viewport?.height ?? window.innerHeight) - margin * 2;
+        const menuWidth = Math.min(width, Math.max(120, rect.width));
         dropdown.dataset.filterOwner = field.dataset.filterId || '';
         document.body.appendChild(dropdown);
         Object.assign(dropdown.style, {
             position: 'fixed',
-            left: `${Math.round(rect.left)}px`,
-            top: `${Math.round(rect.bottom + 4)}px`,
-            width: `${Math.max(120, Math.round(rect.width))}px`,
+            left: `${Math.max(left, Math.min(rect.left, left + width - menuWidth))}px`,
+            right: 'auto',
+            minWidth: '0',
+            width: `${menuWidth}px`,
             zIndex: '10002',
         });
         dropdown.hidden = false;
+        // The chart can leave the transaction header just above the bottom edge.
+        const below = Math.max(0, bottom - rect.bottom - gap);
+        const above = Math.max(0, rect.top - top - gap);
+        const height = dropdown.offsetHeight;
+        const opensAbove = height > below && above > below;
+        const visibleHeight = Math.min(height, opensAbove ? above : below);
+        dropdown.style.maxHeight = `${visibleHeight}px`;
+        dropdown.style.top = `${opensAbove ? rect.top - gap - visibleHeight : rect.bottom + gap}px`;
         trigger.setAttribute('aria-expanded', 'true');
         field.classList.add('is-open');
         dropdown.querySelectorAll('[data-investment-currency-filter-option]').forEach((option) => {
