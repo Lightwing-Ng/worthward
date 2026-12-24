@@ -1,7 +1,7 @@
 /**
  * Holdings workspace rendering and navigation.
  *
- * Code version: v1.10.1
+ * Code version: v1.11.0
  * - Changed: Show pending settlement on the single Cash amount.
  * - Added: Disclose pending settlement and broker coverage in current cash.
  * - Fixed: Keep the clicked ticker row in view throughout expansion.
@@ -164,14 +164,7 @@ function renderHoldingsTable(
 
         const normalizedSummaryScope = window.WORTHWARD_INVESTMENT_FILTERS?.normalizeSummaryScope(summaryScope) || 'all';
         const summarySummaries = normalizedSummaryScope === 'all' ? summaries : filteredSummaries;
-        const summaryCountLabel = window.WORTHWARD_INVESTMENT_FILTERS?.buildSummaryCountLabel({
-            allCount: summaries.length,
-            filteredCount: filteredSummaries.length,
-            scope: normalizedSummaryScope,
-        }) || `${summaries.length} total`;
         const openSummaries = summarySummaries.filter((summary) => summary.hasOpenPosition);
-        const openCount = openSummaries.length;
-        const closedCount = summarySummaries.length - openCount;
         const pnlCoverage = normalizedSummaryScope === 'all' && holdingsSummaryMetrics?.pnlCoverage
             ? holdingsSummaryMetrics.pnlCoverage
             : runtime.getInvestmentAggregatePnlCoverage(summarySummaries);
@@ -278,7 +271,7 @@ function renderHoldingsTable(
             const lastClass = runtime.resolveInvestmentLastPriceToneClass(summary.lastPrice, summary.ticker);
             const dailyPnl = runtime.resolveInvestmentHoldingDailyPnl(summary);
             const dailyLastPriceChange = runtime.resolveInvestmentHoldingDailyPriceChange(summary);
-            const liveBadgeEligible = runtime.shouldShowInvestmentHoldingLiveBadge(summary.ticker);
+            const dailyBadge = runtime.getInvestmentHoldingDailyBadge(summary.ticker);
 
             return `
                 <tr data-investment-holdings-ticker="${runtime.escapeHtml(summary.ticker)}">
@@ -319,7 +312,7 @@ function renderHoldingsTable(
                                             nextValue,
                                             summary.quoteCurrency,
                                         ),
-                                        liveEligible: liveBadgeEligible,
+                                        ...dailyBadge,
                                     },
                                 )
                                 : ''}
@@ -368,7 +361,7 @@ function renderHoldingsTable(
                                     'daily_unrealized_pnl',
                                     summary.ticker,
                                     unrealizedPnlUnavailable ? null : dailyPnl.unrealized,
-                                    { liveEligible: liveBadgeEligible },
+                                    dailyBadge,
                                 )
                                 : ''}
                         </span>
@@ -440,18 +433,17 @@ function renderHoldingsTable(
         const totalEquityClass = Number.isFinite(TOTAL_EQUITY) && TOTAL_EQUITY >= 0
             ? ' investment-holdings-value-positive'
             : ' investment-holdings-value-negative';
-        const hasLiveBadgeSession = runtime.hasInvestmentHoldingLiveBadgeSession(summarySummaries);
 
         const summaryRowHtml = `
             <tr class="investment-holdings-summary-row" data-table-summary-row data-pnl-coverage="${pnlCoverage.status}" title="${runtime.escapeHtml(pnlCoverage.missingTickers.length ? `P&L unavailable for: ${pnlCoverage.missingTickers.join(', ')}` : (pnlCoverage.cashFlowFxUnavailable ? 'Cash-flow FX unavailable' : ''))}" data-summary-scope="${normalizedSummaryScope}" data-summary-all-count="${summaries.length}" data-summary-filtered-count="${filteredSummaries.length}">
-                <td class="investment-holdings-cell investment-holdings-cell-center"></td>
+                <td class="investment-holdings-cell investment-holdings-cell-center">
+                    <button type="button" class="investment-holdings-overview-toggle"
+                            data-investment-holdings-overview-toggle aria-controls="investment_chart_panel"
+                            aria-label="Portfolio overview" title="Portfolio overview"
+                            aria-expanded="${runtime.state.investmentHoldingsOverviewExpanded === true}"></button>
+                </td>
                 <td class="investment-holdings-cell investment-holdings-cell-ticker">
                     <span class="investment-holdings-summary-ticker-body">
-                        <button type="button" class="investment-holdings-summary-instruments investment-holdings-overview-toggle"
-                                data-investment-holdings-overview-toggle aria-controls="investment_chart_panel"
-                                aria-expanded="${runtime.state.investmentHoldingsOverviewExpanded === true}">
-                            ${summaryCountLabel}; ${openCount} open, ${closedCount} closed
-                        </button>
                         <span class="investment-holdings-summary-metrics">
                             <span class="investment-holdings-summary-metric-row">
                                 <span class="investment-holdings-summary-metric-values">
@@ -539,7 +531,7 @@ function renderHoldingsTable(
                             'summary_daily_unrealized_pnl',
                             '',
                             totalDailyPnl.unrealized,
-                            { liveEligible: hasLiveBadgeSession },
+                            runtime.getInvestmentSummaryDailyBadge(summarySummaries),
                         ) : ''}
                     </span>
                 </td>

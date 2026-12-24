@@ -1,7 +1,7 @@
 /**
  * Holdings live values and Stock-details panel rendering.
  *
- * Code version: v1.10.0
+ * Code version: v1.10.1
  * - Changed: Show the source, timing, and status of US prices.
  * - Changed: Index each loaded close history once and accept a quote batch's valuation.
  * - Changed: Keep the pending settlement marker on Holdings cash during quote updates.
@@ -219,13 +219,14 @@ function renderInvestmentHoldingsDailyPnlBadge(
         {
             formatter = runtime.formatSignedHoldingsMoney,
             hideZeroValue = false,
-            liveEligible = true,
+            eligible = true,
+            delayedTitle = '',
             ariaLabel = '',
         } = {},
     ) {
         const numericValue = runtime.parseInvestmentOptionalNumber(value);
         const hasNumericValue = numericValue !== null;
-        const isVisible = liveEligible && hasNumericValue && !(
+        const isVisible = eligible && hasNumericValue && !(
             hideZeroValue && Math.abs(numericValue) < runtime.INVESTMENT_DAILY_PNL_DISPLAY_EPSILON
         );
         const displayText = hasNumericValue ? formatter(numericValue) : '-';
@@ -233,11 +234,15 @@ function renderInvestmentHoldingsDailyPnlBadge(
             ? getInvestmentHoldingsDailyPnlBadgeToneClass(numericValue)
             : '';
         const accessibleLabel = String(ariaLabel || '').trim();
+        const delayed = delayedTitle ? runtime.escapeHtml(delayedTitle) : '';
+        const quoteAttributes = delayed
+            ? ` data-quote-status="delayed" title="${delayed}" aria-description="${delayed}"`
+            : '';
         const accessibilityAttributes = accessibleLabel
             ? ` aria-label="${runtime.escapeHtml(accessibleLabel)}" title="${runtime.escapeHtml(accessibleLabel)}"`
             : '';
         return `
-            <span class="investment-holdings-daily-pnl-badge${toneClass}"${isVisible ? '' : ' hidden'}${accessibilityAttributes}>
+            <span class="investment-holdings-daily-pnl-badge${toneClass}"${isVisible ? '' : ' hidden'}${accessibilityAttributes}${quoteAttributes}>
                 <span class="trade-metric-value investment-stock-details-metric-value investment-holdings-daily-pnl-badge-value"
                       ${field === 'daily_unrealized_pnl' ? 'data-animated-number' : ''}
                       data-investment-live-field="${runtime.escapeHtml(field)}"
@@ -255,13 +260,14 @@ function updateInvestmentHoldingsDailyPnlBadge(
         {
             formatter = runtime.formatSignedHoldingsMoney,
             hideZeroValue = false,
-            liveEligible = true,
+            eligible = true,
+            delayedTitle = '',
         } = {},
     ) {
         if (!(node instanceof HTMLElement)) return;
         const numericValue = runtime.parseInvestmentOptionalNumber(value);
         const hasNumericValue = numericValue !== null;
-        const isVisible = liveEligible && hasNumericValue && !(
+        const isVisible = eligible && hasNumericValue && !(
             hideZeroValue && Math.abs(numericValue) < runtime.INVESTMENT_DAILY_PNL_DISPLAY_EPSILON
         );
         const displayText = hasNumericValue ? formatter(numericValue) : '-';
@@ -274,13 +280,26 @@ function updateInvestmentHoldingsDailyPnlBadge(
         }
         const badge = node.closest('.investment-holdings-daily-pnl-badge');
         if (!(badge instanceof HTMLElement)) return;
-        badge.hidden = !isVisible;
+        syncInvestmentDailyBadge(badge, isVisible, delayedTitle);
         badge.classList.toggle(
             'investment-holdings-daily-pnl-badge-neutral',
             isVisible && Math.abs(numericValue) < runtime.INVESTMENT_DAILY_PNL_DISPLAY_EPSILON,
         );
         badge.classList.toggle('investment-holdings-daily-pnl-badge-positive', isVisible && numericValue > 0);
         badge.classList.toggle('investment-holdings-daily-pnl-badge-negative', isVisible && numericValue < 0);
+    }
+
+function syncInvestmentDailyBadge(badge, visible, delayedTitle) {
+        badge.hidden = !visible;
+        if (delayedTitle) {
+            badge.dataset.quoteStatus = 'delayed';
+            badge.title = delayedTitle;
+            badge.setAttribute('aria-description', delayedTitle);
+        } else if (badge.dataset.quoteStatus === 'delayed') {
+            delete badge.dataset.quoteStatus;
+            badge.removeAttribute('title');
+            badge.removeAttribute('aria-description');
+        }
     }
 
 function syncInvestmentHoldingsLiveBadgeVisibility() {
@@ -292,7 +311,7 @@ function syncInvestmentHoldingsLiveBadgeVisibility() {
             syncInvestmentQuoteAttributes(
                 row.querySelector('[data-investment-live-field="last"]'), row.dataset.investmentHoldingsTicker,
             );
-            const liveEligible = runtime.shouldShowInvestmentHoldingLiveBadge(
+            const {eligible, delayedTitle} = runtime.getInvestmentHoldingDailyBadge(
                 row.dataset.investmentHoldingsTicker,
             );
             for (const field of ['daily_last_price', 'daily_unrealized_pnl']) {
@@ -303,7 +322,7 @@ function syncInvestmentHoldingsLiveBadgeVisibility() {
                 );
                 const badge = node.closest('.investment-holdings-daily-pnl-badge');
                 if (badge instanceof HTMLElement) {
-                    badge.hidden = !liveEligible || numericValue === null;
+                    syncInvestmentDailyBadge(badge, eligible && numericValue !== null, delayedTitle);
                 }
             }
         });
@@ -317,8 +336,8 @@ function syncInvestmentHoldingsLiveBadgeVisibility() {
             );
             const badge = summaryUnrealizedNode.closest('.investment-holdings-daily-pnl-badge');
             if (badge instanceof HTMLElement) {
-                badge.hidden = !runtime.hasInvestmentHoldingLiveBadgeSession()
-                    || numericValue === null;
+                const {eligible, delayedTitle} = runtime.getInvestmentSummaryDailyBadge();
+                syncInvestmentDailyBadge(badge, eligible && numericValue !== null, delayedTitle);
             }
         }
     }
@@ -710,6 +729,7 @@ function syncInvestmentHoldingsRealtimeValues(realtimeState = getInvestmentHoldi
                         : (summary.unrealizedPnl === null ? '-' : runtime.formatHoldingsMoney(summary.unrealizedPnl)),
                     unrealizedPnlUnavailable ? null : summary.unrealizedPnl,
                 );
+                const dailyBadge = runtime.getInvestmentHoldingDailyBadge(summary.ticker);
                 updateInvestmentHoldingsDailyPnlBadge(
                     dailyLastPriceNode,
                     resolveInvestmentHoldingDailyPriceChange(summary),
@@ -718,7 +738,7 @@ function syncInvestmentHoldingsRealtimeValues(realtimeState = getInvestmentHoldi
                             nextValue,
                             summary.quoteCurrency,
                         ),
-                        liveEligible: runtime.shouldShowInvestmentHoldingLiveBadge(summary.ticker),
+                        ...dailyBadge,
                     },
                 );
                 updateInvestmentHoldingsDailyPnlBadge(
@@ -730,7 +750,7 @@ function syncInvestmentHoldingsRealtimeValues(realtimeState = getInvestmentHoldi
                 updateInvestmentHoldingsDailyPnlBadge(
                     dailyUnrealizedNode,
                     unrealizedPnlUnavailable ? null : resolveInvestmentHoldingDailyPnl(summary).unrealized,
-                    {liveEligible: runtime.shouldShowInvestmentHoldingLiveBadge(summary.ticker)},
+                    dailyBadge,
                 );
                 runtime.updateInvestmentLiveValueNode(
                     weightNode,
@@ -936,7 +956,7 @@ function syncInvestmentHoldingsRealtimeValues(realtimeState = getInvestmentHoldi
         updateInvestmentHoldingsDailyPnlBadge(
             summaryDailyUnrealizedNode,
             hasUnrealizedPnlUnavailable ? null : totalDailyPnl.unrealized,
-            {liveEligible: runtime.hasInvestmentHoldingLiveBadgeSession(summaries)},
+            runtime.getInvestmentSummaryDailyBadge(summaries),
         );
         runtime.updateInvestmentLiveValueNode(summaryWeightNode, runtime.formatHoldingsPercent(totalWeight), totalWeight);
         if (runtime.getInvestmentBrokerSummarySelectedCode() === 'all') {

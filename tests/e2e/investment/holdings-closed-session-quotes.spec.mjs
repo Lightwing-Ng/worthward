@@ -1,4 +1,4 @@
-/* Holdings quote fallback and overnight rollover. Code version: v1.2.0 */
+/* Holdings quote fallback and overnight rollover. Code version: v1.3.0 */
 
 import {expect, test} from '@playwright/test';
 import {mockInvestmentReadApis} from '../critical_flows/support.mjs';
@@ -205,4 +205,74 @@ test('Holdings restores the baseline when a later overnight response omits a tic
     await expect(value(spy, 'last')).toHaveAttribute('data-investment-live-number', '120');
     await expect(value(spy, 'market_value')).toHaveAttribute('data-investment-live-number', '1200');
     await expect(badges(spy)).toHaveCount(0);
+});
+
+test('Holdings shows dated daily P&L for a quiet overnight holding and its mixed summary', async ({page}) => {
+    await page.clock.setFixedTime(new Date('2026-12-21T04:27:00Z'));
+    const tickers = ['QQQI', 'DRAM', 'EUV'];
+    const session = {session: 'overnight', session_date: '2026-12-21'};
+    const quote = (ticker, price, time, status = 'live') => ({
+        ...session, ticker, price, status, source: 'longbridge', market: 'US',
+        timestamp: '2026-12-20 ' + time.slice(0, 5), observed_at: '2026-12-20T' + time + '-05:00',
+    });
+    const fresh = [quote('QQQI', 101, '23:26:01'), quote('DRAM', 102, '23:26:22')];
+    let quotes = [...fresh, quote('EUV', 99, '22:31:33', 'delayed')];
+    await mockInvestmentReadApis(page, {
+        startingCash: 10_000,
+        transactions: tickers.map((ticker, index) => ({
+            ledger_no: index + 1, broker: 'ibkr', date: '2026-12-17', type: 'buy',
+            ticker, currency: 'USD', quantity: 10, price: 90, amount: -900,
+        })),
+        priceHistoryByTicker: Object.fromEntries(tickers.map(ticker => [
+            ticker, [{date: '2026-12-17', close: 90}, {date: '2026-12-18', close: 100}],
+        ])),
+        marketSession: {...session, is_trading_day: true, is_realtime_allowed: true},
+        realtimeQuotes: [], intradayRows: () => [],
+    });
+    await page.route('**/api/investment/realtime-quotes?*', route => route.fulfill({json: {success: true, quotes}}));
+    await page.goto('/trade/investment?view=holdings');
+    const panel = page.locator('#investment_holdings_panel');
+    const row = (ticker) => panel.locator(`.investment-holdings-table-scroll tr[data-investment-holdings-ticker="${ticker}"]`);
+    const badge = (root, field) => root.locator(`.investment-holdings-daily-pnl-badge:has([data-investment-live-field="${field}"])`);
+    const daily = (ticker) => badge(row(ticker), 'daily_unrealized_pnl');
+    const total = badge(panel, 'summary_daily_unrealized_pnl');
+    const expectAmount = async (element, amount) => {
+        await expect(element).toBeVisible();
+        await expect(element.locator('[data-investment-live-number]')).toHaveAttribute('data-investment-live-number', String(amount));
+    };
+    const last = row('EUV').locator('[data-investment-live-field="last"]');
+    await expect(last).toHaveAttribute('data-quote-status', 'delayed');
+    await expectAmount(daily('QQQI'), 10);
+    await expectAmount(daily('DRAM'), 20);
+    await expectAmount(daily('EUV'), -10);
+    await expectAmount(badge(row('EUV'), 'daily_last_price'), -1);
+    await expectAmount(total, 20);
+    await expect(total).toHaveAttribute('title', /EUV · Delayed.*22:31:33 ET/);
+    await expect(daily('EUV')).toHaveAttribute('aria-description', /Delayed.*22:31:33 ET/);
+    for (const item of [daily('EUV'), total]) {
+        await expect(item).toHaveAttribute('data-quote-status', 'delayed');
+        const layout = await item.evaluate(el => {
+            const css = getComputedStyle(el);
+            const clock = getComputedStyle(el, '::before');
+            const valueWidth = el.querySelector('[data-investment-live-number]').getBoundingClientRect().width;
+            return {
+                mask: clock.maskImage,
+                extra: el.getBoundingClientRect().width - valueWidth
+                    - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight),
+            };
+        });
+        expect(layout.mask).toContain('clock');
+        expect(Math.abs(layout.extra)).toBeLessThan(1);
+    }
+    await expect(panel.locator('.is-investment-realtime-pulse')).toHaveCount(0);
+    await expect(panel.locator('[data-investment-equity-live-marker]:visible')).toHaveCount(0);
+    quotes = [...fresh, quote('EUV', 103, '23:26:59')];
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await expect(last).toHaveAttribute('data-quote-status', 'live');
+    await expectAmount(daily('EUV'), 30);
+    await expectAmount(total, 60);
+    for (const item of [daily('EUV'), total]) {
+        await expect(item).not.toHaveAttribute('data-quote-status', 'delayed');
+        await expect(item).not.toHaveAttribute('title', /Delayed/);
+    }
 });

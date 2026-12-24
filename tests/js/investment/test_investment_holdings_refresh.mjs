@@ -1,4 +1,4 @@
-/* Code version: v1.1.0
+/* Code version: v1.1.1
  * A Holdings refresh shares work only for the current prices and ledger.
  */
 import assert from 'node:assert/strict';
@@ -254,6 +254,35 @@ test('delayed valuations stay useful and a missing poll preserves the observatio
     assert.equal(runtime.shouldUseInvestmentUsRealtimeQuote({...liveQuote(14), timestamp: ''}), false);
 });
 
+test('a daily change needs a verified timestamp in the current session even when marked delayed', () => {
+    const quote = {
+        ...liveQuote(14), status: 'delayed',
+        timestamp: date + ' 08:11', observed_at: '2026-01-05T08:11:02-05:00',
+    };
+    const open = [{ticker: 'TEST', hasOpenPosition: true}];
+    runtime.getMoneyMarketTickerSet = () => new Set(['FUND']);
+    runtime.rememberInvestmentRealtimeQuotes([quote]);
+    assert.equal(runtime.getInvestmentHoldingDailyBadge('TEST').eligible, true);
+    assert.match(runtime.getInvestmentSummaryDailyBadge(open).delayedTitle, /TEST · Delayed.*08:11:02 ET/);
+    assert.equal(runtime.getInvestmentSummaryDailyBadge([...open, {ticker: 'FUND', hasOpenPosition: true}]).eligible, true);
+    assert.equal(runtime.getInvestmentSummaryDailyBadge([...open, {ticker: 'MISSING', hasOpenPosition: true}]).eligible, false);
+    assert.equal(runtime.getInvestmentSummaryDailyBadge([...open, {ticker: 'CLOSED', hasOpenPosition: false}]).eligible, true);
+    for (const changes of [
+        {observed_at: ''}, {source: 'unknown'}, {missing: true}, {session_date: buyDate},
+        {status: 'market_closed'}, {status: 'last_available'}, {status: 'unavailable'},
+        {session: 'overnight'}, {observed_at: '2026-01-05T08:15:02-05:00', timestamp: date + ' 08:15'},
+    ]) {
+        runtime.rememberInvestmentRealtimeQuotes([{...quote, ...changes}]);
+        assert.equal(runtime.getInvestmentHoldingDailyBadge('TEST').eligible, false, JSON.stringify(changes));
+        assert.equal(runtime.getInvestmentSummaryDailyBadge(open).eligible, false, JSON.stringify(changes));
+    }
+    runtime.rememberInvestmentRealtimeQuotes([quote]);
+    runtime.state.investmentMarketSessionState.next_status_change_at = '2026-01-05T08:14:59-05:00';
+    assert.equal(runtime.getInvestmentHoldingDailyBadge('TEST').eligible, false);
+    runtime.state.investmentMarketSessionState = {session: 'off', is_realtime_allowed: false};
+    assert.equal(runtime.getInvestmentSummaryDailyBadge(open).eligible, false);
+});
+
 test('an incomplete US batch cannot show a live total even if one price is current', () => {
     runtime.state.investmentProcessedTransactionsCache[0].aggregate_holdings.SECOND = 4;
     assert.equal(runtime.buildInvestmentRealtimeChartPoints([liveQuote(14)]).at(-1).is_realtime, undefined);
@@ -304,6 +333,8 @@ test('a blocked provider cannot keep an expired observation live or move its tim
     assert.equal(runtime.shouldShowInvestmentHoldingLiveBadge('TEST'), false);
     assert.equal(runtime.getInvestmentStockDetailsRealtimePulseTarget('TEST'), null);
     assert.equal(runtime.getInvestmentQuotePresentation('TEST').status, 'delayed');
+    assert.equal(runtime.getInvestmentHoldingDailyBadge('TEST').eligible, true);
+    assert.match(runtime.getInvestmentHoldingDailyBadge('TEST').delayedTitle, /Delayed.*08:12:01 ET/);
     assert.match(runtime.getInvestmentQuotePresentation('TEST').title, /08:12:01 ET/);
     assert.equal(runtime.state.investmentLatestPricesCache.TEST, 16);
 });

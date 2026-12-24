@@ -1,4 +1,4 @@
-/* Code version: v1.3.2
+/* Code version: v1.3.3
  * The inline Holdings share drawer follows its owning row.
  */
 import {expect, test} from '@playwright/test';
@@ -47,6 +47,10 @@ test('opens the Holdings summary independently of the single expanded ticker', a
     const euv = tickerDetails.filter({has: page.locator('#stock_panel .investment-stock-details-price-chart-card')});
     const dramRow = scroll.locator('tr[data-investment-holdings-ticker="DRAM"]');
     const summaryIndicator = summary.locator('td').first();
+    const overviewButton = summaryIndicator.getByRole('button', {name: 'Portfolio overview', exact: true});
+    await expect(overviewButton).toBeVisible();
+    await expect(summary).not.toContainText(/\d+ open, \d+ closed/);
+    await expect(summary.locator('.investment-holdings-summary-metric-label').first()).toHaveText('Cash');
     const dramLink = dramRow.locator('[data-investment-stock-link]');
     const toolbar = tickerDetails.locator('.investment-holding-detail-actions');
     const euvCollapse = toolbar.getByRole('button', {name: 'Collapse EUV details', exact: true});
@@ -64,6 +68,12 @@ test('opens the Holdings summary independently of the single expanded ticker', a
     await expect(summaryDetails).toBeHidden();
     await expect(euv).toHaveAttribute('data-investment-holding-detail', 'EUV');
     await expectNoChevron(summaryIndicator);
+    await overviewButton.press('Enter');
+    await expect(overviewButton).toHaveAttribute('aria-expanded', 'true');
+    await expect(summaryDetails).toBeVisible();
+    await overviewButton.press('Space');
+    await expect(overviewButton).toHaveAttribute('aria-expanded', 'false');
+    await expect(summaryDetails).toBeHidden();
     await expectNoChevron(dramLink);
     await expect(dramCollapse).toBeHidden();
     await expect(euvCollapse).toHaveJSProperty('tagName', 'BUTTON');
@@ -333,6 +343,9 @@ test('keeps the clicked ticker visible when switching after scrolling past an ex
     const aaplRow = scroll.locator('tr[data-investment-holdings-ticker="AAPL"]');
     const aaplLink = aaplRow.locator('[data-investment-stock-link]');
     await expect(scroll.locator('[data-investment-holding-detail="DRAM"]')).toBeVisible();
+    // The first visible detail can still be replaced by the final startup render.
+    await expect(page.locator('#investment_holdings_panel .investment-holdings-summary-row')).toBeVisible();
+    await expect(page.locator('#workspace_modal_overlay')).toBeHidden();
     await page.evaluate(() => document.fonts.ready);
     await aaplRow.evaluate((row) => {
         const viewport = row.closest('.investment-holdings-table-scroll');

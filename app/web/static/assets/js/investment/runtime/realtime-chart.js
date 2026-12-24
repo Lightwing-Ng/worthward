@@ -1,7 +1,7 @@
 /**
  * Realtime session, quote, and chart synchronization.
  *
- * Code version: v1.5.0
+ * Code version: v1.5.1
  * - Changed: Verify provider observations before showing live prices and chart markers.
  * - Fixed: Poll open positions first and avoid concurrent broker quote batches.
  * - Changed: Value the table and chart from the same quote batch.
@@ -374,13 +374,36 @@ function shouldShowInvestmentHoldingLiveBadge(ticker) {
         return shouldUseInvestmentUsRealtimeQuote(getInvestmentRealtimeQuoteForTicker(normalizedTicker));
     }
 
-function hasInvestmentHoldingLiveBadgeSession(summaries = runtime.state.investmentTickerSummariesCache) {
-        const open = (Array.isArray(summaries) ? summaries : []).filter((summary) => summary?.hasOpenPosition);
-        if (!open.some((summary) => shouldShowInvestmentHoldingLiveBadge(summary.ticker))) return false;
-        if (!getSafeInvestmentMarketSessionState()?.is_realtime_allowed) return true;
-        const funds = runtime.getMoneyMarketTickerSet();
-        return !open.some(({ticker}) => !isInvestmentHongKongTicker(ticker)
-            && !funds.has(ticker) && !shouldShowInvestmentHoldingLiveBadge(ticker));
+function getInvestmentHoldingDailyBadge(ticker) {
+        if (shouldShowInvestmentHoldingLiveBadge(ticker)) return {eligible: true};
+        const quote = getInvestmentRealtimeQuoteForTicker(ticker);
+        // Only a timestamped observation in this active session can supply a
+        // delayed daily change. Never promote it to a live marker or pulse.
+        if (!quote?.observed_at || getInvestmentQuoteMarket(quote) !== 'US') return {eligible: false};
+        const observation = getInvestmentUsObservation(quote);
+        const calendar = getSafeInvestmentMarketSessionState();
+        if (getInvestmentUsQuoteStatus(quote, observation) !== 'delayed'
+            || !isInvestmentUsObservationInSession(quote, observation, calendar)) return {eligible: false};
+        return {eligible: true, delayedTitle: getInvestmentQuotePresentation(ticker).title};
+    }
+
+function getInvestmentSummaryDailyBadge(summaries = runtime.state.investmentTickerSummariesCache) {
+        const usActive = getSafeInvestmentMarketSessionState()?.is_realtime_allowed;
+        const delayed = [];
+        let eligible = false;
+        for (const summary of Array.isArray(summaries) ? summaries : []) {
+            if (!summary?.hasOpenPosition) continue;
+            const {ticker} = summary;
+            const badge = getInvestmentHoldingDailyBadge(ticker);
+            if (badge.eligible) {
+                eligible = true;
+                if (badge.delayedTitle) delayed.push(`${ticker} · ${badge.delayedTitle}`);
+            } else if (usActive && !isInvestmentHongKongTicker(ticker)
+                && !runtime.getMoneyMarketTickerSet().has(ticker)) {
+                return {eligible: false};
+            }
+        }
+        return {eligible, delayedTitle: delayed.join('\n')};
     }
 
 function shiftInvestmentCalendarDateKey(dateKey, dayDelta = 0) {
@@ -427,6 +450,18 @@ function getInvestmentUsObservation(quote) {
         return {local, tradingDate, observed, age: (now - observed) / 1000};
     }
 
+function isInvestmentUsObservationInSession(quote, observation, calendar) {
+        return Boolean(calendar?.is_realtime_allowed && observation
+            && !(Date.parse(calendar.next_status_change_at) <= Date.now())
+            && usQuoteSources.has(quote.source)
+            && observation.age >= 0
+            && getInvestmentRealtimeQuoteDateKey(quote) === observation.tradingDate
+            && calendar.session_date === observation.tradingDate
+            && calendar.session === quote.session
+            && getInvestmentRealtimeClockSession() === quote.session
+            && getInvestmentRealtimeClockSession(observation.observed) === quote.session);
+    }
+
 function getInvestmentUsQuoteStatus(quote, observation = quote && getInvestmentUsObservation(quote)) {
         if (!quote || quote.status === 'unavailable') return 'unavailable';
         if (quote.missing) return 'last_available';
@@ -435,15 +470,8 @@ function getInvestmentUsQuoteStatus(quote, observation = quote && getInvestmentU
         }
         const calendar = getSafeInvestmentMarketSessionState();
         if (!calendar?.is_realtime_allowed) return calendar?.session === 'off' ? 'market_closed' : 'last_available';
-        if (Date.parse(calendar.next_status_change_at) <= Date.now()) return 'last_available';
-        if (!observation || !usQuoteSources.has(quote.source)) return 'last_available';
-        const {age, tradingDate, local, observed} = observation;
-        if (age < 0
-            || getInvestmentRealtimeQuoteDateKey(quote) !== tradingDate
-            || calendar.session_date !== tradingDate
-            || calendar.session !== quote.session
-            || getInvestmentRealtimeClockSession() !== quote.session
-            || getInvestmentRealtimeClockSession(observed) !== quote.session) return 'last_available';
+        if (!isInvestmentUsObservationInSession(quote, observation, calendar)) return 'last_available';
+        const {age, local} = observation;
         if (age > MAX_LIVE_AGE_SECONDS || Number(quote.age_seconds) > MAX_LIVE_AGE_SECONDS
             || (calendar.exchange_overnight_phase === 'exchange_session' && local.hour === 20)) return 'delayed';
         return 'live';
@@ -1544,7 +1572,8 @@ function applyInvestmentAggregatePnlAvailability(tickerSummaries = []) {
         getInvestmentHongKongClockSession,
         refreshInvestmentQuoteFreshness,
         shouldShowInvestmentHoldingLiveBadge,
-        hasInvestmentHoldingLiveBadgeSession,
+        getInvestmentHoldingDailyBadge,
+        getInvestmentSummaryDailyBadge,
         shiftInvestmentCalendarDateKey,
         getInvestmentQuotePresentation,
         shouldUseInvestmentUsRealtimeQuote,

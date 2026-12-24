@@ -1,6 +1,6 @@
 # Architecture guide
 
-Documentation version: `v1.153.0`
+Documentation version: `v1.153.1`
 
 ## Canonical SQLite persistence
 
@@ -991,6 +991,22 @@ A prior completed session can supply a `last_available` value during overnight
 trading or a `market_closed` value during closure. Responses identify
 `missing_tickers`, `failures`, and `partial` explicitly.
 
+Holdings displays the daily price change and unrealized P&L for a delayed US
+quote when its source timestamp belongs to the active session and trading
+date. The regular close remains the baseline. A clock sits outside the
+badge so that the amount keeps the same padding and alignment. Its tooltip
+gives the source and observation time. The daily summary
+lists each delayed contributor and stays hidden if a required quote or prior
+close is unavailable. Delayed prices never enable the live chart or pulse.
+
+The Holdings summary starts with Cash and omits the instrument count.
+Clicking the summary or activating its Portfolio overview button in the
+first column toggles the chart.
+
+Holdings retries interrupted image loads after 1, 4 and 15 seconds while the
+page is visible. Returning to the page or reconnecting retries failed logos
+without replacing healthy images or probing tickers without a supplied URL.
+
 History freshness additionally considers completed US regular-session gaps.
 The date-column projection counts distinct minutes for six months and daily
 observations for a year, starting with available history. Automatic repair
@@ -1910,6 +1926,26 @@ second broker balance ledger. Its accounting boundaries are explicit:
 The implementation lives in `app/web/static/assets/js/investment.js` and
 `app/web/static/assets/js/investment/data-utils.js`; regression coverage must
 assert both historical continuity and current-endpoint equality.
+
+## Stock details tooltip income
+
+Stock details shows cumulative net dividends and realized trading P&L in the
+portfolio base currency through the hovered ledger day, including earlier
+dates outside the selected range. Net dividends use the Metrics classification
+for distributions, payments in lieu, signed withholding and tax corrections.
+Transfers and reinvested shares earn no additional income at acquisition.
+The tooltip uses the Holdings realized timeline and each account's conversion
+rate. When a broker baseline combines income with an earlier or later disposal,
+cash returns to its posting date. Other realized adjustments stay separate.
+The overnight endpoint identifies the session date if it differs from the
+quote's calendar date. A missing basis leaves trading P&L unavailable.
+
+The right margin of a current chart lets the pointer reach the last live
+quote even when a nearby trade marker overlaps it. The position and income
+include postings through the trading date. If the ledger is ahead of the
+latest price, hovering in the margin shows the latest posting day with
+market value and unrealized P&L unavailable. This adds no price point and
+leaves the prior close and its historical position intact.
 
 ## Overview Tooltip P&L contract
 

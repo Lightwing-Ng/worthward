@@ -1,7 +1,7 @@
 /**
  * Stock-details state and transaction-history filters.
  *
- * Code version: v1.6.1
+ * Code version: v1.6.2
  * - Fixed: Refresh splitter constraints after releasing the temporary view height.
  * - Changed: The portfolio summary opens independently within Holdings.
  * - Changed: Stock details renders reconciled total-equity allocation percentages.
@@ -651,6 +651,9 @@ function setInvestmentTickerLogoVisibility(logo, placeholder, isLoaded) {
         }
     }
 
+    const logoRetries = new WeakMap();
+    const logoRetryDelays = [1_000, 4_000, 15_000];
+
 function syncInvestmentTickerLogoAsset(logo, placeholder, logoUrl, altText = '') {
         const normalizedUrls = normalizeInvestmentLogoUrlList(logoUrl);
         if (!(logo instanceof HTMLImageElement)) {
@@ -659,6 +662,8 @@ function syncInvestmentTickerLogoAsset(logo, placeholder, logoUrl, altText = '')
             }
             return;
         }
+        clearTimeout(logoRetries.get(logo));
+        logoRetries.delete(logo);
         logo.onload = null;
         logo.onerror = null;
         if (!normalizedUrls.length) {
@@ -670,12 +675,28 @@ function syncInvestmentTickerLogoAsset(logo, placeholder, logoUrl, altText = '')
         }
         logo.alt = altText;
         logo.loading = 'eager';
+        let retryIndex = 0;
         const tryLoadAtIndex = (index) => {
             const nextUrl = normalizedUrls[index];
             if (!nextUrl) {
+                logo.onload = null;
+                logo.onerror = null;
                 delete logo.dataset.requestedSrc;
                 logo.removeAttribute('src');
                 setInvestmentTickerLogoVisibility(logo, placeholder, false);
+                // A failed request must not permanently bind a placeholder on a long-lived page.
+                if (logo.dataset.logoFallbackBound === '1') {
+                    delete logo.dataset.logoFallbackBound;
+                    const delay = logoRetryDelays[retryIndex++];
+                    if (delay && logo.isConnected) {
+                        logoRetries.set(logo, setTimeout(() => {
+                            logoRetries.delete(logo);
+                            if (!logo.isConnected || document.hidden || runtime.state.investmentPageDisposed) return;
+                            logo.dataset.logoFallbackBound = '1';
+                            tryLoadAtIndex(0);
+                        }, delay));
+                    }
+                }
                 return;
             }
             logo.dataset.requestedSrc = nextUrl;
@@ -693,9 +714,7 @@ function syncInvestmentTickerLogoAsset(logo, placeholder, logoUrl, altText = '')
             if (logo.getAttribute('src') !== nextUrl) {
                 logo.src = nextUrl;
             }
-            if (logo.complete) {
-                finalize(Boolean(logo.naturalWidth && logo.naturalHeight));
-            }
+            if (logo.complete && logo.naturalWidth && logo.naturalHeight) finalize(true);
         };
         tryLoadAtIndex(0);
     }
