@@ -1,4 +1,4 @@
-/* Cash postings and trading results in the Stock details tooltip. Code version: v1.0.1 */
+/* Cash postings and trading results in the Stock details tooltip. Code version: v1.0.2 */
 import {expect, test} from '@playwright/test';
 import {mockInvestmentReadApis} from '../critical_flows/support.mjs';
 
@@ -120,42 +120,45 @@ for (const live of [true, false]) {
         await expect(canvas).toBeVisible();
         const last = () => canvas.evaluate(el => window.Chart.getChart(el)?.data.labels.at(-1));
         await expect.poll(last).toBe(live ? '2026-12-21 21:39' : '2026-12-18');
+        // The price labels can arrive before the expanding row receives pointer events.
+        await canvas.hover({trial: true});
         const edge = await canvas.evaluate(el => {
             const graph = window.Chart.getChart(el);
             const box = el.getBoundingClientRect();
             const points = graph.getDatasetMeta(0).data;
             const point = points.at(-1);
             return {
-                right: box.right - 3,
-                end: box.left + point.x,
-                close: box.left + points[graph.data.labels.indexOf('2026-12-18')].x,
-                y: box.top + point.y,
+                right: box.width - 3,
+                end: point.x * box.width / graph.width,
+                close: points[graph.data.labels.indexOf('2026-12-18')].x * box.width / graph.width,
+                y: point.y * box.height / graph.height,
             };
         });
         const {tooltip} = stockTooltip(page);
+        const hoverAt = x => canvas.hover({position: {x, y: edge.y}});
         const value = name => tooltip.locator('.chart-tooltip-row').filter({
             has: page.getByText(name, {exact: true}),
         }).locator('.chart-tooltip-value');
-        await page.mouse.move(edge.right, edge.y);
+        await hoverAt(edge.right);
         await expect(tooltip).toHaveClass(/is-visible/);
         await expect(tooltip).toContainText('22 Dec 2026');
         await expect(value('Net dividends')).toHaveText('25.00');
         await expect(value('Position')).toHaveText('13');
         if (live) {
             await expect(value('Market value')).toHaveText('663.00');
-            await page.mouse.move(Math.round(edge.end), edge.y);
+            await hoverAt(edge.end);
             await expect(value('Net dividends')).toHaveText('25.00');
         } else {
             await expect(page.locator('[data-investment-stock-details-live-marker]')).toBeHidden();
             await expect(value('Market value')).toHaveText('--');
         }
-        await page.mouse.move(Math.floor(edge.close), edge.y);
+        await hoverAt(Math.floor(edge.close));
         await expect(value('Net dividends')).toHaveText('10.00');
         await expect(value('Position')).toHaveText('11');
         await expect(tooltip.locator('.chart-tooltip-date')).toContainText('18 Dec 2026');
         await expect(tooltip).not.toContainText('22 Dec 2026');
         if (!live) {
-            await page.mouse.move(edge.right, edge.y);
+            await hoverAt(edge.right);
             await expect(value('Market value')).toHaveText('--');
             hasQuote = true;
             await page.evaluate(() => window.dispatchEvent(new Event('online')));
