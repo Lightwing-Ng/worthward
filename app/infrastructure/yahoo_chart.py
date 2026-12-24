@@ -1,7 +1,7 @@
 """
 Direct Yahoo Chart API transport for daily and intraday market history fallback.
 
-Code version: v0.3.1
+Code version: v0.4.0
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ from urllib.request import Request
 
 import pandas as pd
 
+from app.core.markets.identity import PRICE_QUOTE_CURRENCY_ATTR, normalize_quote_currency
 from app.infrastructure.runtime_network import open_scoped_network_url as urlopen
 
 YAHOO_CHART_ENDPOINT = "https://query1.finance.yahoo.com/v8/finance/chart"
@@ -155,8 +156,11 @@ def _parse_chart_payload(payload: object, ticker: str, *, interval: str = "1d") 
     adjusted = indicators.get("adjclose")
     if isinstance(adjusted, list) and adjusted and isinstance(adjusted[0], dict):
         frame["Adj Close"] = _bounded_values(adjusted[0].get("adjclose"), row_count)
-    else:
+    elif is_intraday:
         frame["Adj Close"] = frame["Close"]
+    else:
+        # Daily adjusted closes are independent evidence. Absence is not parity.
+        frame["Adj Close"] = float("nan")
 
     frame["Dividends"] = 0.0
     events = result.get("events")
@@ -191,9 +195,12 @@ def _parse_chart_payload(payload: object, ticker: str, *, interval: str = "1d") 
     frame.index.name = "Date"
     frame = frame.loc[~frame.index.isna()].copy()
     frame = frame.loc[~frame.index.duplicated(keep="last")].sort_index()
-    frame = frame.dropna(subset=["Close", "Adj Close"])
+    frame = frame.dropna(subset=["Close", "Adj Close"] if is_intraday else ["Close"])
     if frame.empty:
         raise YahooChartError(f"Yahoo Chart returned no usable daily history for {ticker}.")
+    quote_currency = normalize_quote_currency(metadata.get("currency"))
+    if quote_currency is not None:
+        frame.attrs[PRICE_QUOTE_CURRENCY_ATTR] = quote_currency
     return frame
 
 
@@ -227,7 +234,7 @@ def download_yahoo_chart_history(
         interval: str = "1m",
         prepost: bool = False,
 ) -> pd.DataFrame:
-    """Download bounded intraday bars directly from Yahoo's Chart endpoint."""
+    """Download a bounded daily or intraday window from Yahoo's Chart endpoint."""
     request_obj = Request(
         _build_chart_url(
             ticker,

@@ -1,7 +1,7 @@
 """
 Tests for compare page ticker control rendering.
 
-Code version: v0.17.0
+Code version: v0.17.1
 """
 
 from __future__ import annotations
@@ -917,8 +917,12 @@ class ComparePageTests(unittest.TestCase):
             for ticker in ("QQQ", "AAPL")
         }
 
-        def _fetch_history(ticker: str, *_args: object, **_kwargs: object) -> pd.DataFrame:
-            return intraday_frames[ticker]
+        def _fetch_history(ticker: str, *_args: object, **kwargs: object) -> pd.DataFrame:
+            if kwargs.get("interval") == "1m":
+                return intraday_frames[ticker]
+            return close_frame_for_dates(
+                ["2026-08-25", "2026-08-26", "2026-08-27"], [101, 103, 105], dividends=[5, 10.3, 0],
+            )
 
         with _write_intraday_stores(intraday_frames) as temp_dir:
             with (
@@ -934,10 +938,20 @@ class ComparePageTests(unittest.TestCase):
                 patch("app.web.runtime.fetch_history", side_effect=_fetch_history),
                 patch("app.web.runtime.refresh_one_minute_store") as refresh_mock,
             ):
-                response = create_app().test_client().get(
-                    "/api/compare/live?ticker=QQQ&ticker=AAPL&period=3d"
-                    "&axis_date=2026-08-25&live_date=not-a-date&refresh=0"
-                )
+                client = create_app().test_client()
+                for query, position in (("", 115.3), ("&dividends=1", 115.5), ("&return=price", 105)):
+                    with self.subTest(query=query):
+                        response = client.get(
+                            "/api/compare/live?ticker=QQQ&ticker=AAPL&period=3d"
+                            f"&axis_date=2026-08-25&live_date=not-a-date&refresh=0{query}"
+                        )
+                        payload = response.get_json()
+                        self.assertEqual(response.status_code, 200, payload)
+                        self.assertEqual(payload["renderedRange"], {"start": "2026-08-25", "end": "2026-08-27"})
+                        series = payload["series"][0]
+                        expected = round((position / 99.5 - 1) * 100, 4)
+                        self.assertEqual([v for v in series["normalized_returns"] if v is not None][-1], expected)
+                        self.assertEqual(payload["performanceItems"][0]["ending_return"], expected)
 
         payload = response.get_json()
         self.assertEqual(response.status_code, 200, payload)
@@ -1274,6 +1288,43 @@ class ComparePageTests(unittest.TestCase):
         self.assertIn("10 Jan 2026 - 10 Jul 2026", html)
         self.assertIn('value="6mo" selected', html)
 
+    def test_return_comparison_uses_the_first_visible_close_and_only_later_distributions(self) -> None:
+        dates = ["2025-12-01", "2026-01-05", "2026-01-14", "2026-02-17", "2026-04-14", "2026-07-14"]
+        history = close_frame_for_dates(
+            dates, [105, 110, 100, 80, 100, 90], dividends=[0, 25, 5, 8, 4, 0],
+        )
+
+        def fetch(ticker, include_dividends, *, dividend_mode, **kwargs):
+            return market_data.select_price_series(history, include_dividends, dividend_mode)
+
+        with (
+            patch("app.web.runtime.ensure_latest_daily_caches", return_value=[]),
+            patch("app.web.runtime.fetch_history", side_effect=fetch),
+            patch("app.web.runtime.fetch_quote_profile", side_effect=quote_profile_stub),
+            patch("app.web.runtime.record_ticker_usage"),
+        ):
+            client = create_app().test_client()
+            for selection in ("range=6mo", "range=custom&from=2026-01-14&to=2026-07-14"):
+                for mode, returns in (
+                    ("&return=price", [0, -20, 0, -10]),
+                    ("", [0, -12, 12, 2]),
+                    ("&dividends=1", [0, -12, 14.4, 2.96]),
+                ):
+                    with self.subTest(selection=selection, mode=mode):
+                        response = client.get(f"/workspaces/compare?ticker=QQQ&ticker=QQQI&{selection}{mode}")
+                        html = response.get_data(as_text=True)
+                        self.assertEqual(response.status_code, 200)
+                        state = json.loads(re.search(
+                            r'<script id="worthward_state" type="application/json">(.*?)</script>', html, re.S
+                        ).group(1))
+                        series = state["chart"]["series"]
+                        self.assertEqual(len(series), 2)
+                        for item in series:
+                            self.assertEqual(item["normalized_returns"], returns)
+                            self.assertEqual(item["prices"], [100, 80, 100, 90])
+                        self.assertIn(f'data-numeric-display-value="{returns[-1]:.2f}%"', html)
+                        self.assertIn('data-numeric-display-value="46.67%"', html)
+
     def test_first_daily_close_draws_a_baseline_without_a_performance_result(self) -> None:
         dates = ["2025-11-19", "2026-11-18", "2026-11-19"]
         frames = {
@@ -1349,6 +1400,8 @@ class ComparePageTests(unittest.TestCase):
         self.assertIn('id="compare_summary_date_range"', html)
         self.assertIn('class="compare-summary-date-range"', html)
         self.assertNotIn("TTM yield", html)
+        self.assertIn('title="Cash dividends reinvested"', html)
+        self.assertIn('title="Cash distributions over the trailing 12 months divided by the closing price"', html)
         self.assertIn('data-workspace-mask="compare-ttm-dividend-yield"', html)
         self.assertIn('id="workspace_share_drawer_tickers"', html)
         self.assertIn('data-share-drawer="tickers"', html)

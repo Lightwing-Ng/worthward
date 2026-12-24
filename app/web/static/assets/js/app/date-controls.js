@@ -1,4 +1,4 @@
-/* Code version: v1.2.0 */
+/* Code version: v1.2.1 */
 (() => {
     const create = (context) => {
         const {
@@ -313,90 +313,31 @@
         const diffDaysUtc = (start, end) => Math.max(0, Math.round((end.getTime() - start.getTime()) / MS_PER_DAY));
 
         const getRenderedChartDateRange = () => {
-            if (["tickers", "prices"].includes(state.currentView) && periodSelect?.value === "1d") {
-                const displayRangeDate = parseOneDayTradingDateTextToIso(
-                    $("#compare_summary_date_range, .price-compare-range")?.textContent || "",
-                );
-                if (displayRangeDate) {
-                    return {
-                        start: displayRangeDate,
-                        end: displayRangeDate,
-                    };
-                }
+            // Same-page navigation keeps the form mounted and replaces the result metadata.
+            const rendered = state.periodMetadata?.renderedRange;
+            if (isOneDayExactDateMode()) {
+                // A live session can advance beyond the reference date on the one-day axis.
+                const summary = $("#compare_summary_date_range, .price-compare-range")?.textContent || "";
+                const day = [parseOneDayTradingDateTextToIso(summary), state.chart?.tradingDate,
+                    rendered?.end, exactTradingDateInput?.value].find((value) => parseIsoDate(value));
+                if (day) return {start: day, end: day};
             }
-            if (
-                ["tickers", "prices"].includes(state.currentView)
-                && (periodSelect?.value || defaults.period) === "1d"
-                && state.chart?.tradingDate
-            ) {
-                const tradingDate = String(state.chart.tradingDate || "");
-                if (parseIsoDate(tradingDate)) {
-                    return {
-                        start: tradingDate,
-                        end: tradingDate,
-                    };
-                }
-            }
-            if (isBacktestView) {
-                const dates = state.backtestResult?.chart?.dates;
-                if (Array.isArray(dates) && dates.length) {
-                    return {
-                        start: String(dates[0]),
-                        end: String(dates[dates.length - 1]),
-                    };
-                }
-            }
-            if (isDcaView) {
-                const dates = state.dcaResult?.chart?.dates;
-                if (Array.isArray(dates) && dates.length) {
-                    return {
-                        start: String(dates[0]),
-                        end: String(dates[dates.length - 1]),
-                    };
-                }
-            }
-            const firstSeriesDates = state.chart?.series?.[0]?.dates;
-            if (Array.isArray(firstSeriesDates) && firstSeriesDates.length) {
-                return {
-                    start: String(firstSeriesDates[0]),
-                    end: String(firstSeriesDates[firstSeriesDates.length - 1]),
-                };
-            }
-            if (exactStartInput?.value && exactEndInput?.value) {
-                return {
-                    start: exactStartInput.value,
-                    end: exactEndInput.value,
-                };
-            }
-            return null;
+            if (parseIsoDate(rendered?.start) && parseIsoDate(rendered?.end)) return rendered;
+            const start = exactStartInput?.value;
+            const end = exactEndInput?.value;
+            return parseIsoDate(start) && parseIsoDate(end) ? {start, end} : null;
         };
 
         const syncExactInputsToRenderedRange = () => {
             if (!exactStartInput || !exactEndInput) return false;
-            if (isOneDayExactDateMode() && exactTradingDateInput) {
-                const range = getRenderedChartDateRange();
-                const summaryTradingDate = parseOneDayTradingDateTextToIso(
-                    $("#compare_summary_date_range, .price-compare-range")?.textContent || "",
-                );
-                const tradingDate = [
-                    summaryTradingDate,
-                    exactTradingDateInput.value,
-                    exactEndInput.value,
-                    exactStartInput.value,
-                    range?.end,
-                    range?.start,
-                ].find((value) => parseIsoDate(String(value || "")));
-                if (!tradingDate) return false;
-                exactTradingDateInput.value = tradingDate;
-                if (exactStartInput) exactStartInput.value = tradingDate;
-                if (exactEndInput) exactEndInput.value = tradingDate;
-                refreshDatePickers();
-                return true;
-            }
             const range = getRenderedChartDateRange();
-            if (!range?.start || !range?.end) return false;
+            if (!range) return false;
             exactStartInput.value = range.start;
             exactEndInput.value = range.end;
+            if (isOneDayExactDateMode() && exactTradingDateInput) exactTradingDateInput.value = range.end;
+            for (const picker of datePickerState) {
+                if (exactPanel?.contains(picker.input)) resetDatePickerDraft(picker);
+            }
             refreshDatePickers();
             return true;
         };
@@ -890,15 +831,19 @@
             return "";
         };
 
-        const updateDatePickerValue = (picker, isoValue, {emitChange = false, closePopover = false} = {}) => {
-            const previousValue = String(picker.input.value || "");
+        const resetDatePickerDraft = (picker) => {
             picker.selectedMonthValue = "";
             picker.draftText = "";
             picker.validationMessage = "";
             clearDatePickerFeedback(picker);
-            picker.input.value = isoValue;
             picker.forceSyncMonth = true;
             picker.forceDisplaySync = true;
+        };
+
+        const updateDatePickerValue = (picker, isoValue, {emitChange = false, closePopover = false} = {}) => {
+            const previousValue = String(picker.input.value || "");
+            picker.input.value = isoValue;
+            resetDatePickerDraft(picker);
             refreshDatePickers();
             if (closePopover) closeAllDatePickers();
             if (emitChange && picker.input.value !== previousValue) {
@@ -1297,12 +1242,7 @@
                     }
                 });
                 input.addEventListener("change", () => {
-                    picker.selectedMonthValue = "";
-                    picker.forceSyncMonth = true;
-                    picker.forceDisplaySync = true;
-                    picker.draftText = "";
-                    picker.validationMessage = "";
-                    clearDatePickerFeedback(picker);
+                    resetDatePickerDraft(picker);
                     syncDatePickerView(picker);
                     syncDatePickerPeerHighlight();
                 });

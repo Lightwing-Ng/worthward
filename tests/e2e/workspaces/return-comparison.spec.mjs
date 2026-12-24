@@ -1,4 +1,4 @@
-/* Return comparison regressions. Code version: v1.2.5 */
+/* Return comparison regressions. Code version: v1.2.6 */
 import {expect, test} from '@playwright/test';
 
 
@@ -805,6 +805,24 @@ test('keeps meaningful session times on an exact one-day Return comparison axis'
     expect(axisLabels.filter((label) => label.includes('2026'))).toHaveLength(4);
 });
 
+
+test('retains the selected return mode on multi-day live requests', async ({page}) => {
+    await page.route('**/api/compare/live?*', (route) => route.fulfill({json: {success: false}}));
+    for (const [period, query, price, reinvest] of [
+        ['3d', '&return=price', 'price', null],
+        ['1w', '&dividends=1', null, '1'],
+        ['3d', '', null, null],
+    ]) {
+        const request = page.waitForRequest('**/api/compare/live?*', {timeout: 10_000});
+        await page.goto(`/workspaces/compare?ticker=QQQ&ticker=AAPL&range=${period}${query}`);
+        const params = new URL((await request).url()).searchParams;
+        // The offline seed has three sessions, so a one-week request falls back to three days.
+        const renderedPeriod = await page.locator('#period').inputValue();
+        expect(['3d', '1w']).toContain(renderedPeriod);
+        expect([params.get('period'), params.get('return'), params.get('dividends')])
+            .toEqual([renderedPeriod, price, reinvest]);
+    }
+});
 
 test('starts and stops Return comparison live refresh after same-page hydration', async ({page}) => {
     const liveRequests = [];

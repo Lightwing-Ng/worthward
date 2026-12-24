@@ -1,6 +1,6 @@
 """Build the comparison web-runtime context.
 
-Code version: v0.6.0
+Code version: v0.7.0
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ from app.services.analysis.comparisons import (
     one_day_compare_exchange_windows,
     one_day_compare_market_windows,
 )
+from app.services.market.comparison_distributions import supplement_etf_distributions
 from app.services.market.logos import build_local_alias_search_items
 
 
@@ -404,6 +405,17 @@ def build_comparison_context(context: dict[str, object]) -> dict[str, object]:
             default_range_mode=str(defaults.get("range_mode", "period")),
             default_period=str(defaults.get("period", DEFAULT_PERIOD)),
         )
+
+    def parse_workspace_return_flags() -> tuple[bool, bool]:
+        """Use the same return selection for rendering, date constraints, and polling."""
+        mode = request.args.get("return", "").strip().lower()
+        price_only = mode == "price" or parse_bool_flag(
+            "price_only", "price_return_only", default=bool(defaults.get("price_only", False))
+        )
+        reinvest = not price_only and (
+            mode == "dividends" or parse_bool_flag("dividends", "include_dividends")
+        )
+        return price_only, reinvest
 
     def build_exact_range_bounds(
         start_value: str, end_value: str
@@ -1331,9 +1343,14 @@ def build_comparison_context(context: dict[str, object]) -> dict[str, object]:
         ticker: str,
         dataset: pd.DataFrame,
         color: str | None = None,
+        *,
+        daily_history: pd.DataFrame | None = None,
+        dividend_mode: str = "price",
     ) -> SeriesPayload:
         try:
-            return build_series_payload(ticker, dataset, color=color)
+            return build_series_payload(
+                ticker, dataset, color=color, daily_history=daily_history, dividend_mode=dividend_mode,
+            )
         except ValueError:
             if dataset.empty or "Date" not in dataset.columns:
                 raise
@@ -1353,28 +1370,40 @@ def build_comparison_context(context: dict[str, object]) -> dict[str, object]:
                 raise
             return build_empty_compare_axis_series_payload(ticker, dataset, color=color)
 
-    def build_ttm_dividend_yield_map(
+    def build_return_comparison(
         tickers: list[str],
-        end_date: object | None = None,
-    ) -> dict[str, float | None]:
-        yields: dict[str, float | None] = {}
-        for ticker in tickers:
-            normalized_ticker = normalize_ticker_input(ticker)
+        datasets: list[pd.DataFrame],
+        colors: list[str],
+        *,
+        end_date: object,
+        dividend_mode: str,
+        daily_datasets: list[pd.DataFrame] | None = None,
+    ) -> tuple[list[SeriesPayload], dict[str, float | None]]:
+        """Share one distribution history across the chart and trailing yield."""
+        histories = {}
+        for index, ticker in enumerate(tickers):
+            if daily_datasets is not None:
+                histories[ticker] = daily_datasets[index]
+                continue
             try:
-                price_dataset = fetch_history(
-                    normalized_ticker, False, dividend_mode="price"
-                )
-                yields[normalized_ticker] = calculate_ttm_dividend_yield(
-                    price_dataset, end_date=end_date
-                )
+                histories[ticker] = fetch_history(ticker, False, dividend_mode="price")
             except Exception as exc:  # noqa: BLE001
-                LOGGER.info(
-                    "Unable to calculate TTM dividend yield for %s: %s",
-                    normalized_ticker,
-                    exc,
-                )
-                yields[normalized_ticker] = None
-        return yields
+                if dividend_mode != "price":
+                    # Keep the last complete chart on screen when a poll loses its daily feed.
+                    raise ValueError(f"Daily distributions are unavailable for {ticker}.") from exc
+                LOGGER.info("Daily history unavailable during live comparison for %s: %s", ticker, exc)
+        histories = supplement_etf_distributions(histories)
+        series = []
+        yields = {}
+        for ticker, dataset, color in zip(tickers, datasets, colors, strict=True):
+            history = histories.get(ticker)
+            series.append(build_compare_series_payload(
+                ticker, dataset, color=color, daily_history=history, dividend_mode=dividend_mode,
+            ))
+            yields[ticker] = (
+                calculate_ttm_dividend_yield(history, end_date=end_date) if history is not None else None
+            )
+        return series, yields
 
     def best_numeric_metric(values: list[float | None]) -> float | None:
         numeric_values = [value for value in values if value is not None]
@@ -1644,7 +1673,7 @@ def build_comparison_context(context: dict[str, object]) -> dict[str, object]:
         "build_portfolio_growth_multipliers": build_portfolio_growth_multipliers,
         "build_portfolio_series_payload": build_portfolio_series_payload,
         "build_portfolio_series_payload_for_shares": build_portfolio_series_payload_for_shares,
-        "build_ttm_dividend_yield_map": build_ttm_dividend_yield_map,
+        "build_return_comparison": build_return_comparison,
         "exact_trading_dates_in_range": exact_trading_dates_in_range,
         "format_store_range_date": format_store_range_date,
         "get_strategy_ticker_contract": get_strategy_ticker_contract,
@@ -1666,6 +1695,7 @@ def build_comparison_context(context: dict[str, object]) -> dict[str, object]:
         "parse_requested_shares": parse_requested_shares,
         "parse_requested_tickers": parse_requested_tickers,
         "parse_requested_weights": parse_requested_weights,
+        "parse_workspace_return_flags": parse_workspace_return_flags,
         "resolve_backtest_tickers": resolve_backtest_tickers,
         "resolve_compare_market_trading_date": resolve_compare_market_trading_date,
         "resolve_comparison_metric": resolve_comparison_metric,

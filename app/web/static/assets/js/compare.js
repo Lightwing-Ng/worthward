@@ -1,4 +1,4 @@
-/* Code version: v0.6.0 */
+/* Code version: v0.6.1 */
 (() => {
 	const bootstrap = window.WORTHWARD_BOOTSTRAP = window.WORTHWARD_BOOTSTRAP || {};
 	const appState = () => window.WORTHWARD_APP || {};
@@ -266,7 +266,13 @@
 		tickers.forEach((ticker) => params.append("ticker", ticker));
 		if (tickers.length < 2) return null;
 		if (isRelativeMultiDayLiveComparePage()) {
-			params.set("period", getComparePeriod());
+			const period = getComparePeriod();
+			params.set("period", period);
+			if (period !== "1d") {
+				const selection = window.WORTHWARD_WORKSPACE_URL_STATE?.parseWorkspaceUrlState?.(window.location.href);
+				if (selection?.priceOnly) params.set("return", "price");
+				else if (selection?.includeDividends) params.set("dividends", "1");
+			}
 		} else {
 			const axisDate = getCompareAxisDate();
 			const liveDate = getCompareSelectedDate();
@@ -382,6 +388,9 @@
 			if (payload.axisDate && payload.axisDate !== getCompareAxisDate()) return false;
 		}
 		state.chart.series = liveSeries;
+		if (payload.renderedRange?.start && payload.renderedRange?.end && state.periodMetadata) {
+			state.periodMetadata.renderedRange = payload.renderedRange;
+		}
 		state.chart.tradingDate = payload.axisDate || state.chart.tradingDate;
 		state.comparisonCurrentDate = payload.currentComparisonDate || state.comparisonCurrentDate;
 		state.chart.liveComparison = {

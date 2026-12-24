@@ -1,4 +1,4 @@
-/* Tests for the canonical Workspace URL state contract. Code version: v1.7.2 */
+/* Tests for the canonical Workspace URL state contract. Code version: v1.7.3 */
 
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
@@ -19,7 +19,7 @@ const createRuntime = () => {
 test("publishes the canonical Workspace query contract", () => {
     const api = createRuntime();
 
-    assert.equal(api.VERSION, "v1.7.0");
+    assert.equal(api.VERSION, "v1.7.1");
     assert.deepEqual(Array.from(api.getParameterNames()), [
         "ticker",
         "metric",
@@ -110,6 +110,15 @@ test("serializes and parses the price comparison chips switch", () => {
         ),
         "/workspaces/prices?ticker=AAPL&ticker=NVDA&chips=1",
     );
+});
+
+test("preserves the return selection for live comparison URLs", () => {
+    const api = createRuntime();
+    for (const query of ["dividends=1", "include_dividends=1", "return=dividends"]) {
+        const state = api.parseWorkspaceUrlState(`http://localhost:8688/workspaces/compare?range=3d&${query}`);
+        assert.equal(state.includeDividends, true);
+        assert.equal(state.priceOnly, false);
+    }
 });
 
 test("parses canonical and legacy range shapes into one state", () => {

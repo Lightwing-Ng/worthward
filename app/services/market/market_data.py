@@ -1,8 +1,9 @@
 """
 Market data retrieval services.
 
-Code version: v0.30.0
+Code version: v0.30.1
 
+- Fixed: Keep valid daily quotes through partial adjustment coverage and mixed-provider refreshes.
 - Added: Timestamped US quotes, session-aware comparisons, and bounded history repairs.
 - Added: Bounded US session quote recovery through the read-only Yahoo Chart transport.
 - Fixed: Longbridge selects the session at receipt, validates timed quotes, and follows early closes.
@@ -19,6 +20,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import date, datetime
+from functools import lru_cache
 from http.client import HTTPException
 import logging
 import math
@@ -74,6 +76,7 @@ from app.infrastructure.storage import (
     read_market_frame,
     write_market_frame_atomic,
 )
+from app.services.market.daily_adjustments import fill_daily_fields, merge_daily_history, missing_daily_dates
 from app.services.market.date_constraints import (
     latest_completed_nyse_trading_day,
     nyse_market_session_state,
@@ -106,6 +109,7 @@ SPLIT_MATCH_TOLERANCE = math.log(1.12)
 SPLIT_MIN_EVENT_DISTANCE = math.log(1.5)
 SPLIT_MIN_IMPROVEMENT = 0.08
 DIVIDEND_ACTION_LOOKBACK_DAYS = 370
+DAILY_ADJUSTMENT_CACHE_SECONDS = 15 * 60
 DIVIDEND_ADJUSTMENT_SHIFT_TOLERANCE = 0.00001
 COMPARE_OVERNIGHT_CANONICAL_SYMBOLS = {
     "SKHYV": "SKHY",
@@ -1635,8 +1639,6 @@ def normalize_history_frame(history: pd.DataFrame, ticker: str, interval: str = 
 
     all_to_keep = required_columns + [col for col in ohlcv_columns if col in history.columns]
     dataset = drop_duplicate_columns(history[all_to_keep].copy())
-    if not is_intraday_market_interval(interval) and "Stock Splits" not in dataset.columns:
-        dataset["Stock Splits"] = 0.0
     if is_intraday_market_interval(interval):
         dates = pd.to_datetime(dataset["Date"], utc=True)
         dataset["Date"] = dates.dt.tz_convert(NEW_YORK_TIMEZONE).dt.tz_localize(None)
@@ -1647,12 +1649,17 @@ def normalize_history_frame(history: pd.DataFrame, ticker: str, interval: str = 
             dataset[col] = pd.to_numeric(dataset[col], errors="coerce")
 
     subset_for_drop = ["Date", "Close"]
-    if "Adj Close" in dataset.columns:
-        subset_for_drop.append("Adj Close")
-    if "Dividends" in dataset.columns:
-        dataset["Dividends"] = dataset["Dividends"].fillna(0.0)
-    if "Stock Splits" in dataset.columns:
-        dataset["Stock Splits"] = dataset["Stock Splits"].fillna(0.0)
+    if is_intraday_market_interval(interval):
+        if "Adj Close" in dataset.columns:
+            subset_for_drop.append("Adj Close")
+        for column in ("Dividends", "Stock Splits"):
+            if column in dataset:
+                dataset[column] = dataset[column].fillna(0.0)
+    elif "Adj Close" in dataset:
+        # Optional provider fields cannot invalidate a trading session. Keep
+        # missing actions distinct from reported zeros through the store merge.
+        adjusted = dataset["Adj Close"]
+        dataset["Adj Close"] = adjusted.where(adjusted.gt(0) & adjusted.lt(math.inf))
     dataset = dataset.dropna(subset=subset_for_drop).sort_values("Date").reset_index(drop=True)
     return _apply_inferred_split_adjustments(dataset)
 
@@ -1685,10 +1692,6 @@ def _daily_history_has_incomplete_dividend_actions(dataset: pd.DataFrame) -> boo
     return bool((material_adjustment & missing_cash_action).any())
 
 
-def _daily_history_has_incomplete_split_actions(dataset: pd.DataFrame) -> bool:
-    return "Stock Splits" not in dataset.columns
-
-
 def _build_cash_dividend_close_series(dataset: pd.DataFrame) -> pd.Series:
     close = pd.to_numeric(dataset["Close"], errors="coerce").astype("float64")
     if "Dividends" not in dataset.columns:
@@ -1704,7 +1707,12 @@ def _build_cash_dividend_close_series(dataset: pd.DataFrame) -> pd.Series:
 def _build_reinvested_dividend_close_series(dataset: pd.DataFrame) -> pd.Series:
     close = pd.to_numeric(dataset["Close"], errors="coerce").astype("float64")
     if "Dividends" not in dataset.columns or not (pd.to_numeric(dataset["Dividends"], errors="coerce").fillna(0.0) > 0).any():
-        return pd.to_numeric(dataset["Adj Close"], errors="coerce").astype("float64") if "Adj Close" in dataset.columns else close
+        if "Adj Close" in dataset.columns:
+            adjusted = pd.to_numeric(dataset["Adj Close"], errors="coerce").astype("float64")
+            if (adjusted.gt(0) & adjusted.lt(math.inf)).all():
+                return adjusted
+        # Never splice a partial adjusted series to raw prices on a different basis.
+        return close
 
     dividends = pd.to_numeric(dataset["Dividends"], errors="coerce").fillna(0.0).astype("float64")
     shares = 1.0
@@ -1791,6 +1799,39 @@ def load_local_one_minute_history(ticker: str) -> pd.DataFrame:
     )
 
 
+@lru_cache(maxsize=128)
+def _daily_adjustment_reference(
+        ticker: str, first: pd.Timestamp, last: pd.Timestamp, _cache_window: int,
+) -> pd.DataFrame | None:
+    """Bound repeat checks for partial daily history, including provider outages."""
+    try:
+        return download_yahoo_chart_history(
+            yfinance_lookup_symbol(ticker),
+            start=first - pd.Timedelta(days=1),
+            end=last + pd.Timedelta(days=2),
+            interval="1d",
+        ).reset_index()
+    except (HTTPException, ImportError, OSError, ValueError, KeyError, TypeError) as exc:
+        LOGGER.info("Daily adjustments unavailable for %s (%s).", ticker, type(exc).__name__)
+        return None
+
+
+def _supplement_daily_history(ticker: str, history: pd.DataFrame) -> pd.DataFrame:
+    """Check field coverage independently of the latest cached trading date."""
+    if is_remote_market_access_disabled() or history.empty:
+        return history
+    missing = missing_daily_dates(history) if "Adj Close" in history else history["Date"]
+    if missing.empty:
+        return history
+    last = missing.max()
+    first = max(missing.min(), last - pd.Timedelta(days=DIVIDEND_ACTION_LOOKBACK_DAYS))
+    cache_window = int(monotonic() // DAILY_ADJUSTMENT_CACHE_SECONDS)
+    reference = _daily_adjustment_reference(ticker, first, last, cache_window)
+    if reference is None:
+        return history
+    return fill_daily_fields(history, reference)
+
+
 def fetch_history(
         ticker: str,
         include_dividends: bool,
@@ -1809,33 +1850,28 @@ def fetch_history(
         ),
         history_store_path_for_interval(normalized_ticker, normalized_interval),
     )
-    if path.exists():
-        should_refresh_for_actions = False
-        split_actions_are_authoritative = False
+    intraday = is_intraday_market_interval(normalized_interval)
+    cached = path.exists()
+    if cached:
         with market_store_file_lock(path):
             dataset = read_market_frame(path)
-            if is_intraday_market_interval(normalized_interval):
+            if intraday:
                 normalized_intraday = normalize_one_minute_store_frame(dataset, normalized_ticker)
                 if not normalized_intraday.equals(dataset):
                     write_market_frame_atomic(path, normalized_intraday, index=False)
                 dataset = normalized_intraday
             else:
-                split_actions_are_authoritative = not _daily_history_has_incomplete_split_actions(
-                    dataset
-                )
-                should_refresh_for_actions = (
-                    _daily_history_has_incomplete_dividend_actions(dataset)
-                    or _daily_history_has_incomplete_split_actions(dataset)
-                )
                 dataset = normalize_history_frame(dataset, normalized_ticker, interval=normalized_interval)
-        if should_refresh_for_actions:
+        # Preserve the existing full repair for missing action columns or
+        # adjustment steps. Partial provider rows need only a bounded lookup.
+        if (
+            not intraday and "Adj Close" in dataset and missing_daily_dates(dataset).empty
+            and ("Stock Splits" not in dataset or _daily_history_has_incomplete_dividend_actions(dataset))
+        ):
             try:
                 refresh_history_store(normalized_ticker, force_full=True)
                 with market_store_file_lock(path):
                     refreshed_dataset = read_market_frame(path)
-                    split_actions_are_authoritative = not _daily_history_has_incomplete_split_actions(
-                        refreshed_dataset
-                    )
                     dataset = normalize_history_frame(
                         refreshed_dataset,
                         normalized_ticker,
@@ -1843,20 +1879,23 @@ def fetch_history(
                     )
             except Exception as exc:
                 LOGGER.warning("Unable to refresh corporate actions for %s at %s: %s", normalized_ticker, path, exc)
-        result = select_price_series(dataset, include_dividends, dividend_mode=dividend_mode)
-        result.attrs["stock_split_actions_authoritative"] = split_actions_are_authoritative
-        return result
+    else:
+        history = download_full_history(normalized_ticker, interval=normalized_interval)
+        dataset = normalize_history_frame(history, normalized_ticker, interval=normalized_interval)
+        with market_store_file_lock(path):
+            write_market_frame_atomic(path, dataset, index=False)
 
-    history = download_full_history(normalized_ticker, interval=normalized_interval)
-    split_actions_are_authoritative = (
-        is_intraday_market_interval(normalized_interval)
-        or not _daily_history_has_incomplete_split_actions(history)
-    )
-    normalized_dataset = normalize_history_frame(history, normalized_ticker, interval=normalized_interval)
-    with market_store_file_lock(path):
-        write_market_frame_atomic(path, normalized_dataset, index=False)
-    result = select_price_series(normalized_dataset, include_dividends, dividend_mode=dividend_mode)
-    result.attrs["stock_split_actions_authoritative"] = split_actions_are_authoritative
+    if not intraday:
+        dataset = _supplement_daily_history(normalized_ticker, dataset)
+    result = select_price_series(dataset, include_dividends, dividend_mode=dividend_mode)
+    if intraday:
+        result.attrs["stock_split_actions_authoritative"] = not cached
+    else:
+        result.attrs["stock_split_actions_authoritative"] = bool(
+            "Stock Splits" in dataset and dataset["Stock Splits"].notna().all()
+        )
+        if "Stock Splits" not in result:
+            result["Stock Splits"] = 0.0
     return result
 
 
@@ -1879,6 +1918,12 @@ def refresh_history_store(ticker: str, *, force_full: bool = False) -> Path:
                 if not existing_df.empty:
                     max_date = pd.to_datetime(existing_df["Date"].max())
                     overlap = max_date - pd.Timedelta(days=1)
+                    gaps_in_fields = missing_daily_dates(existing_df)
+                    gaps_in_fields = gaps_in_fields[
+                        gaps_in_fields >= max_date - pd.Timedelta(days=DIVIDEND_ACTION_LOOKBACK_DAYS)
+                    ]
+                    if not gaps_in_fields.empty:
+                        overlap = min(overlap, gaps_in_fields.min())
                     last_completed = latest_completed_nyse_trading_day().date()
                     gaps = us_session_gaps(
                         normalized_ticker, existing_df["Date"], interval="1d",
@@ -1890,6 +1935,7 @@ def refresh_history_store(ticker: str, *, force_full: bool = False) -> Path:
                     )
                     if repair_days:
                         overlap = min(overlap, pd.Timestamp(repair_days[0]))
+                    if repair_days or not gaps_in_fields.empty:
                         repair_only = max_date.date() >= last_completed
                     start_date = overlap.strftime("%Y-%m-%d")
             except (ImportError, OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
@@ -1921,20 +1967,14 @@ def refresh_history_store(ticker: str, *, force_full: bool = False) -> Path:
                             missing = ~new_df["Date"].dt.date.isin(existing_normalized["Date"].dt.date)
                             valid = (new_df["Close"] > 0) & (new_df["Close"] < math.inf)
                             newer = new_df["Date"].dt.normalize() > existing_max_date.normalize()
-                            new_df = new_df.loc[valid & ((requested & missing) | newer)]
+                            incomplete = new_df["Date"].isin(missing_daily_dates(existing_normalized))
+                            new_df = new_df.loc[valid & ((requested & missing) | newer | incomplete)]
                             if new_df.empty:
                                 return path
-                        if (
-                            pd.notna(existing_max_date)
-                            and pd.notna(new_max_date)
-                            and new_max_date <= existing_max_date
-                            and not repair_days
-                        ):
-                            return path
-
-                        # Merge and drop duplicates, keeping newer data for the overlap
-                        combined = pd.concat([existing_normalized, new_df])
-                        combined = combined.drop_duplicates(subset=["Date"], keep="last").sort_values("Date")
+                        combined = merge_daily_history(
+                            normalized_ticker, existing_normalized, new_df,
+                            replace_overlap=not repair_days and gaps_in_fields.empty and new_max_date > existing_max_date,
+                        )
                         if not combined.reset_index(drop=True).equals(existing_normalized):
                             write_market_frame_atomic(path, combined, index=False)
                     return path
@@ -1952,22 +1992,15 @@ def refresh_history_store(ticker: str, *, force_full: bool = False) -> Path:
     history = download_full_history(normalized_ticker)
     normalized_dataset = normalize_history_frame(history, normalized_ticker)
     with market_store_file_lock(path):
-        if path.exists() and infer_ticker_market(normalized_ticker) == "US":
-            # A provider's shorter fallback must not erase older local prices.
+        if path.exists():
+            # A shorter or quote-only fallback must not erase richer observations.
             current = normalize_history_frame(read_market_frame(path), normalized_ticker)
-            dates = current["Date"].dt.normalize()
-            if not force_full:
-                valid = (normalized_dataset["Close"] > 0) & (normalized_dataset["Close"] < math.inf)
-                normalized_dataset = normalized_dataset.loc[
-                    valid & ~normalized_dataset["Date"].dt.normalize().isin(dates)
-                ]
-                if normalized_dataset.empty:
-                    return path
-            retained = current.loc[~dates.isin(normalized_dataset["Date"].dt.normalize())]
-            if not retained.empty:
-                attrs = {**current.attrs, **normalized_dataset.attrs}
-                normalized_dataset = pd.concat([retained, normalized_dataset]).sort_values("Date")
-                normalized_dataset.attrs.update(attrs)
+            valid = normalized_dataset["Close"].gt(0) & normalized_dataset["Close"].lt(math.inf)
+            normalized_dataset = merge_daily_history(
+                normalized_ticker, current, normalized_dataset.loc[valid], replace_overlap=force_full,
+            )
+            if normalized_dataset.equals(current) and normalized_dataset.attrs == current.attrs:
+                return path
         write_market_frame_atomic(path, normalized_dataset, index=False)
     return path
 

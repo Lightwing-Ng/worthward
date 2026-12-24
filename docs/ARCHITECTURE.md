@@ -1,6 +1,6 @@
 # Architecture guide
 
-Documentation version: `v1.153.1`
+Documentation version: `v1.154.0`
 
 ## Canonical SQLite persistence
 
@@ -1205,6 +1205,21 @@ complete matrix and removal rules live in
 to `/workspaces/prices?metric=market-cap` while preserving canonical query
 state.
 
+## Shared Relative and Exact controls
+
+`render_range_controls` in `_macros.html` owns the mode switch, period selector,
+and date inputs for Return comparison, Price and Market cap comparison,
+Portfolio, and Backtest including DCA. The same range change handler and date
+pickers serve each form. When a user switches to Exact, the controls copy the
+rendered ISO dates from `periodMetadata.renderedRange` before requesting date
+constraints. The visible editors discard stale drafts. An untouched switch
+preserves the current result.
+
+Server rendering and same-page navigation publish the dates of the effective
+range, including any history limits. Multi-day live updates carry the exchange
+dates used for the summary. A single-day chart uses the active trading date
+even when the reference axis shows an earlier session.
+
 ## Return comparison identity and live-date ownership
 
 Return comparison, Price comparison, and Market cap comparison preserve the
@@ -1222,6 +1237,53 @@ clients can decide whether polling is applicable without using the browser's
 local calendar. Same-page Return comparison hydration restarts this lifecycle
 after a live-range transition and invalidates its prior timer or response when
 the selected range changes.
+
+### Daily prices and corporate actions
+
+Daily charts and date controls use the trading date and closing price. A
+provider may return prices without adjusted closes, distributions, or splits.
+Those missing observations remain unknown when providers overlap. The daily
+loader keeps valid quotes and uses an adjusted series as a fallback for
+reinvestment only when that series is complete and positive.
+
+When the calendar is current but optional fields are missing, the daily
+reader can check a bounded Yahoo Chart window in memory. The window reaches
+back up to 370 days from the last gap. The reader reuses results and failures
+in 15-minute cache windows and skips the check when remote access is disabled.
+It accepts missing fields only on unique matching dates with compatible quote
+units and positive closes within one part per million. These lookups never
+write to the market store.
+
+Regular daily refreshes can fill missing fields even when the last trading
+date stays the same. A shorter or price-only response preserves earlier
+sessions, known actions, and adjusted closes. Missing split data disqualifies
+the history from independent ETF distribution checks until confirmed.
+
+### Return comparison distributions
+
+The comparison starts with one share at the first visible close, or the first
+open for intraday bars. Price-only returns use the quoted prices. Cash mode
+adds the distributions per share with ex-dates strictly after the opening
+trading date and through each observation. The denominator is the initial
+price. Distributions earned before the window never enter opening capital.
+The full daily history preserves ex-dates hidden by alignment across markets.
+
+Reinvestment assumes fractional purchases at each ex-date close before taxes
+and fees. During the ex-session the distribution is a receivable on the shares
+already held. Subsequent sessions use the increased share count. Price series
+and OHLC data keep the market quotes in every mode. A one-day session measures
+price return. The secondary percentage divides the trailing 12 months of
+cash distributions by the last available daily close through the comparison
+end. Distributions can include a return of capital.
+
+Only Return comparison checks the Nasdaq ETF distribution feed for missing
+USD cash events. The check is bounded, cached in memory, and skipped when
+remote market access is disabled. It requires two matching prior ex-dates
+and amounts after the last split, allowing for three-decimal feed rounding.
+It fills only empty amounts on existing daily rows and skips ambiguous or
+nearby payments. Provider failures leave the local history in effect. The
+chart and trailing yield use the same history. No supplemental values are
+written to the market store or passed to Portfolio or Backtest.
 
 ## Portfolio allocation correctness
 
