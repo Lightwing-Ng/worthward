@@ -1,6 +1,6 @@
 """One tick-selection owner and an explicit shared-chart load contract.
 
-Code version: v1.3.1
+Code version: v1.3.2
 """
 
 from __future__ import annotations
@@ -27,9 +27,17 @@ MODULE_TICK_CONSUMERS = (
     "investment/stock-details.js",
     "investment/runtime/realtime-chart.js",
 )
+INVESTMENT_DATE_AXIS_HELPER = "investment/chart-primitives.js"
+INVESTMENT_EQUITY_CHART = "investment/runtime/equity-chart.js"
 TICK_CONSUMER_SOURCES = tuple(
     Path(asset.removeprefix("assets/js/")) for asset in CLASSIC_TICK_CONSUMERS
-) + tuple(Path(name) for name in MODULE_TICK_CONSUMERS)
+) + tuple(
+    Path(name) for name in (
+        *MODULE_TICK_CONSUMERS,
+        INVESTMENT_DATE_AXIS_HELPER,
+        INVESTMENT_EQUITY_CHART,
+    )
+)
 
 # A second copy of the algorithm always restates this breakpoint together with
 # the four-tick and three-tick branches.
@@ -58,13 +66,21 @@ def test_shared_axis_module_is_the_only_tick_algorithm_owner() -> None:
             "buildTickIndexSet" in source
             or "TickIndexSet" in source
             or "layoutDateAxisTicks" in source
+            or "createInvestmentDateAxisLabelPlugin(" in source
         ), relative_path
 
-    # The Overview equity chart receives the shared owner through the
-    # Investment runtime composition root rather than the global name.
-    equity_chart = _read(JAVASCRIPT_ROOT / "investment/runtime/equity-chart.js")
-    assert "runtime.chartAxis.layoutDateAxisTicks(" in equity_chart
-    assert not DATE_AXIS_LAYOUT_DEFINITION.search(equity_chart)
+    # Both Investment label renderers supply the shared axis to the same helper.
+    helper_source = _read(JAVASCRIPT_ROOT / INVESTMENT_DATE_AXIS_HELPER)
+    assert "axis.layoutDateAxisTicks(" in helper_source
+    for relative_path, axis in (
+        ("investment/stock-details.js", "chartAxis"),
+        (INVESTMENT_EQUITY_CHART, "runtime.chartAxis"),
+    ):
+        source = _read(JAVASCRIPT_ROOT / relative_path)
+        assert "createInvestmentDateAxisLabelPlugin({" in source, relative_path
+        assert f"axis: {axis}," in source, relative_path
+
+    # The Overview equity chart receives the shared owner through its runtime.
     assert "window.WORTHWARD_CHART_AXIS" in _read(JAVASCRIPT_ROOT / "investment.js")
 
 
