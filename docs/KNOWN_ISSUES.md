@@ -1,5 +1,24 @@
 # Known issues and operating constraints
 
+## Comparing Holdings charts, 24 Dec 2026
+
+Expand Portfolio overview and one ticker to compare equity with price.
+Picking a range on either chart updates both. When an older link names
+two ranges, the explicit summary range takes precedence. Auto follows the
+ticker's trade window and is available on the summary only during comparison.
+The allocation donut and ticker cost lots keep their own data and value axes.
+
+The charts share a calendar axis. Friday to Monday takes three times the
+space of Thursday to Friday. Gaps between observations are straight segments.
+Hover either plot to compare the same exchange date or minute. An "As of"
+heading gives the actual observation time when the cursor falls in a gap.
+Before the first available observation the chart shows "No earlier data".
+Moving off the plot clears both guides.
+
+The time scale accepts weekend and overnight timestamps. It does not
+change which sessions the feed covers or the portfolio can value. Drawing
+a gap never creates quotes, valuations, trades, or cost lots.
+
 ## Static audit remediation
 
 The 10 Dec 2026 audit hardened investment and strategy renderers, bounded
@@ -1492,7 +1511,7 @@ those daily signals on real minute bars; this is not minute-frequency model
 training. Adding technical indicators from local OHLCV would add derived
 features, not the missing external observations or independent accuracy proof.
 
-Documentation version: `v1.292.6`
+Documentation version: `v1.292.7`
 
 Price Field display-lattice expansion, 14 Sep 2026: every Price Field strategy
 now publishes one reusable 20-column by 24-row display lattice with 12 rows

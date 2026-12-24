@@ -1,7 +1,7 @@
 /**
  * Range controls and internal-transfer matching.
  *
- * Code version: v1.2.0
+ * Code version: v1.3.0
  * - Changed: Keep each quote at its observed minute and record valuation time separately.
  * - Fixed: Measure the Overview range pill before its first visible frame.
  * - Fixed: Extended-hours equity connects one live endpoint to the completed regular curve.
@@ -17,7 +17,11 @@
  * - Added: Extracted from the Investment workspace composition root.
  */
 
+import {createHoldingsComparison} from './holdings-comparison.js?v=investment-holdings-comparison-v1.0.0';
+
 export function createInvestmentRangeTransferRuntime(runtime) {
+    const comparison = createHoldingsComparison(runtime);
+
 function collectSegmentedTextNodes(element) {
         const nodes = [];
         const visit = (node) => {
@@ -1436,7 +1440,7 @@ function normalizeInvestmentStockDetailsRange(range) {
     }
 
 function normalizeInvestmentEquityRange(range) {
-        return runtime.normalizeInvestmentRange(range, runtime.INVESTMENT_EQUITY_RANGE_OPTIONS);
+        return runtime.normalizeInvestmentRange(range, comparison.equityOptions());
     }
 
 function getInvestmentHistoryHeadingElement() {
@@ -1623,7 +1627,7 @@ function renderInvestmentEquityRangeControl() {
             shellClassName: 'investment-stock-details-range-shell',
             dataAttributeName: 'data-investment-equity-range-segmented',
             activeRange: normalizeInvestmentEquityRange(runtime.state.selectedInvestmentEquityRange),
-            options: runtime.INVESTMENT_EQUITY_RANGE_OPTIONS,
+            options: comparison.equityOptions(),
         });
     }
 
@@ -1632,32 +1636,12 @@ function bindInvestmentStockDetailsRangeControls(ticker, detailRows = []) {
         const rangeControl = getInvestmentStockDetailsRangeControl();
         if (!rangeControl) return;
 
-        const checkedInput = rangeControl.querySelector(`input[value="${CSS.escape(normalizeInvestmentStockDetailsRange(runtime.state.selectedInvestmentStockDetailsRange))}"]`);
-        if (checkedInput instanceof HTMLInputElement) {
-            checkedInput.checked = true;
-        }
-        rangeControl.dataset.active = normalizeInvestmentStockDetailsRange(runtime.state.selectedInvestmentStockDetailsRange);
-
         const abortController = new AbortController();
         runtime.state.investmentStockDetailsRangeControlAbortController = abortController;
-        const { signal } = abortController;
-        rangeControl.addEventListener('change', (event) => {
-            const nextInput = event.target;
-            if (!(nextInput instanceof HTMLInputElement) || nextInput.name !== 'investment_stock_details_range') return;
-            const nextRange = normalizeInvestmentStockDetailsRange(nextInput.value);
-            runtime.state.selectedInvestmentStockDetailsRange = nextRange;
-            runtime.rememberInvestmentPageState({ range: nextRange });
-            runtime.syncInvestmentUrl({historyMode: 'replace'});
-            rangeControl.dataset.active = nextRange;
-            const nextIndex = Math.max(0, runtime.INVESTMENT_STOCK_DETAILS_RANGE_OPTIONS.findIndex((option) => option.value === nextRange));
-            rangeControl.style.setProperty('--segmented-active-index', String(nextIndex));
-            // The pill moves now; the price chart is redrawn once its first frame is on screen.
-            updateInvestmentStockDetailsRangePill();
-            runAfterInvestmentPillFrame('stock-details-range', () => {
-                if (signal.aborted) return;
-                runtime.renderInvestmentStockDetailsPriceChart(ticker, detailRows);
-            });
-        }, { signal });
+        const {signal} = abortController;
+        comparison.bindHoldingsRange('ticker', rangeControl, signal, () => {
+            runtime.renderInvestmentStockDetailsPriceChart(ticker, detailRows);
+        });
         window.addEventListener('resize', scheduleInvestmentStockDetailsRangePillUpdate, { signal });
         if (window.ResizeObserver) {
             const resizeObserver = new ResizeObserver(() => {
@@ -1672,6 +1656,7 @@ function bindInvestmentStockDetailsRangeControls(ticker, detailRows = []) {
     }
 
     return {
+        ...comparison,
         collectSegmentedTextNodes,
         measureSegmentedInlineContentRect,
         measureInvestmentSegmentedPillGeometry,

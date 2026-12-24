@@ -1,13 +1,13 @@
 /**
  * Investment URL state parsing and serialization.
  *
- * Code version: v1.4.0
- * - Changed: The Holdings summary and ticker disclosures keep independent URL ranges.
+ * Code version: v1.5.0
+ * - Changed: Both expanded Holdings charts use the explicit summary range or the ticker range.
  * - Changed: Metrics uses one shared single-broker-or-All scope for its
  *   summary and Transaction history controls.
  */
 
-export const INVESTMENT_URL_STATE_MODULE_VERSION = 'v1.4.0';
+export const INVESTMENT_URL_STATE_MODULE_VERSION = 'v1.5.0';
 
 const INVESTMENT_URL_VIEW_SLUGS = Object.freeze({
     chart: 'holdings',
@@ -129,7 +129,7 @@ export function parseInvestmentUrlState(input, {tickerNormalizer = normalizeTick
     const overviewExpanded = view !== 'metrics' && (legacyOverview || params.get('summary') === 'expanded');
     const range = normalizeRange(params.get('range'));
     const overviewRange = overviewExpanded
-        ? normalizeRange(params.get('summary-range') || (legacyOverview ? range : 'max'))
+        ? normalizeRange(params.get('summary-range') || (legacyOverview || view === 'stock_details' ? range : 'max'))
         : null;
     const requestedMetricsBroker = String(params.get('metrics-broker') || 'all').trim().toLowerCase() || 'all';
     const brokerSelection = parseBrokerSelection(params);
@@ -156,7 +156,7 @@ export function parseInvestmentUrlState(input, {tickerNormalizer = normalizeTick
         view,
         viewSlug: INVESTMENT_URL_VIEW_SLUGS[view],
         ticker,
-        range,
+        range: view === 'stock_details' && overviewExpanded ? overviewRange : range,
         overviewExpanded,
         overviewRange,
         metricsBroker,
@@ -198,11 +198,14 @@ export function buildInvestmentUrl(input, state = {}) {
     const ticker = normalizeTicker(state.ticker);
     if (view === 'stock_details' && ticker) params.set('ticker', ticker);
 
+    const tickerRange = state.stockDetailsRange ?? state.range;
+    const paired = view === 'stock_details' && state.overviewExpanded;
+    const sharedRange = normalizeRange(state.overviewRange ?? tickerRange);
     if (view === 'stock_details') {
         setIfNonDefault(
             params,
             'range',
-            normalizeRange(state.stockDetailsRange ?? state.range),
+            paired ? sharedRange : normalizeRange(tickerRange),
             'max',
         );
     }
@@ -211,7 +214,7 @@ export function buildInvestmentUrl(input, state = {}) {
         setIfNonDefault(
             params,
             'summary-range',
-            normalizeRange(state.overviewRange ?? (view === 'chart' ? state.range : undefined)),
+            paired ? sharedRange : normalizeRange(state.overviewRange ?? (view === 'chart' ? state.range : undefined)),
             'max',
         );
     }

@@ -1,4 +1,4 @@
-/* Code version: v1.8.11 */
+/* Code version: v1.9.0 */
 
 .scrollable-data-table-shell,
 .investment-holdings-table-shell {
@@ -627,7 +627,10 @@
     --investment-holdings-col-allocation-width: 6%;
 }
 
-#investment_holdings_panel .investment-holdings-table-shell,
+#investment_holdings_panel .investment-holdings-table-shell {
+    container-type: size;
+}
+
 #history_table_wrap.investment-history-table-shell {
     container-type: inline-size;
 }

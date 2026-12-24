@@ -1,4 +1,4 @@
-/* Code version: v1.4.5 */
+/* Code version: v1.4.6 */
 import {
     expect,
     test,
@@ -140,24 +140,24 @@ test('keeps the inline price chart and allocation aligned without collisions', a
     expect(hoverBadgePixels.allocationBadgeRadius).toBe('2px');
     expect(hoverBadgePixels.cornerHasUnfilledPixels).toBe(true);
 
-    // ResizeObserver's settled layout update can outlive CSS transitions.
-    // Count hover work only after that scheduler and the geometry are idle.
+    // Count hover work after the canvas, plot, and value scale remain stable.
     await expect.poll(() => priceChartCanvas.evaluate(async (canvas) => {
         const chart = canvas._investmentStockDetailsChart;
         const readGeometry = () => {
             const {left, top, width, height} = canvas.getBoundingClientRect();
-            return [left, top, width, height, chart?.width, chart?.height];
+            const plot = chart?.chartArea;
+            return [left, top, width, height, chart?.width, chart?.height,
+                plot?.left, plot?.right, plot?.top, plot?.bottom, chart?.scales.y.min, chart?.scales.y.max];
         };
-        const isIdle = () => Boolean(chart)
+        const isRendered = () => Boolean(chart?.chartArea)
             && canvas._investmentStockDetailsChart === chart
-            && !canvas._layoutSyncTimer
-            && !canvas._layoutSyncRaf
-            && !canvas._hoverSyncRaf;
-        if (!isIdle()) return false;
+            && Math.abs(chart.width - canvas.clientWidth) <= 1
+            && Math.abs(chart.height - canvas.clientHeight) <= 1;
+        if (!isRendered()) return false;
         const geometry = readGeometry();
         for (let frame = 0; frame < 2; frame += 1) {
             await new Promise((resolve) => requestAnimationFrame(resolve));
-            if (!isIdle() || readGeometry().some((value, index) => value !== geometry[index])) return false;
+            if (!isRendered() || readGeometry().some((value, index) => value !== geometry[index])) return false;
         }
         return true;
     })).toBe(true);
@@ -165,6 +165,14 @@ test('keeps the inline price chart and allocation aligned without collisions', a
     const coalescedHover = await priceChartCanvas.evaluate(async (canvas) => {
         const chart = canvas._investmentStockDetailsChart;
         const rect = canvas.getBoundingClientRect();
+        // The hover path draws the existing layout once per frame. A full
+        // update would recalculate scales and could hide extra paints.
+        const originalDraw = chart.draw.bind(chart);
+        let drawCalls = 0;
+        chart.draw = (...args) => {
+            drawCalls += 1;
+            return originalDraw(...args);
+        };
         const originalUpdate = chart.update.bind(chart);
         let updateCalls = 0;
         const updateDiagnostics = [];
@@ -172,15 +180,15 @@ test('keeps the inline price chart and allocation aligned without collisions', a
             updateCalls += 1;
             updateDiagnostics.push({
                 mode: args[0],
-                layoutTimer: canvas._layoutSyncTimer,
-                layoutFrame: canvas._layoutSyncRaf,
-                hoverFrame: canvas._hoverSyncRaf,
+                canvasSize: [canvas.clientWidth, canvas.clientHeight],
+                chartSize: [chart.width, chart.height],
+                plot: {...chart.chartArea},
                 stack: new Error('Stock-details hover update').stack,
             });
             return originalUpdate(...args);
         };
-        const startX = rect.left + (rect.width * 0.42);
-        const endX = rect.left + (rect.width * 0.62);
+        const startX = Math.round(rect.left + rect.width * 0.42);
+        const endX = Math.round(rect.left + rect.width * 0.62);
         const pointerY = rect.top + (rect.height * 0.48);
         for (let index = 0; index < 24; index += 1) {
             const progress = index / 23;
@@ -191,15 +199,54 @@ test('keeps the inline price chart and allocation aligned without collisions', a
             }));
         }
         await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        chart.draw = originalDraw;
         chart.update = originalUpdate;
         return {
+            drawCalls,
             updateCalls,
             updateDiagnostics,
             guideX: chart._activeInvestmentStockDetailsGuideX,
             expectedGuideX: (endX - rect.left) * chart.width / rect.width,
         };
     });
-    expect(coalescedHover.updateCalls, JSON.stringify(coalescedHover.updateDiagnostics, null, 2)).toBe(1);
+    expect(coalescedHover.drawCalls).toBe(1);
+    expect(coalescedHover.updateCalls, JSON.stringify(coalescedHover.updateDiagnostics, null, 2)).toBe(0);
+    // A sliding sidebar can translate a chart without a resize or scroll.
+    // Prime the pointer position, then move just the canvas between frames.
+    const shiftedHover = await priceChartCanvas.evaluate(async (canvas) => {
+        const chart = canvas._investmentStockDetailsChart;
+        const before = canvas.getBoundingClientRect();
+        const originalTranslate = canvas.style.translate;
+        const pointer = {
+            bubbles: true,
+            clientX: Math.floor(before.left + before.width * 0.56),
+            clientY: Math.floor(before.top + before.height * 0.48),
+        };
+        const hover = async () => {
+            canvas.dispatchEvent(new MouseEvent('mousemove', pointer));
+            await new Promise((resolve) => requestAnimationFrame(resolve));
+            return chart._activeInvestmentStockDetailsGuideX;
+        };
+        const first = await hover();
+        try {
+            canvas.style.translate = '12px 0';
+            const shifted = canvas.getBoundingClientRect();
+            const second = await hover();
+            return {
+                shift: shifted.left - before.left,
+                widthChange: shifted.width - before.width,
+                initialError: Math.abs(first - (pointer.clientX - before.left) * chart.width / before.width),
+                shiftedError: Math.abs(second - (pointer.clientX - shifted.left) * chart.width / shifted.width),
+            };
+        } finally {
+            canvas.style.translate = originalTranslate;
+        }
+    });
+    expect(shiftedHover.shift).toBeCloseTo(12, 1);
+    expect(shiftedHover.widthChange).toBe(0);
+    expect(shiftedHover.initialError, JSON.stringify(shiftedHover)).toBeLessThanOrEqual(1);
+    expect(shiftedHover.shiftedError, JSON.stringify(shiftedHover)).toBeLessThanOrEqual(1);
+
     expect(Math.abs(
         coalescedHover.guideX - coalescedHover.expectedGuideX,
     )).toBeLessThanOrEqual(1);

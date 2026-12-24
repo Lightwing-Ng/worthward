@@ -1,7 +1,8 @@
 /**
  * Holdings workspace rendering and navigation.
  *
- * Code version: v1.11.0
+ * Code version: v1.12.0
+ * - Changed: Keep the paired overview chart aligned in the fixed Holdings header.
  * - Changed: Show pending settlement on the single Cash amount.
  * - Added: Disclose pending settlement and broker coverage in current cash.
  * - Fixed: Keep the clicked ticker row in view throughout expansion.
@@ -16,6 +17,8 @@
  * - Fixed: Unavailable summary labels retain their semantic layout boundaries.
  * - Added: Extracted from the Investment workspace composition root.
  */
+
+import {requestInvestmentHoldingsPlotAlignment} from '../holdings-chart-alignment.js?v=investment-holdings-chart-alignment-v1.1.0';
 
 export function createInvestmentHoldingsWorkspaceRuntime(runtime) {
 function renderInvestmentRewardsBreakdown(brokerBenefitMetrics) {
@@ -759,8 +762,20 @@ function syncInvestmentHoldingsOverviewLayout() {
         const panel = runtime.investmentChartPanel;
         if (!panel || panel.hidden || !panel.isConnected || !panel.getClientRects().length) return;
         runtime.syncInvestmentEquityChartViewport();
+        requestInvestmentHoldingsPlotAlignment();
         runtime.scheduleInvestmentEquityRangePillUpdate();
         runtime.refreshPortfolioDonutOrbits(panel);
+    }
+
+// The table controller translates the entire header with the column grid.
+// Counter that translation for the overview, just like the sticky ticker plot.
+function syncHoldingsOverviewScroll(scroll) {
+        if (!scroll) return;
+        const value = `${scroll.scrollLeft}px`;
+        const shell = scroll.parentElement;
+        if (shell.style.getPropertyValue('--investment-holdings-overview-scroll-left') !== value) {
+            shell.style.setProperty('--investment-holdings-overview-scroll-left', value);
+        }
     }
 
 function setInvestmentHoldingsOverviewExpanded(expanded, {animate = false} = {}) {
@@ -768,8 +783,8 @@ function setInvestmentHoldingsOverviewExpanded(expanded, {animate = false} = {})
         const holdings = document.getElementById('investment_holdings_panel');
         const panel = runtime.investmentChartPanel;
         const scroll = holdings?.querySelector('.investment-holdings-table-scroll');
-        const body = scroll?.querySelector('tbody');
-        let row = body?.querySelector('[data-investment-holdings-overview-row]');
+        const header = holdings?.querySelector('table[data-table-header]')?.tHead;
+        let row = header?.querySelector('[data-investment-holdings-overview-row]');
         holdings?.querySelector('[data-investment-holdings-overview-toggle]')
             ?.setAttribute('aria-expanded', String(expanded));
         if (!panel) return;
@@ -779,8 +794,8 @@ function setInvestmentHoldingsOverviewExpanded(expanded, {animate = false} = {})
                 runtime.investmentViewSurfaceBody.append(panel);
             }
         };
-        if (!row && expanded && body) {
-            body.insertAdjacentHTML('afterbegin', `
+        if (!row && expanded && header) {
+            header.insertAdjacentHTML('beforeend', `
                 <tr data-investment-holdings-overview-row>
                     <td colspan="9">
                         <div class="investment-holding-detail-reveal">
@@ -789,7 +804,7 @@ function setInvestmentHoldingsOverviewExpanded(expanded, {animate = false} = {})
                     </td>
                 </tr>
             `);
-            row = body.firstElementChild;
+            row = header.lastElementChild;
         }
         if (!row) {
             parkPanel();
@@ -803,12 +818,13 @@ function setInvestmentHoldingsOverviewExpanded(expanded, {animate = false} = {})
             } else {
                 parkPanel();
                 row.remove();
+                requestInvestmentHoldingsPlotAlignment();
             }
         };
         if (expanded) {
             if (panel.parentElement !== reveal.firstElementChild) reveal.firstElementChild.append(panel);
             panel.hidden = false;
-            if (animate) scroll.scrollTop = 0;
+            syncHoldingsOverviewScroll(scroll);
             window.requestAnimationFrame(syncInvestmentHoldingsOverviewLayout);
         }
         if (animate && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -826,12 +842,20 @@ function bindHoldingsStockDetailsLinks(holdingsPanel) {
         if (!holdingsPanel) return;
         if (holdingsPanel.dataset.stockDetailsBound !== '1') {
             holdingsPanel.dataset.stockDetailsBound = '1';
+            holdingsPanel.addEventListener('scroll', ({target}) => {
+                if (runtime.state.investmentHoldingsOverviewExpanded
+                    && target.matches?.('.investment-holdings-table-scroll')) {
+                    syncHoldingsOverviewScroll(target);
+                }
+            }, {capture: true, passive: true});
             holdingsPanel.addEventListener('click', (event) => {
                 if (!(event.target instanceof Element)) return;
                 const summary = event.target.closest('.investment-holdings-summary-row');
                 if (summary && holdingsPanel.contains(summary)) {
                     setInvestmentHoldingsOverviewExpanded(!runtime.state.investmentHoldingsOverviewExpanded, {animate: true});
+                    runtime.reconcileHoldingsRanges('ticker');
                     runtime.syncInvestmentUrl({historyMode: 'push'});
+                    syncSelectedStockLinkState();
                     runtime.rememberInvestmentPageState();
                     return;
                 }

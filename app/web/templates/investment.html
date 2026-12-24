@@ -1,4 +1,4 @@
-{# Code version: v1.90.21
+{# Code version: v1.90.22
    Optimized: Reuse Holdings replay and price indexes on refresh.
    Changed: Load the compact Holdings cash summary.
    Fixed: Load account-level Forex attribution.
@@ -829,5 +829,5 @@
 {% block page_scripts %}
     <script id="investment_portfolio_lot_assignments" type="application/json">{{ investment_portfolio_lot_assignments|default({})|tojson }}</script>
     <script src="{{ url_for('static', filename='assets/js/chart.js', v=version ~ '-chart-v0.14.1') }}"></script>
-    <script type="module" src="{{ url_for('static', filename='assets/js/investment.js', v=version ~ '-investment-v2.185.0') }}"></script>
+    <script type="module" src="{{ url_for('static', filename='assets/js/investment.js', v=version ~ '-investment-v2.186.0') }}"></script>
 {% endblock %}

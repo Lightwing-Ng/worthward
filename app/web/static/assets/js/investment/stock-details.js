@@ -1,7 +1,8 @@
 /**
  * Investment stock-details composition and chart runtime.
  *
- * Code version: v0.45.0
+ * Code version: v0.46.0
+ * - Changed: Share the calendar, cursor, and chart lifecycle with the portfolio plot.
  * - Changed: Load the updated quote eligibility helper.
  * - Changed: Load the shared account FX and valuation utilities.
  * - Added: Use local lot assignments in Portfolio realized P&L.
@@ -33,6 +34,22 @@
 
 import '../backtest/distributions.js?v=backtest-distributions-v1.1.0';
 import '../backtest/probability-grid.js?v=backtest-probability-grid-v0.35.0';
+import {holdingsPointerHandlers, holdingsTooltipPosition} from './holdings-cursor.js?v=investment-holdings-cursor-v1.0.0';
+import {holdingsScaleType} from './holdings-timeline.js?v=investment-holdings-timeline-v1.0.0';
+import {investmentHoldingsChartAlignmentPlugin, requestInvestmentHoldingsPlotAlignment} from './holdings-chart-alignment.js?v=investment-holdings-chart-alignment-v1.1.0';
+import {
+    buildPixelPaddedValueScale,
+    createInvestmentDateAxisLabelPlugin,
+    getOrCreateInvestmentChartTooltip,
+    hideInvestmentChartTooltip,
+    measureInvestmentValueAxisWidth,
+    parseInvestmentChartLabel as parseRawDate,
+    renderInvestmentChartTooltipRows,
+} from './chart-primitives.js?v=investment-chart-primitives-v1.1.0';
+import {
+    attachInvestmentChartLifecycle,
+    investmentChartLifecyclePlugin,
+} from './chart-lifecycle.js?v=investment-chart-lifecycle-v1.0.1';
 
 import {
     aggregateInvestmentScopedPositionStates,
@@ -93,15 +110,9 @@ import {
     createInvestmentStockDetailsChipChart,
 } from './stock-details-chip-chart.js?v=investment-stock-details-chip-chart-v1.5.3';
 
-import {
-    getOrCreateInvestmentChartTooltip,
-    hideInvestmentChartTooltip,
-    renderInvestmentChartTooltipRows,
-} from './chart-primitives.js?v=investment-chart-primitives-v1.0.0';
-
 const aggregateInvestmentStockDetailPositionStates = aggregateInvestmentScopedPositionStates;
 
-export const INVESTMENT_STOCK_DETAILS_MODULE_VERSION = 'v0.45.0';
+export const INVESTMENT_STOCK_DETAILS_MODULE_VERSION = 'v0.46.0';
 
 export function resolveInvestmentStockDetailsHistoricalUnrealizedPnl(snapshot, {
     ledgerDate,
@@ -416,33 +427,9 @@ export function createInvestmentStockDetailsUtils({
         const chartInstance = getInvestmentStockDetailsPriceChartInstance();
         if (chartInstance) {
             const chartCanvas = chartInstance.canvas;
-            chartCanvas?._stockDetailsChipChart?.destroy();
-            if (chartCanvas) chartCanvas._stockDetailsChipChart = null;
-            if (chartCanvas?._abortController) {
-                chartCanvas._abortController.abort();
-                chartCanvas._abortController = null;
-            }
-            if (chartCanvas?._resizeObserver) {
-                chartCanvas._resizeObserver.disconnect();
-                chartCanvas._resizeObserver = null;
-            }
-            if (typeof chartCanvas?._windowResizeHandler === 'function') {
-                window.removeEventListener('resize', chartCanvas._windowResizeHandler);
-                chartCanvas._windowResizeHandler = null;
-            }
-            if (Number.isInteger(chartCanvas?._layoutSyncRaf) && chartCanvas._layoutSyncRaf > 0) {
-                window.cancelAnimationFrame(chartCanvas._layoutSyncRaf);
-                chartCanvas._layoutSyncRaf = 0;
-            }
-            if (Number.isInteger(chartCanvas?._hoverSyncRaf) && chartCanvas._hoverSyncRaf > 0) {
-                window.cancelAnimationFrame(chartCanvas._hoverSyncRaf);
-                chartCanvas._hoverSyncRaf = 0;
-            }
-            if (Number.isInteger(chartCanvas?._layoutSyncTimer) && chartCanvas._layoutSyncTimer > 0) {
-                window.clearTimeout(chartCanvas._layoutSyncTimer);
-                chartCanvas._layoutSyncTimer = 0;
-            }
             if (chartCanvas) {
+                chartCanvas._stockDetailsChipChart?.destroy();
+                chartCanvas._stockDetailsChipChart = null;
                 chartCanvas._scheduleLayoutSync = null;
                 chartCanvas._syncInvestmentStockDetailsRealtimePulse = null;
                 chartCanvas._syncInvestmentStockDetailsTheme = null;
@@ -607,6 +594,7 @@ export function createInvestmentStockDetailsUtils({
         };
         let livePointIndex = -1;
         let livePointDateKey = '';
+        let regularLiveDay = '';
         const syncPriceEndpoint = () => {
             const target = getRealtimePulseTarget();
             const label = normalizeInvestmentIntradayMinuteKey(target?.timestamp) || target?.dateKey;
@@ -614,12 +602,14 @@ export function createInvestmentStockDetailsUtils({
             closeValues.length = historicalPointCount;
             livePointIndex = -1;
             livePointDateKey = '';
+            regularLiveDay = '';
             if (!target || !label || label < latestVisibleHistoryLabel) return;
             livePointDateKey = normalizeLedgerDate(target.dateKey);
             if (label === latestVisibleHistoryLabel && target.price === closeValues.at(-1)) {
                 livePointIndex = historicalPointCount - 1;
                 return;
             }
+            if (!useIntradayCandles && target.session === 'intraday') regularLiveDay = livePointDateKey;
             labels.push(label);
             closeValues.push(target.price);
             livePointIndex = historicalPointCount;
@@ -1076,30 +1066,58 @@ export function createInvestmentStockDetailsUtils({
         syncChipSnapshot();
 
         const resolvedTheme = resolveInvestmentTheme();
+        const bodyFontFamily = getComputedStyle(document.body).fontFamily;
         const applyCanvasAlpha = resolveInvestmentTradeMarkerColorWithAlpha;
-        const formatMoney = (value) => new Intl.NumberFormat('en-US', {
+        const moneyFormatter = new Intl.NumberFormat('en-US', {
             minimumFractionDigits: 2,
             maximumFractionDigits: 2,
-        }).format(value);
+        });
+        const priceFormattersByDigits = new Map([[2, moneyFormatter]]);
+        const getPriceFormatter = (digits) => {
+            let formatter = priceFormattersByDigits.get(digits);
+            if (!formatter) {
+                formatter = new Intl.NumberFormat('en-US', {
+                    minimumFractionDigits: digits,
+                    maximumFractionDigits: digits,
+                });
+                priceFormattersByDigits.set(digits, formatter);
+            }
+            return formatter;
+        };
+        const formatMoney = (value) => moneyFormatter.format(value);
+        const shareCountFormatter = new Intl.NumberFormat('en-US', {
+            minimumFractionDigits: 0,
+            maximumFractionDigits: 6,
+        });
         const formatShareCount = (value) => {
             const numericValue = Number(value);
             if (!Number.isFinite(numericValue)) return '--';
-            return numericValue.toLocaleString('en-US', {
-                minimumFractionDigits: 0,
-                maximumFractionDigits: 6,
-            });
+            return shareCountFormatter.format(numericValue);
         };
-        const parseRawDate = (value) => {
-            if (typeof value !== 'string') return null;
-            const match = value.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/);
-            if (!match) return null;
-            return {
-                year: Number(match[1]),
-                monthIndex: Number(match[2]) - 1,
-                day: Number(match[3]),
-                hours: match[4] ? Number(match[4]) : null,
-                minutes: match[5] ? Number(match[5]) : null,
+        let cachedHoverLayout = null;
+        const cachedTooltipSizeByRowCount = new Map();
+        const invalidateHoverLayoutCache = () => {
+            cachedHoverLayout = null;
+            cachedTooltipSizeByRowCount.clear();
+        };
+        const getHoverLayoutMetrics = () => {
+            if (cachedHoverLayout) return cachedHoverLayout;
+            const viewportWidth = document.documentElement.clientWidth || window.innerWidth || 0;
+            const viewportHeight = document.documentElement.clientHeight || window.innerHeight || 0;
+            const canvasRect = canvas.getBoundingClientRect();
+            const stage = canvas.parentElement;
+            const sideCard = investmentStockDetailsPanel?.querySelector('.investment-stock-details-side-card');
+            const sideRect = sideCard instanceof HTMLElement ? sideCard.getBoundingClientRect() : null;
+            cachedHoverLayout = {
+                viewportWidth,
+                viewportHeight,
+                canvasRect,
+                canvasOffsetLeft: canvas.offsetLeft,
+                canvasOffsetTop: canvas.offsetTop,
+                stageWidth: stage ? stage.clientWidth : 0,
+                sideRect,
             };
+            return cachedHoverLayout;
         };
         const formatTooltipDate = (dateParts) => {
             return formatInvestmentFullDateParts(dateParts, { includeTime: true });
@@ -1152,23 +1170,12 @@ export function createInvestmentStockDetailsUtils({
                 .filter((value) => value !== null && value !== undefined && value !== '')
                 .map((value) => Number(value))
                 .filter((value) => Number.isFinite(value) && value > 0);
-            if (!finiteValues.length) return {};
-            const rawMin = Math.min(...finiteValues);
-            const rawMax = Math.max(...finiteValues);
-            if (rawMin === rawMax) {
-                const fallbackPadding = Math.abs(rawMin || 1) * 0.02 || 1;
-                return {
-                    min: rawMin - fallbackPadding,
-                    max: rawMax + fallbackPadding,
-                };
-            }
-            const canvasHeight = Math.max(chartCanvas?.clientHeight || 0, 80);
-            const usableHeight = Math.max(canvasHeight - (paddingPx * 2), 1);
-            const dataPadding = (rawMax - rawMin) * (paddingPx / usableHeight);
-            return {
-                min: rawMin - dataPadding,
-                max: rawMax + dataPadding,
-            };
+            const {min, max} = buildPixelPaddedValueScale(finiteValues, {
+                height: chartCanvas?.clientHeight || 0,
+                paddingTop: paddingPx,
+                paddingBottom: paddingPx,
+            });
+            return Number.isFinite(min) && Number.isFinite(max) ? {min, max} : {};
         };
         const getChartAxisTickDecimalPlaces = (value) => {
             const numericValue = Number(value);
@@ -1200,73 +1207,20 @@ export function createInvestmentStockDetailsUtils({
                 maximumFractionDigits: fractionDigits,
             }).format(numericValue);
         };
-        const xAxisLabelPlugin = {
+        const xAxisLabelPlugin = createInvestmentDateAxisLabelPlugin({
             id: 'investmentStockDetailsXAxisLabelPlugin',
-            afterDraw(chart) {
-                const { ctx, chartArea, scales } = chart;
-                const xScale = scales?.x;
-                if (!chartArea || !xScale || !labels.length) return;
-                const intradayCenteredTicks = buildIntradayCenteredAxisTicks();
-                if (intradayCenteredTicks.length) {
-                    const baselineY = chartArea.bottom;
-                    const lineHeight = 10;
-                    ctx.save();
-                    ctx.fillStyle = resolvedTheme.muted;
-                    ctx.font = `400 12px ${getComputedStyle(document.body).fontFamily}`;
-                    ctx.textBaseline = 'top';
-                    ctx.textAlign = 'center';
-                    intradayCenteredTicks.forEach((tick) => {
-                        const leftX = xScale.getPixelForValue(tick.firstIndex);
-                        const rightX = xScale.getPixelForValue(tick.lastIndex);
-                        const fallbackX = xScale.getPixelForValue(tick.labelIndex);
-                        const x = Number.isFinite(leftX) && Number.isFinite(rightX)
-                            ? (leftX + rightX) / 2
-                            : fallbackX;
-                        if (!Number.isFinite(x)) return;
-                        const [firstLine, secondLine] = formatAxisDateOnlyLines(tick.parsedDate);
-                        ctx.fillText(firstLine, x, baselineY);
-                        ctx.fillText(secondLine, x, baselineY + lineHeight);
-                    });
-                    ctx.restore();
-                    return;
-                }
-                const baselineY = chartArea.bottom;
-                const lineHeight = 10;
-                ctx.save();
-                ctx.fillStyle = resolvedTheme.muted;
-                ctx.font = `400 12px ${getComputedStyle(document.body).fontFamily}`;
-                ctx.textBaseline = 'top';
-                const lineCache = new Map();
-                const getDateLines = (index) => {
-                    if (!lineCache.has(index)) {
-                        const parsedDate = parseRawDate(labels[index]);
-                        lineCache.set(index, parsedDate ? formatAxisDateOnlyLines(parsedDate) : null);
-                    }
-                    return lineCache.get(index);
-                };
-                const ticks = chartAxis.layoutDateAxisTicks({
-                    count: labels.length,
-                    getPixel: (index) => xScale.getPixelForValue(index),
-                    measureWidth: (index) => Math.max(
-                        0,
-                        ...(getDateLines(index) || []).map((line) => ctx.measureText(String(line || '')).width),
-                    ),
-                    boundsLeft: 0,
-                    boundsRight: chart.width,
-                    getKey: (index) => {
-                        const lines = getDateLines(index);
-                        return lines ? lines.join('|') : '';
-                    },
-                });
-                ticks.forEach((tick) => {
-                    const [firstLine, secondLine] = getDateLines(tick.index) || [];
-                    ctx.textAlign = tick.align;
-                    ctx.fillText(firstLine, tick.x, baselineY);
-                    ctx.fillText(secondLine, tick.x, baselineY + lineHeight);
-                });
-                ctx.restore();
+            axis: chartAxis,
+            getDates: () => labels,
+            getDateLines: (rawDate) => {
+                const parsed = parseRawDate(rawDate);
+                return parsed ? formatAxisDateOnlyLines(parsed) : null;
             },
-        };
+            getColor: () => resolvedTheme.muted,
+            getCenteredTicks: () => buildIntradayCenteredAxisTicks().map((tick) => ({
+                ...tick,
+                lines: formatAxisDateOnlyLines(tick.parsedDate),
+            })),
+        });
         const candlestickPlugin = {
             id: 'investmentStockDetailsCandlestickPlugin',
             afterDatasetsDraw(chartInstance) {
@@ -1276,7 +1230,7 @@ export function createInvestmentStockDetailsUtils({
                 const xScale = scales?.x;
                 const yScale = scales?.y;
                 if (!meta || !meta.data.length || !xScale || !yScale || !chartArea) return;
-                const columnWidth = (chartArea.right - chartArea.left) / labels.length;
+                const columnWidth = xScale.columnWidth ?? (chartArea.right - chartArea.left) / labels.length;
                 const candleWidth = Math.min(20, Math.max(1.5, columnWidth * 0.72));
                 ctx.save();
                 meta.data.forEach((point, index) => {
@@ -1306,6 +1260,21 @@ export function createInvestmentStockDetailsUtils({
                 ctx.restore();
             },
         };
+        let isDeferringHoverDomWrites = false;
+        let pendingHoverDateLabelArgs = null;
+        let pendingExternalTooltipArgs = null;
+        const flushDeferredHoverDomWrites = () => {
+            if (pendingExternalTooltipArgs) {
+                const args = pendingExternalTooltipArgs;
+                pendingExternalTooltipArgs = null;
+                applyExternalTooltipUpdate(args);
+            }
+            if (pendingHoverDateLabelArgs) {
+                const args = pendingHoverDateLabelArgs;
+                pendingHoverDateLabelArgs = null;
+                window.WORTHWARD_CHART_AXIS.updateHoverDateLabel(hoverDateLabel, args);
+            }
+        };
         const hoverGuidePlugin = {
             id: 'investmentStockDetailsHoverGuidePlugin',
             afterDestroy() {
@@ -1329,19 +1298,26 @@ export function createInvestmentStockDetailsUtils({
                 const { ctx, chartArea, scales, tooltip } = chartInstance;
                 const x = chartInstance._activeInvestmentStockDetailsGuideX;
                 const guideIndex = chartInstance._activeInvestmentStockDetailsGuideIndex;
-                const guideDate = chartInstance._activeInvestmentStockDetailsMarkerType === 'ledger'
-                    ? latestPostingDay : guideIndex === livePointIndex && livePointDateKey
-                        ? livePointDateKey : labels[guideIndex];
+                const guideDate = chartInstance.$holdingsCursor?.date ?? (
+                    chartInstance._activeInvestmentStockDetailsMarkerType === 'ledger'
+                        ? latestPostingDay : guideIndex === livePointIndex && livePointDateKey
+                            ? livePointDateKey : labels[guideIndex]
+                );
                 const dateParts = parseRawDate(guideDate);
-                const rect = canvas.getBoundingClientRect();
-                const stage = canvas.parentElement;
-                window.WORTHWARD_CHART_AXIS.updateHoverDateLabel(hoverDateLabel, {
+                const layoutMetrics = getHoverLayoutMetrics();
+                const rect = layoutMetrics.canvasRect;
+                const nextDateLabelArgs = {
                     lines: chartArea && tooltip?.opacity && Number.isFinite(x) && dateParts
                         ? formatAxisDateOnlyLines(dateParts) : null,
-                    x: canvas.offsetLeft + x * rect.width / chartInstance.width,
-                    top: canvas.offsetTop + (chartArea?.bottom || 0) * rect.height / chartInstance.height,
-                    width: stage.clientWidth,
-                });
+                    x: layoutMetrics.canvasOffsetLeft + x * rect.width / chartInstance.width,
+                    top: layoutMetrics.canvasOffsetTop + (chartArea?.bottom || 0) * rect.height / chartInstance.height,
+                    width: layoutMetrics.stageWidth,
+                };
+                if (isDeferringHoverDomWrites) {
+                    pendingHoverDateLabelArgs = nextDateLabelArgs;
+                } else {
+                    window.WORTHWARD_CHART_AXIS.updateHoverDateLabel(hoverDateLabel, nextDateLabelArgs);
+                }
                 if (!chartArea || !tooltip || tooltip.opacity === 0) return;
                 if (!Number.isFinite(x) || x < chartArea.left || x > chartArea.right) return;
                 ctx.save();
@@ -1360,10 +1336,7 @@ export function createInvestmentStockDetailsUtils({
                 if (!Number.isFinite(price)) return;
                 const axisFractionDigits = resolveStockDetailsYAxisFractionDigits(yScale.ticks);
                 const priceFractionDigits = Math.max(2, axisFractionDigits);
-                const formattedPrice = new Intl.NumberFormat('en-US', {
-                    minimumFractionDigits: priceFractionDigits,
-                    maximumFractionDigits: priceFractionDigits,
-                }).format(price);
+                const formattedPrice = getPriceFormatter(priceFractionDigits).format(price);
                 drawInvestmentYAxisValueBadge(chartInstance, {
                     y,
                     value: price,
@@ -1480,39 +1453,47 @@ export function createInvestmentStockDetailsUtils({
                 if (!shouldRenderRealtimePulse || !(realtimeMarkerElement instanceof HTMLElement)) return;
                 const point = chartInstance.getDatasetMeta(0)?.data?.[livePointIndex];
                 if (!point || point.skip) {
-                    realtimeMarkerElement.hidden = true;
+                    if (!realtimeMarkerElement.hidden) realtimeMarkerElement.hidden = true;
                     return;
                 }
                 const chartArea = chartInstance.chartArea;
                 if (!chartArea) {
-                    realtimeMarkerElement.hidden = true;
+                    if (!realtimeMarkerElement.hidden) realtimeMarkerElement.hidden = true;
                     return;
                 }
                 const {x, y} = point;
                 if (!Number.isFinite(x) || !Number.isFinite(y)) {
-                    realtimeMarkerElement.hidden = true;
+                    if (!realtimeMarkerElement.hidden) realtimeMarkerElement.hidden = true;
                     return;
                 }
                 if (x < chartArea.left || x > chartArea.right || y < chartArea.top || y > chartArea.bottom) {
-                    realtimeMarkerElement.hidden = true;
+                    if (!realtimeMarkerElement.hidden) realtimeMarkerElement.hidden = true;
                     return;
                 }
-                realtimeMarkerElement.style.left = `${x}px`;
-                realtimeMarkerElement.style.top = `${y}px`;
-                realtimeMarkerElement.hidden = false;
+                const nextLeft = `${x}px`;
+                const nextTop = `${y}px`;
+                if (realtimeMarkerElement.style.left !== nextLeft) realtimeMarkerElement.style.left = nextLeft;
+                if (realtimeMarkerElement.style.top !== nextTop) realtimeMarkerElement.style.top = nextTop;
+                if (realtimeMarkerElement.hidden) realtimeMarkerElement.hidden = false;
             },
         };
         let tooltipElement = null;
         let activeStockDetailsHoverDate = '';
         let activeStockDetailsTooltipPresentation = '';
-        const externalTooltipHandler = ({ chart, tooltip }) => {
+        let activeStockDetailsTooltipContentKey = '';
+        let activeStockDetailsTooltipPositionKey = '';
+        let activeStockDetailsTooltipRowCount = 0;
+        const applyExternalTooltipUpdate = ({ chart, tooltip }) => {
             const tooltipEl = tooltipElement ||= getOrCreateInvestmentChartTooltip('data-investment-stock-details-tooltip');
             if (tooltip.opacity === 0) {
                 const wasTrackingPrice = activeStockDetailsTooltipPresentation !== '';
+                if (!wasTrackingPrice && !tooltipEl.classList.contains('is-visible')) return;
                 syncChipSnapshot();
                 tooltipEl.classList.remove('is-visible');
                 activeStockDetailsHoverDate = '';
                 activeStockDetailsTooltipPresentation = '';
+                activeStockDetailsTooltipContentKey = '';
+                activeStockDetailsTooltipPositionKey = '';
                 setActiveStockDetailsHoverPointRecord(null);
                 clearInvestmentStockDetailHighlights();
                 clearInvestmentHistoryHighlights();
@@ -1521,10 +1502,11 @@ export function createInvestmentStockDetailsUtils({
             }
             const pointIndex = tooltip.dataPoints?.[0]?.dataIndex ?? -1;
             const markerType = String(chart?._activeInvestmentStockDetailsMarkerType || '');
-            const contentKey = [pointIndex, markerType, labels[pointIndex], closeValues[pointIndex], livePointDateKey].join(':');
+            const cursor = chart.$holdingsCursor;
+            const contentKey = [pointIndex, cursor?.asOf, cursor?.mirrored, markerType, labels[pointIndex], closeValues[pointIndex], livePointDateKey].join(':');
             const tooltipPresentation = [
                 contentKey,
-                Math.round(Number(tooltip.caretX) || 0),
+                Math.round(cursor?.x ?? tooltip.caretX),
                 Math.round(Number(tooltip.caretY) || 0),
             ].join(':');
             if (
@@ -1534,113 +1516,128 @@ export function createInvestmentStockDetailsUtils({
                 return;
             }
             activeStockDetailsTooltipPresentation = tooltipPresentation;
-            const ledgerOnly = markerType === 'ledger' && hasLedgerTail();
-            syncChipSnapshot(pointIndex, ledgerOnly);
-            const rawDate = ledgerOnly ? latestPostingDay : labels[pointIndex];
-            const parsedDate = parseRawDate(rawDate);
-            const isEndpoint = ledgerOnly || pointIndex === historicalPointCount;
-            const snapshot = getStockSnapshot(pointIndex, ledgerOnly) || {};
-            const buySellLedgerNos = !isEndpoint && Array.isArray(snapshot.buySellLedgerNos)
-                ? snapshot.buySellLedgerNos : [];
-            const shares = parseInvestmentOptionalNumber(snapshot?.shares);
-            const closePrice = ledgerOnly ? null : parseInvestmentOptionalNumber(closeValues[pointIndex]);
-            const marketValue = Number.isFinite(shares) && Number.isFinite(closePrice) ? shares * closePrice : null;
-            const buyQuantity = isEndpoint ? 0 : Number(snapshot?.buyQuantity);
-            const sellQuantity = isEndpoint ? 0 : Number(snapshot?.sellQuantity);
-            const quoteDate = normalizeLedgerDate(rawDate);
-            const hoverLedgerDate = !ledgerOnly && pointIndex === livePointIndex && livePointDateKey
-                ? livePointDateKey : quoteDate;
-            setActiveStockDetailsHoverPointRecord(investmentPointByDate.get(hoverLedgerDate) || null);
-            syncInvestmentStockDetailsDonutFromInteraction();
-            if (hoverLedgerDate !== activeStockDetailsHoverDate) {
-                const primaryLedgerNo = normalizeInvestmentLedgerNos(buySellLedgerNos)[0] || 0;
-                if (primaryLedgerNo > 0) {
-                    syncInvestmentHoverLinkedViews({
-                        hoverLedgerNo: primaryLedgerNo,
-                        historyLedgerNos: [primaryLedgerNo],
-                        stockDetailLedgerNos: [primaryLedgerNo],
-                        interactionLedgerNo: primaryLedgerNo,
-                        historyBehavior: 'auto',
-                        historyScroll: false,
-                        stockDetailBehavior: 'auto',
-                        stockDetailScroll: false,
-                    });
-                } else {
-                    clearInvestmentStockDetailHighlights();
-                    clearInvestmentHistoryHighlights();
+            const contentChanged = contentKey !== activeStockDetailsTooltipContentKey;
+            if (contentChanged) {
+                activeStockDetailsTooltipContentKey = contentKey;
+                const ledgerOnly = markerType === 'ledger' && hasLedgerTail();
+                syncChipSnapshot(pointIndex, ledgerOnly);
+                const rawDate = ledgerOnly ? latestPostingDay : labels[pointIndex];
+                const parsedDate = parseRawDate(rawDate);
+                const isEndpoint = ledgerOnly || pointIndex === historicalPointCount;
+                const snapshot = getStockSnapshot(pointIndex, ledgerOnly) || {};
+                const buySellLedgerNos = !isEndpoint && Array.isArray(snapshot.buySellLedgerNos)
+                    ? snapshot.buySellLedgerNos : [];
+                const shares = parseInvestmentOptionalNumber(snapshot?.shares);
+                const closePrice = ledgerOnly ? null : parseInvestmentOptionalNumber(closeValues[pointIndex]);
+                const marketValue = Number.isFinite(shares) && Number.isFinite(closePrice) ? shares * closePrice : null;
+                const buyQuantity = isEndpoint ? 0 : Number(snapshot?.buyQuantity);
+                const sellQuantity = isEndpoint ? 0 : Number(snapshot?.sellQuantity);
+                const quoteDate = normalizeLedgerDate(rawDate);
+                const hoverLedgerDate = !ledgerOnly && pointIndex === livePointIndex && livePointDateKey
+                    ? livePointDateKey : quoteDate;
+                setActiveStockDetailsHoverPointRecord(cursor ? null : investmentPointByDate.get(hoverLedgerDate) || null);
+                syncInvestmentStockDetailsDonutFromInteraction();
+                if (!cursor?.mirrored && hoverLedgerDate !== activeStockDetailsHoverDate) {
+                    const primaryLedgerNo = normalizeInvestmentLedgerNos(buySellLedgerNos)[0] || 0;
+                    if (primaryLedgerNo > 0) {
+                        syncInvestmentHoverLinkedViews({
+                            hoverLedgerNo: primaryLedgerNo,
+                            historyLedgerNos: [primaryLedgerNo],
+                            stockDetailLedgerNos: [primaryLedgerNo],
+                            interactionLedgerNo: primaryLedgerNo,
+                            historyBehavior: 'auto',
+                            historyScroll: false,
+                            stockDetailBehavior: 'auto',
+                            stockDetailScroll: false,
+                        });
+                    } else {
+                        clearInvestmentStockDetailHighlights();
+                        clearInvestmentHistoryHighlights();
+                    }
+                    activeStockDetailsHoverDate = hoverLedgerDate;
                 }
-                activeStockDetailsHoverDate = hoverLedgerDate;
-            }
-            const dateEl = tooltipEl.querySelector('.chart-tooltip-date');
-            const listEl = tooltipEl.querySelector('.chart-tooltip-list');
-            dateEl.textContent = parsedDate ? formatTooltipDate(parsedDate) : (tooltip.title?.[0] || '');
-            const averagePrice = parseInvestmentOptionalNumber(snapshot?.averagePrice);
-            const isLatest = ledgerOnly || (pointIndex === labels.length - 1 && !hasLedgerTail());
-            const {realizedPnl, netDividends, tradingPnl, otherRealized} = incomeAt(
-                hoverLedgerDate, resolveHistoricalRealizedPnl(hoverLedgerDate, isLatest),
-            );
-            const unrealizedPnl = resolveHistoricalUnrealizedPnl({...snapshot, close: closePrice}, hoverLedgerDate);
-            const buildPnlRow = (label, value, {flat = false} = {}) => {
-                const numericValue = parseInvestmentOptionalNumber(value);
-                const hasValue = numericValue !== null;
-                return {
-                    label,
-                    value: hasValue ? formatHoldingsMoney(numericValue) : (flat ? '--' : 'Unavailable'),
-                    color: hasValue
-                        ? (numericValue >= 0 ? resolvedTheme.accentPositive : resolvedTheme.accentSecondary)
-                        : resolvedTheme.muted,
-                    valueClass: hasValue ? getSignedMetricClass(numericValue) : '',
+                const dateEl = tooltipEl.querySelector('.chart-tooltip-date');
+                const listEl = tooltipEl.querySelector('.chart-tooltip-list');
+                const nextDateText = (cursor?.asOf ? 'As of ' : '') + (parsedDate ? formatTooltipDate(parsedDate) : tooltip.title?.[0] || '');
+                if (dateEl instanceof HTMLElement && dateEl.textContent !== nextDateText) {
+                    dateEl.textContent = nextDateText;
+                }
+                const averagePrice = parseInvestmentOptionalNumber(snapshot?.averagePrice);
+                const isLatest = ledgerOnly || (pointIndex === labels.length - 1 && !hasLedgerTail());
+                const {realizedPnl, netDividends, tradingPnl, otherRealized} = incomeAt(
+                    hoverLedgerDate, resolveHistoricalRealizedPnl(hoverLedgerDate, isLatest),
+                );
+                const unrealizedPnl = resolveHistoricalUnrealizedPnl({...snapshot, close: closePrice}, hoverLedgerDate);
+                const buildPnlRow = (label, value, {flat = false} = {}) => {
+                    const numericValue = parseInvestmentOptionalNumber(value);
+                    const hasValue = numericValue !== null;
+                    return {
+                        label,
+                        value: hasValue ? formatHoldingsMoney(numericValue) : (flat ? '--' : 'Unavailable'),
+                        color: hasValue
+                            ? (numericValue >= 0 ? resolvedTheme.accentPositive : resolvedTheme.accentSecondary)
+                            : resolvedTheme.muted,
+                        valueClass: hasValue ? getSignedMetricClass(numericValue) : '',
+                    };
                 };
-            };
-            const tooltipRows = [
-                {label: 'Position', value: formatShareCount(shares), color: resolvedTheme.accentPrimary},
-                {label: 'Market value', value: Number.isFinite(marketValue) ? formatMoney(marketValue) : '--', color: resolvedTheme.accentSecondary},
-                {label: getInvestmentStockDetailsAveragePriceLabel(), value: Number.isFinite(averagePrice) ? formatMoney(averagePrice) : '--', color: resolvedTheme.muted},
-                buildPnlRow('Unrealized P&L', unrealizedPnl, {flat: shares !== null && Math.abs(shares) <= 1e-9}),
-                buildPnlRow('Realized P&L', realizedPnl),
-                buildPnlRow('Net dividends', netDividends),
-                buildPnlRow('Trading P&L', tradingPnl),
-            ];
-            if (otherRealized !== 0) tooltipRows.push(buildPnlRow('Other realized', otherRealized));
-            if (quoteDate !== hoverLedgerDate) {
-                tooltipRows.push({label: 'P&L date', value: formatTooltipDate(parseRawDate(hoverLedgerDate)), color: resolvedTheme.muted});
+                const tooltipRows = [
+                    {label: 'Position', value: formatShareCount(shares), color: resolvedTheme.accentPrimary},
+                    {label: 'Market value', value: Number.isFinite(marketValue) ? formatMoney(marketValue) : '--', color: resolvedTheme.accentSecondary},
+                    {label: getInvestmentStockDetailsAveragePriceLabel(), value: Number.isFinite(averagePrice) ? formatMoney(averagePrice) : '--', color: resolvedTheme.muted},
+                    buildPnlRow('Unrealized P&L', unrealizedPnl, {flat: shares !== null && Math.abs(shares) <= 1e-9}),
+                    buildPnlRow('Realized P&L', realizedPnl),
+                    buildPnlRow('Net dividends', netDividends),
+                    buildPnlRow('Trading P&L', tradingPnl),
+                ];
+                if (otherRealized !== 0) tooltipRows.push(buildPnlRow('Other realized', otherRealized));
+                if (quoteDate !== hoverLedgerDate) {
+                    tooltipRows.push({label: 'P&L date', value: formatTooltipDate(parseRawDate(hoverLedgerDate)), color: resolvedTheme.muted});
+                }
+                if (Number.isFinite(buyQuantity) && buyQuantity > 0) {
+                    tooltipRows.push({label: 'Buy shares', value: formatShareCount(buyQuantity), color: resolvedTheme.accentPositive});
+                }
+                if (Number.isFinite(sellQuantity) && sellQuantity > 0) {
+                    tooltipRows.push({label: 'Sell shares', value: formatShareCount(sellQuantity), color: resolvedTheme.accentSecondary});
+                }
+                renderInvestmentChartTooltipRows(listEl, tooltipRows);
+                activeStockDetailsTooltipRowCount = tooltipRows.length;
             }
-            if (Number.isFinite(buyQuantity) && buyQuantity > 0) {
-                tooltipRows.push({label: 'Buy shares', value: formatShareCount(buyQuantity), color: resolvedTheme.accentPositive});
+            const layoutMetrics = getHoverLayoutMetrics();
+            let tooltipSize = cachedTooltipSizeByRowCount.get(activeStockDetailsTooltipRowCount);
+            if (!tooltipSize) {
+                const tooltipRect = tooltipEl.getBoundingClientRect();
+                tooltipSize = {width: tooltipRect.width, height: tooltipRect.height};
+                if (tooltipSize.width > 0 && tooltipSize.height > 0) {
+                    cachedTooltipSizeByRowCount.set(activeStockDetailsTooltipRowCount, tooltipSize);
+                }
             }
-            if (Number.isFinite(sellQuantity) && sellQuantity > 0) {
-                tooltipRows.push({label: 'Sell shares', value: formatShareCount(sellQuantity), color: resolvedTheme.accentSecondary});
+            const {left: roundedLeft, top: roundedTop} = holdingsTooltipPosition(
+                layoutMetrics, tooltipSize, chart.$holdingsCursor?.x ?? tooltip.caretX, tooltip.caretY,
+            );
+            const nextPosKey = `${roundedLeft}:${roundedTop}`;
+            if (nextPosKey !== activeStockDetailsTooltipPositionKey) {
+                activeStockDetailsTooltipPositionKey = nextPosKey;
+                tooltipEl.style.transform = `translate3d(${roundedLeft}px, ${roundedTop}px, 0)`;
             }
-            renderInvestmentChartTooltipRows(listEl, tooltipRows);
-            const canvasRect = chart.canvas.getBoundingClientRect();
-            const tooltipRect = tooltipEl.getBoundingClientRect();
-            const padding = 12;
-            const gap = 14;
-            const viewportWidth = document.documentElement.clientWidth || window.innerWidth || 0;
-            const viewportHeight = document.documentElement.clientHeight || window.innerHeight || 0;
-            const anchorX = canvasRect.left + tooltip.caretX;
-            const anchorY = canvasRect.top + tooltip.caretY;
-            const sideCard = investmentStockDetailsPanel?.querySelector('.investment-stock-details-side-card');
-            const sideRect = sideCard instanceof HTMLElement ? sideCard.getBoundingClientRect() : null;
-            const rightBoundary = sideRect && sideRect.left > padding
-                ? Math.min(viewportWidth - padding, sideRect.left - gap)
-                : viewportWidth - padding;
-            const roomRight = rightBoundary - anchorX;
-            const roomLeft = anchorX - padding;
-            const preferRight = roomRight >= tooltipRect.width + gap || roomRight >= roomLeft;
-            let left = preferRight ? anchorX + gap : anchorX - tooltipRect.width - gap;
-            if (left < padding) left = padding;
-            const maxLeft = rightBoundary - tooltipRect.width;
-            if (left > maxLeft) left = maxLeft;
-            if (left < padding) left = padding;
-            let top = anchorY - (tooltipRect.height / 2);
-            if (top < padding) top = padding;
-            if (top + tooltipRect.height > viewportHeight - padding) {
-                top = viewportHeight - tooltipRect.height - padding;
+            if (!tooltipEl.classList.contains('is-visible')) {
+                tooltipEl.classList.add('is-visible');
             }
-            tooltipEl.style.left = `${left}px`;
-            tooltipEl.style.top = `${top}px`;
-            tooltipEl.classList.add('is-visible');
+        };
+        const externalTooltipHandler = (context) => {
+            if (isDeferringHoverDomWrites) {
+                pendingExternalTooltipArgs = {
+                    chart: context.chart,
+                    tooltip: {
+                        opacity: context.tooltip?.opacity,
+                        dataPoints: context.tooltip?.dataPoints,
+                        caretX: context.tooltip?.caretX,
+                        caretY: context.tooltip?.caretY,
+                        title: context.tooltip?.title,
+                    },
+                };
+                return;
+            }
+            applyExternalTooltipUpdate(context);
         };
 
         let didNotifyChartReady = false;
@@ -1657,6 +1654,7 @@ export function createInvestmentStockDetailsUtils({
             data: {
                 labels,
                 rawLabels: labels,
+                get regularLiveDay() { return regularLiveDay; },
                 datasets: [
                     {
                         label: `${normalizedTicker} close`,
@@ -1666,8 +1664,9 @@ export function createInvestmentStockDetailsUtils({
                         borderWidth: 1.5,
                         ...(useIntradayCandles ? {
                             segment: {
-                                borderColor: ({p1DataIndex}) => (
-                                    p1DataIndex === livePointIndex && livePointIndex === historicalPointCount
+                                borderColor: ({chart, p1DataIndex}) => (
+                                    chart.scales.x.isCalendarGap?.(p1DataIndex)
+                                    || (p1DataIndex === livePointIndex && livePointIndex === historicalPointCount)
                                         ? resolvedTheme.accentPrimary : 'transparent'
                                 ),
                             },
@@ -1715,9 +1714,13 @@ export function createInvestmentStockDetailsUtils({
                 plugins: {
                     legend: { display: false },
                     tooltip: { enabled: false, external: externalTooltipHandler },
+                    investmentXAxisLabels: {
+                        fontFamily: bodyFontFamily,
+                    },
                 },
                 scales: {
                     x: {
+                        type: holdingsScaleType(window.Chart),
                         grid: { display: false },
                         border: { display: false },
                         ticks: { display: false },
@@ -1731,6 +1734,14 @@ export function createInvestmentStockDetailsUtils({
                         bounds: 'ticks',
                         grid: { display: false, drawTicks: false },
                         border: { display: false },
+                        afterFit: (scale) => {
+                            const largestValue = Math.max(0, ...getStockDetailsChartYScaleValues()
+                                .map((value) => Number(value)).filter(Number.isFinite));
+                            scale.width = measureInvestmentValueAxisWidth(scale, {
+                                font: `400 12px ${bodyFontFamily}`,
+                                extraLabels: [formatStockDetailsYAxisTickLabel(largestValue).replace(/\.\d*$/, '')],
+                            });
+                        },
                         ticks: {
                             color: resolvedTheme.muted,
                             display: true,
@@ -1743,12 +1754,25 @@ export function createInvestmentStockDetailsUtils({
                     },
                 },
             },
-            plugins: [candlestickPlugin, hoverGuidePlugin, xAxisLabelPlugin, tradeMarkerPlugin, realtimeEndMarkerPlugin, {
-                id: 'investmentStockDetailsChipAxisSync',
-                afterDraw(chart) { chipChart?.redraw(chart); },
-            }],
+            plugins: [candlestickPlugin, hoverGuidePlugin, xAxisLabelPlugin, tradeMarkerPlugin, realtimeEndMarkerPlugin, investmentHoldingsChartAlignmentPlugin, investmentChartLifecyclePlugin, (() => {
+                let lastChipAxisKey = '';
+                return {
+                    id: 'investmentStockDetailsChipAxisSync',
+                    afterDraw(chart) {
+                        const yScale = chart?.scales?.y;
+                        const area = chart?.chartArea;
+                        const nextAxisKey = yScale && area
+                            ? `${yScale.min}|${yScale.max}|${area.top}|${area.bottom}|${chart.height}`
+                            : '';
+                        if (!nextAxisKey || nextAxisKey === lastChipAxisKey) return;
+                        lastChipAxisKey = nextAxisKey;
+                        chipChart?.redraw(chart);
+                    },
+                };
+            })()],
         });
         setInvestmentStockDetailsPriceChartInstance(chartInstance);
+        canvas._investmentStockDetailsChart = chartInstance;
         canvas._stockDetailsChipChart = chipChart;
         chipChart?.redraw(chartInstance);
         canvas._syncInvestmentStockDetailsTheme = () => {
@@ -1791,6 +1815,7 @@ export function createInvestmentStockDetailsUtils({
             yScale.max = nextYScale.max;
             chartInstance.update('none');
             if (hoverPointer) {
+                cachedHoverLayout = null;
                 syncStockDetailsHoverState(chartInstance, resolveNearestHoverState(chartInstance, hoverPointer), true);
             } else {
                 syncChipSnapshot(wasTrackingLatest ? labels.length - 1 : activeChipIndex);
@@ -1809,8 +1834,13 @@ export function createInvestmentStockDetailsUtils({
             window.requestAnimationFrame(() => window.requestAnimationFrame(notifyChartReady));
         }
         const markerCandidates = [...tradeMarkerPoints.buy, ...tradeMarkerPoints.sell];
-        const resolveNearestHoverState = (chart, event) => resolveStockDetailsHover(chart, event, {
-            canvasRect: canvas.getBoundingClientRect(),
+        const resolveNearestHoverState = (chart, event) => chart.$holdingsCursor ? {
+            index: chart.$holdingsCursor.index,
+            guideIndex: chart.$holdingsCursor.index,
+            guideX: chart.$holdingsCursor.x,
+            guideY: chart.getDatasetMeta(0).data[chart.$holdingsCursor.index]?.y,
+        } : resolveStockDetailsHover(chart, event, {
+            canvasRect: getHoverLayoutMetrics().canvasRect,
             pointCount: labels.length,
             hasLedgerTail: hasLedgerTail(),
             livePointIndex,
@@ -1818,143 +1848,102 @@ export function createInvestmentStockDetailsUtils({
             markerCandidates,
             resolveTradeMarkerPixelPosition,
         });
+        let lastSyncedHoverStateKey = 'idle';
         const syncStockDetailsHoverState = (chart, hoverState, refresh = false) => {
             const index = hoverState && Number.isInteger(hoverState.index) ? hoverState.index : null;
-            chart._activeInvestmentStockDetailsGuideIndex = hoverState?.guideIndex ?? null;
-            const guideX = hoverState?.guideX;
-            const guideY = hoverState?.guideY;
-            chart._activeInvestmentStockDetailsGuideX = Number.isFinite(guideX) ? guideX : null;
-            chart._activeInvestmentStockDetailsGuideY = Number.isFinite(guideY) ? guideY : null;
+            const guideIndex = hoverState?.guideIndex ?? null;
+            const guideX = Number.isFinite(hoverState?.guideX) ? hoverState.guideX : null;
+            const guideY = Number.isFinite(hoverState?.guideY) ? hoverState.guideY : null;
+            const markerType = index === null ? '' : String(hoverState?.markerType || '');
+            const cursor = chart.$holdingsCursor;
+            const nextHoverStateKey = index === null ? 'idle' : [
+                index, guideIndex, cursor?.time, cursor?.mirrored,
+                guideX === null ? null : Math.round(guideX * 2),
+                guideY === null ? null : Math.round(guideY * 2),
+                markerType,
+            ].join(':');
+            if (nextHoverStateKey === lastSyncedHoverStateKey && !refresh) return;
+            lastSyncedHoverStateKey = nextHoverStateKey;
+            chart._activeInvestmentStockDetailsGuideIndex = guideIndex;
+            chart._activeInvestmentStockDetailsGuideX = guideX;
+            chart._activeInvestmentStockDetailsGuideY = guideY;
             if (!Number.isFinite(guideY)) chart._activeInvestmentStockDetailsGuideBounds = null;
             const wasLedgerOnly = chart._activeInvestmentStockDetailsMarkerType === 'ledger';
-            chart._activeInvestmentStockDetailsMarkerType = index === null
-                ? ''
-                : String(hoverState?.markerType || '');
+            chart._activeInvestmentStockDetailsMarkerType = markerType;
             const activeElements = index === null ? [] : [{ datasetIndex: 0, index }];
-            chart.setActiveElements(activeElements);
-            if (typeof chart.tooltip?.setActiveElements === 'function') {
-                if (index === null) {
-                    chart.tooltip.setActiveElements([], { x: 0, y: 0 });
-                } else {
-                    const point = chart.getDatasetMeta(0)?.data?.[index];
-                    const fallbackX = Number(chart.chartArea?.left) || 0;
-                    const fallbackY = Number(chart.chartArea?.top) || 0;
-                    const markerX = Number(hoverState?.markerPosition?.x);
-                    const markerY = Number(hoverState?.markerPosition?.y);
-                    chart.tooltip.setActiveElements(
-                        activeElements,
-                        {
-                            x: markerX || Number(point?.x) || fallbackX,
-                            y: markerY || Number(point?.y) || fallbackY,
-                        },
-                    );
-                    // Chart.js can reuse the same index across the close and the ledger-only margin.
-                    if (refresh || wasLedgerOnly !== (hoverState?.markerType === 'ledger')) {
-                        externalTooltipHandler({chart, tooltip: chart.tooltip});
+            isDeferringHoverDomWrites = true;
+            try {
+                chart.setActiveElements(activeElements);
+                if (typeof chart.tooltip?.setActiveElements === 'function') {
+                    if (index === null) {
+                        chart.tooltip.setActiveElements([], { x: 0, y: 0 });
+                    } else {
+                        const point = chart.getDatasetMeta(0)?.data?.[index];
+                        const fallbackX = Number(chart.chartArea?.left) || 0;
+                        const fallbackY = Number(chart.chartArea?.top) || 0;
+                        const markerX = Number(hoverState?.markerPosition?.x);
+                        const markerY = Number(hoverState?.markerPosition?.y);
+                        chart.tooltip.setActiveElements(
+                            activeElements,
+                            {
+                                x: markerX || Number(point?.x) || fallbackX,
+                                y: markerY || Number(point?.y) || fallbackY,
+                            },
+                        );
+                        // Chart.js may keep the same price index across the close and the ledger-only region.
+                        if (refresh || chart.$holdingsCursor || wasLedgerOnly !== (markerType === 'ledger')) {
+                            externalTooltipHandler({chart, tooltip: chart.tooltip});
+                        }
                     }
                 }
+                chart.draw();
+            } finally {
+                isDeferringHoverDomWrites = false;
             }
-            chart.update('none');
+            flushDeferredHoverDomWrites();
         };
-        const attachStockDetailsHover = (chart) => {
-            const chartCanvas = chart?.canvas;
-            if (!chartCanvas) return;
-            chartCanvas._investmentStockDetailsChart = chart;
-            if (chartCanvas._abortController) chartCanvas._abortController.abort();
-            const controller = new AbortController();
-            chartCanvas._abortController = controller;
-            const { signal } = controller;
-            let pendingPointer = null;
-            const commitHoverFrame = () => {
-                chartCanvas._hoverSyncRaf = 0;
-                const pointer = pendingPointer;
-                pendingPointer = null;
-                if (!pointer || chartCanvas._investmentStockDetailsChart !== chart) return;
+        const lifecycle = attachInvestmentChartLifecycle(chartInstance, {
+            ...holdingsPointerHandlers(chartInstance, (pointer) => {
+                cachedHoverLayout = null;
                 hoverPointer = pointer;
-                const hoverState = resolveNearestHoverState(chart, pointer);
-                syncStockDetailsHoverState(chart, hoverState);
-            };
-            chartCanvas.addEventListener('mousemove', (event) => {
-                pendingPointer = {clientX: event.clientX, clientY: event.clientY};
-                if (Number.isInteger(chartCanvas._hoverSyncRaf) && chartCanvas._hoverSyncRaf > 0) return;
-                chartCanvas._hoverSyncRaf = window.requestAnimationFrame(commitHoverFrame);
-            }, { signal });
-            chartCanvas.addEventListener('mouseleave', () => {
+                syncStockDetailsHoverState(chartInstance, resolveNearestHoverState(chartInstance, pointer));
+            }, () => {
                 hoverPointer = null;
-                pendingPointer = null;
-                if (Number.isInteger(chartCanvas._hoverSyncRaf) && chartCanvas._hoverSyncRaf > 0) {
-                    window.cancelAnimationFrame(chartCanvas._hoverSyncRaf);
-                    chartCanvas._hoverSyncRaf = 0;
-                }
-                syncStockDetailsHoverState(chart, null);
-            }, { signal });
-            let scrollFrame = 0;
-            window.addEventListener('scroll', ({target}) => {
-                if ((target instanceof Element && !target.contains(chartCanvas)) || scrollFrame) return;
-                scrollFrame = window.requestAnimationFrame(() => {
-                    scrollFrame = 0;
-                    if (!signal.aborted) chartCanvas._stockDetailsChipChart?.redraw(chart);
-                });
-            }, {capture: true, signal});
-            signal.addEventListener('abort', () => {
-                if (scrollFrame) window.cancelAnimationFrame(scrollFrame);
-            }, {once: true});
-        };
-        attachStockDetailsHover(chartInstance);
-        const attachStockDetailsResizeSync = (chart) => {
-            const chartCanvas = chart?.canvas;
-            if (!chartCanvas) return;
-            const applyLayoutSync = () => {
-                chartCanvas._layoutSyncRaf = 0;
+                syncStockDetailsHoverState(chartInstance, null);
+            }),
+            onResize: () => {
+                invalidateHoverLayoutCache();
                 const nextYScale = buildPixelPaddedYScale(
-                    chartCanvas,
+                    canvas,
                     getStockDetailsChartYScaleValues(),
                     STOCK_DETAILS_MARKER_Y_PADDING_PX,
                 );
-                if (Number.isFinite(nextYScale?.min) && Number.isFinite(nextYScale?.max)) {
-                    chart.options.scales.y.min = nextYScale.min;
-                    chart.options.scales.y.max = nextYScale.max;
+                const scaleChanged = Number.isFinite(nextYScale?.min) && Number.isFinite(nextYScale?.max)
+                    && (chartInstance.options.scales.y.min !== nextYScale.min
+                        || chartInstance.options.scales.y.max !== nextYScale.max);
+                if (scaleChanged) {
+                    chartInstance.options.scales.y.min = nextYScale.min;
+                    chartInstance.options.scales.y.max = nextYScale.max;
                 }
-                chart.resize();
-                chart.update('none');
-            };
-            const scheduleLayoutSync = () => {
-                if (Number.isInteger(chartCanvas._layoutSyncRaf) && chartCanvas._layoutSyncRaf > 0) return;
-                chartCanvas._layoutSyncRaf = window.requestAnimationFrame(applyLayoutSync);
-            };
-            const scheduleSettledLayoutSync = () => {
-                if (Number.isInteger(chartCanvas._layoutSyncTimer) && chartCanvas._layoutSyncTimer > 0) {
-                    window.clearTimeout(chartCanvas._layoutSyncTimer);
-                }
-                chartCanvas._layoutSyncTimer = window.setTimeout(() => {
-                    chartCanvas._layoutSyncTimer = 0;
-                    scheduleLayoutSync();
-                }, Math.max(260, INVESTMENT_SURFACE_LAYOUT_SETTLE_MS + 40));
-            };
-            chartCanvas._scheduleLayoutSync = () => {
-                scheduleLayoutSync();
-                scheduleSettledLayoutSync();
-            };
-            if (window.ResizeObserver && chartHost instanceof HTMLElement) {
-                const resizeObserver = new ResizeObserver(() => {
-                    chartCanvas._scheduleLayoutSync?.();
-                });
-                resizeObserver.observe(chartHost);
-                resizeObserver.observe(chartCanvas);
-                if (investmentStockDetailsPanel instanceof HTMLElement) {
-                    resizeObserver.observe(investmentStockDetailsPanel);
-                }
-                chartCanvas._resizeObserver = resizeObserver;
-            } else {
-                const windowResizeHandler = () => {
-                    chartCanvas._scheduleLayoutSync?.();
-                };
-                window.addEventListener('resize', windowResizeHandler);
-                chartCanvas._windowResizeHandler = windowResizeHandler;
-            }
-            chartCanvas._scheduleLayoutSync?.();
-        };
-        attachStockDetailsResizeSync(chartInstance);
+                chartInstance.resize();
+                if (scaleChanged) chartInstance.update('none');
+                chipChart?.redraw(chartInstance);
+                requestInvestmentHoldingsPlotAlignment();
+            },
+            resizeTargets: [chartHost, canvas, investmentStockDetailsPanel],
+            settleMs: Math.max(260, INVESTMENT_SURFACE_LAYOUT_SETTLE_MS + 40),
+            scrollTarget: window,
+            shouldHandleScroll: ({target}) => !(target instanceof Element) || target.contains(canvas),
+            onScroll: () => {
+                invalidateHoverLayoutCache();
+                chipChart?.redraw(chartInstance);
+            },
+            shouldClearOnScroll: (event) => (
+                event.target === canvas.closest('.investment-holdings-table-scroll')
+                && (chartInstance.getActiveElements().length > 0 || lifecycle.hasPendingHover())
+            ),
+        });
+        canvas._scheduleLayoutSync = lifecycle.scheduleResize;
     }
 
     return {
@@ -1962,6 +1951,7 @@ export function createInvestmentStockDetailsUtils({
         buildInvestmentStockDetailRows,
         destroyInvestmentStockDetailsPriceChart,
         getStockDetailRealizedBreakdown,
+        getInvestmentStockDetailsAutoRangeContext,
         renderInvestmentStockDetailsPriceChart,
     };
 }

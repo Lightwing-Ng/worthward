@@ -1,4 +1,4 @@
-/* Code version: v1.90.2 */
+/* Code version: v1.91.0 */
 
 :root {
     --investment-broker-filter-chevron-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1.41 1.59 6 6.17l4.59-4.58L12 3l-6 5-6-5z'/%3E%3C/svg%3E");
@@ -2447,7 +2447,8 @@
     display: block;
 }
 
-.chart-tooltip[data-investment-chart-tooltip="1"] {
+.chart-tooltip[data-investment-chart-tooltip="1"],
+.chart-tooltip[data-investment-stock-details-tooltip="1"] {
     contain: layout style;
     isolation: isolate;
     will-change: transform, opacity;
@@ -2960,6 +2961,10 @@ button.investment-holdings-overview-toggle:focus-visible {
     display: none;
 }
 
+#investment_holdings_panel [data-investment-holdings-overview-row] {
+    pointer-events: auto;
+}
+
 #investment_holdings_panel tr:is([data-investment-holding-detail], [data-investment-holdings-overview-row]) > td {
     /* A leading disclosure spans the table and must not size its first column. */
     width: auto;
@@ -3050,6 +3055,23 @@ button.investment-holdings-overview-toggle:focus-visible {
 .investment-holdings-overview-content .investment-equity-chart {
     box-sizing: border-box;
     padding-inline: 4px;
+}
+
+[data-investment-holdings-overview-row] #investment_chart_panel .investment-chart-stack {
+    height: clamp(
+        var(--investment-holding-chart-min-height),
+        calc(100cqh - var(--investment-holdings-overview-chrome-height, 180px)
+            - var(--investment-holding-detail-padding-start) - var(--investment-holding-detail-padding-end)),
+        var(--investment-holding-chart-max-height)
+    );
+}
+
+[data-investment-holdings-overview-row] .investment-holdings-overview-content {
+    translate: var(--investment-holdings-overview-scroll-left, 0px) 0;
+    /* Match the ticker's native scroll gutter before the first measured frame. */
+    overflow: hidden;
+    scrollbar-width: thin;
+    scrollbar-gutter: stable;
 }
 
 .investment-holdings-overview-content .investment-equity-chart-stage {
