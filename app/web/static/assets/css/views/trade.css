@@ -1,4 +1,4 @@
-/* Code version: v3.80.1 */
+/* Code version: v3.80.2 */
 
 .lstm-training-menu {
 	margin: 0;
@@ -402,6 +402,8 @@
 .trade-sidebar-card {
     padding: 12px 12px 10px;
     background: var(--frosted-glass-background);
+    backdrop-filter: var(--frosted-glass-blur);
+    -webkit-backdrop-filter: var(--frosted-glass-blur);
 }
 
 .trade-sidebar-eyebrow {
@@ -1813,12 +1815,22 @@
     border-radius: var(--radius-pill);
     min-height: 0;
     pointer-events: auto;
-    background: var(--frosted-glass-background);
     box-shadow: var(--frosted-glass-shadow);
-    backdrop-filter: var(--frosted-glass-blur);
-    -webkit-backdrop-filter: var(--frosted-glass-blur);
     border: var(--frosted-glass-border);
     isolation: isolate;
+}
+
+/* Let tooltips sample the page independently of the dock's material. */
+.sidebar-dock::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -2;
+    border-radius: inherit;
+    background: var(--frosted-glass-background);
+    backdrop-filter: var(--frosted-glass-blur);
+    -webkit-backdrop-filter: var(--frosted-glass-blur);
+    pointer-events: none;
 }
 
 .sidebar-dock::before {

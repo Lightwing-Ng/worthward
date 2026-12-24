@@ -1,4 +1,4 @@
-/* Code version: v1.2.4
+/* Code version: v1.2.5
  * Reward detail columns retain their headline anchors across viewport changes.
  */
 import {expect, test} from '@playwright/test';
@@ -158,12 +158,8 @@ for (const width of [1280, 843, 390]) {
         });
         expect(identityLayout).toEqual({stacked: true, hasChevron: false});
         await expect(holdingsRewardDetails(page)).toHaveAttribute('id', 'investment_holdings_rewards_breakdown');
-        const underlayTrigger = page.locator('#investment_holdings_panel .scrollable-data-table-frosted-underlay [data-investment-rewards-breakdown-trigger]');
-        await expect(underlayTrigger).toBeDisabled();
-        await expect(underlayTrigger).toHaveAttribute('tabindex', '-1');
+        await expect(page.locator('#investment_holdings_panel [data-investment-rewards-breakdown-trigger]')).toHaveCount(1);
         await trigger.focus();
-        await expect(trigger).toBeFocused();
-        await underlayTrigger.evaluate((node) => node.focus());
         await expect(trigger).toBeFocused();
         await expect(holdingsRewardDetailsRow(page)).toBeHidden();
         const rewardsNumber = holdingsRewards(page).locator('td').first();

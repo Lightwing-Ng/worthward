@@ -1,5 +1,6 @@
-/* Code version: v1.3.8 */
+/* Code version: v1.3.9 */
 import {expect, test} from '@playwright/test';
+import {expectFrostedBackdrop, glassPattern} from '../support/frosted-glass.mjs';
 
 const paginationSelector = '#style_token_pagination_demo';
 const scrollableTableDemoSelector = '[data-style-token-card="scrollable-table"] .style-token-table-demo-shell';
@@ -80,6 +81,32 @@ test('keeps the Style tokens pagination demo circular and makes both hidden rang
     await expect(pagination).toHaveAttribute('data-pagination-current-page', '31');
     await expect(pagination.locator('.local-store-page-button.is-active')).toHaveText('31');
     await expect(pagination.locator('.local-store-pagination-range-picker.is-open')).toHaveCount(0);
+});
+
+test('the open range menu transmits background colors but blurs fine stripes behind the pagination bar', async ({page}) => {
+    await page.emulateMedia({reducedMotion: 'reduce'});
+    await page.goto('/settings/style-tokens');
+    const bar = page.locator(paginationSelector);
+    const picker = bar.locator('[data-pagination-ellipsis="trailing"]');
+    await bar.evaluate(node => node.scrollIntoView({block: 'center', behavior: 'instant'}));
+    await picker.locator('[data-pagination-range-trigger]').hover();
+    const menu = picker.locator('[data-pagination-range-menu]');
+    await expect(menu).toHaveCSS('opacity', '1');
+    // Put the pattern outside the bar so a parent that isolates the backdrop also fails.
+    await menu.evaluate((node, background) => {
+        const bar = node.closest('nav');
+        const host = bar.parentElement.getBoundingClientRect();
+        const box = node.getBoundingClientRect();
+        const pattern = document.createElement('div');
+        Object.assign(pattern.style, {
+            position: 'absolute', pointerEvents: 'none', zIndex: '0',
+            left: `${box.left - host.left}px`, top: `${box.top - host.top}px`,
+            width: `${box.width}px`, height: `${box.height}px`,
+            background,
+        });
+        bar.before(pattern);
+    }, glassPattern);
+    await expectFrostedBackdrop(menu, '[data-pagination-range-menu]');
 });
 
 test('keeps the active indicator pixel-aligned after resizing to the annotated viewport', async ({page}) => {
@@ -211,4 +238,26 @@ test('reuses the shared Frosted glass material for modal dialog and banner messa
 
     expect(material).not.toBeNull();
     expect(material.actual).toEqual([material.expected, material.expected]);
+});
+
+test('keyboard focus stays visible on segments and returns when the range menu closes', async ({page}) => {
+    await page.goto('/settings/style-tokens');
+    const overview = page.locator('#style_token_range_overview');
+    await overview.press('ArrowRight');
+    const details = page.locator('#style_token_range_details');
+    await expect(details).toBeChecked();
+    await expect(details).toBeFocused();
+    await expect(page.locator('#style_token_range_details + span')).toHaveCSS('outline-style', 'solid');
+
+    const range = page.locator(paginationSelector + ' [data-pagination-ellipsis="trailing"]');
+    const trigger = range.locator('[data-pagination-range-trigger]');
+    const menu = range.locator('[data-pagination-range-menu]');
+    await trigger.press('ArrowDown');
+    await expect(menu.getByRole('menuitem').first()).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(trigger).toBeFocused();
+    await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    await expect(menu).toHaveCSS('display', 'none');
+    await page.keyboard.press('Tab');
+    expect(await menu.evaluate(element => element.contains(document.activeElement))).toBe(false);
 });

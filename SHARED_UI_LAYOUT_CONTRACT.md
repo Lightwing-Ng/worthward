@@ -1,6 +1,6 @@
 # Shared UI Layout Contract
 
-Documentation version: `v1.24.6`
+Documentation version: `v1.24.7`
 
 This is the normative spatial contract for Worthward and its sibling projects,
 `agenticContext` and `neoMe`. The three implementations may have different product
@@ -443,6 +443,25 @@ The following ownership rules are mandatory:
 5. A resizer, scrollbar, pagination control, and share action must remain measurable in
    its owning surface. Temporary overflow must not resize an unrelated chart or change
    the endpoint of a shared splitter.
+
+## Live frosted surfaces
+
+General Frosted Glass uses a 62% tint and 12px backdrop blur. Preserve the
+dedicated 18px sidebar and notice blurs and explicitly opaque product menus.
+Keep the parent panel's glass on an independent, noninteractive layer when
+its filter would prevent a child menu from sampling the fields behind it.
+Release temporary entrance filters when motion settles. The background must
+stay aligned with the panel as its contents scroll.
+
+Verify both layers in light and dark modes at desktop and overlay widths.
+Change the actual backdrop and confirm that broad colors show through while
+fine stripes lose contrast. Compare renders with the underlying label or row
+text visible and hidden. Include text outside the parent when the menu
+extends past its edge. Repeat
+with only the menu's backdrop filter disabled. The control render must expose
+sharp glyphs, the frosted render must blur them, and the menu's own options
+must remain legible and operable. A computed blur value alone cannot prove
+these effects.
 
 ## Semantic DOM registry
 

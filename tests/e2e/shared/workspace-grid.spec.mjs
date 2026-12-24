@@ -1,4 +1,4 @@
-/* Code version: v1.0.19 */
+/* Code version: v1.0.20 */
 import {expect, test} from '@playwright/test';
 
 const workspaceRoutes = [
@@ -210,6 +210,76 @@ test('pending result pseudo surface keeps continuous corners', async ({page}) =>
     expect(['squircle', 'superellipse(2)']).toContain(state.shape);
 });
 
+test('switching masks distinguish rounded text from circular status icons', async ({page}) => {
+    await page.goto('/settings/network');
+    const profiles = await page.locator('.settings-service-row').first().evaluate(row => {
+        document.body.classList.add('is-workspace-switching');
+        const profile = part => {
+            const target = row.querySelector(`[data-workspace-mask="settings-status-${part}"]`);
+            target.classList.add('is-masked-during-switch');
+            return getComputedStyle(target, '::after').cornerShape;
+        };
+        return {
+            label: profile('text'), icon: profile('icon'),
+            toggle: getComputedStyle(document.querySelector('#sidebar_toggle')).cornerShape,
+            dock: getComputedStyle(document.querySelector('.sidebar-dock')).cornerShape,
+        };
+    });
+    expect(['squircle', 'superellipse(2)']).toContain(profiles.label);
+    for (const shape of [profiles.icon, profiles.toggle, profiles.dock]) {
+        expect(['round', 'superellipse(1)']).toContain(shape);
+    }
+});
+
+function auditPaintedCorners() {
+    const present = value => value && value !== 'none' && value !== 'normal';
+    const painted = style =>
+        (style.backgroundColor !== 'rgba(0, 0, 0, 0)' && style.backgroundColor !== 'transparent') ||
+        present(style.backgroundImage) || present(style.boxShadow) ||
+        present(style.backdropFilter) ||
+        (style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0 &&
+            style.outlineColor !== 'rgba(0, 0, 0, 0)') ||
+        ['hidden', 'clip', 'auto', 'scroll'].includes(style.overflowX) ||
+        ['hidden', 'clip', 'auto', 'scroll'].includes(style.overflowY) ||
+        ['Top', 'Right', 'Bottom', 'Left'].some(side =>
+            parseFloat(style[`border${side}Width`]) > 0 &&
+            style[`border${side}Style`] !== 'none' &&
+            style[`border${side}Color`] !== 'rgba(0, 0, 0, 0)');
+    const id = element => `${element.tagName.toLowerCase()}${element.id ? `#${element.id}` : ''}${[...element.classList].slice(0, 3).map(name => `.${name}`).join('')}`;
+    const findings = [];
+    let rectangles = 0;
+    let pseudoRectangles = 0;
+    for (const element of document.querySelectorAll('*')) {
+        const rect = element.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) continue;
+        for (const pseudo of [null, '::before', '::after']) {
+            const style = getComputedStyle(element, pseudo);
+            if (pseudo && ['none', 'normal', ''].includes(style.content)) continue;
+            if (style.display === 'none' || style.visibility !== 'visible' || style.opacity === '0') continue;
+            const radii = [style.borderTopLeftRadius, style.borderTopRightRadius,
+                style.borderBottomRightRadius, style.borderBottomLeftRadius];
+            if (!radii.some(radius => radius && radius !== '0px')) continue;
+            const size = pseudo && parseFloat(style.width) > 0 && parseFloat(style.height) > 0
+                ? {width: parseFloat(style.width), height: parseFloat(style.height)}
+                : rect;
+            const minSize = Math.min(size.width, size.height);
+            const isCapsuleOrCircle = radii.every(radius => {
+                const px = parseFloat(radius);
+                return Number.isFinite(px) && px > 0 &&
+                    (radius.includes('%') ? px >= 50 : px * 2 >= minSize - 1);
+            });
+            if (isCapsuleOrCircle) continue;
+            if (!painted(style)) continue;
+            rectangles += 1;
+            if (pseudo) pseudoRectangles += 1;
+            if (['squircle', 'superellipse(2)'].includes(style.cornerShape)) continue;
+            findings.push({element: id(element) + (pseudo || ''), radii, shape: style.cornerShape, size: `${Math.round(size.width)}x${Math.round(size.height)}`});
+        }
+    }
+    return {rectangles, pseudoRectangles,
+        findings: [...new Map(findings.map(item => [`${item.element}|${item.radii.join(',')}`, item])).values()].slice(0, 80)};
+}
+
 test('audit painted rounded rectangles across workspace routes', async ({page}) => {
     test.setTimeout(240_000);
     const unresolved = [];
@@ -218,69 +288,26 @@ test('audit painted rounded rectangles across workspace routes', async ({page}) 
     await page.context().request.post('/trade/live-trading/unlock', {
         form: {pin: process.env.WORTHWARD_LIVE_TRADING_PIN || '123456'},
     });
-    for (const route of workspaceRoutes.filter(path => !path.includes('metric=market-cap'))) {
+    for (const route of workspaceRoutes) {
         await page.goto(route, {waitUntil: 'domcontentloaded', timeout: 90_000});
-        await page.locator('html').evaluate(root => root.setAttribute('data-theme-override', 'dark'));
-        if (['/workspaces/compare', '/workspaces/portfolio', '/workspaces/backtest',
-            '/trade/investment', '/settings/local-market-store'].includes(route)) {
-            await page.evaluate(() => {
-                document.querySelectorAll('[data-workspace-mask]').forEach(element =>
-                    element.classList.add('is-pending-value'));
-            });
-        }
-        const audit = await page.evaluate(() => {
-            const present = value => value && value !== 'none' && value !== 'normal';
-            const painted = style =>
-                (style.backgroundColor !== 'rgba(0, 0, 0, 0)' && style.backgroundColor !== 'transparent') ||
-                present(style.backgroundImage) || present(style.boxShadow) ||
-                present(style.backdropFilter) ||
-                (style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0 &&
-                    style.outlineColor !== 'rgba(0, 0, 0, 0)') ||
-                ['hidden', 'clip'].includes(style.overflowX) ||
-                ['hidden', 'clip'].includes(style.overflowY) ||
-                ['Top', 'Right', 'Bottom', 'Left'].some(side =>
-                    parseFloat(style[`border${side}Width`]) > 0 &&
-                    style[`border${side}Style`] !== 'none' &&
-                    style[`border${side}Color`] !== 'rgba(0, 0, 0, 0)');
-            const id = element => `${element.tagName.toLowerCase()}${element.id ? `#${element.id}` : ''}${[...element.classList].slice(0, 3).map(name => `.${name}`).join('')}`;
-            const findings = [];
-            let rectangles = 0;
-            let pseudoRectangles = 0;
-            for (const element of document.querySelectorAll('*')) {
-                const rect = element.getBoundingClientRect();
-                if (rect.width < 8 || rect.height < 8) continue;
-                for (const pseudo of [null, '::before', '::after']) {
-                    const style = getComputedStyle(element, pseudo);
-                    if (pseudo && ['none', 'normal', ''].includes(style.content)) continue;
-                    if (style.display === 'none' || style.visibility !== 'visible' || style.opacity === '0') continue;
-                    const radii = [style.borderTopLeftRadius, style.borderTopRightRadius,
-                        style.borderBottomRightRadius, style.borderBottomLeftRadius];
-                    if (!radii.some(radius => radius && radius !== '0px')) continue;
-                    const size = pseudo && parseFloat(style.width) >= 8 && parseFloat(style.height) >= 8
-                        ? {width: parseFloat(style.width), height: parseFloat(style.height)}
-                        : rect;
-                    const minSize = Math.min(size.width, size.height);
-                    const isRectangle = radii.some(radius => {
-                        const px = parseFloat(radius);
-                        return Number.isFinite(px) && px > 0 &&
-                            (radius.includes('%') ? px < 50 : px * 2 < minSize - 1);
-                    });
-                    if (!isRectangle) continue;
-                    if (!painted(style)) continue;
-                    rectangles += 1;
-                    if (pseudo) pseudoRectangles += 1;
-                    if (['squircle', 'superellipse(2)'].includes(style.cornerShape)) continue;
-                    findings.push({element: id(element) + (pseudo || ''), radii, shape: style.cornerShape, size: `${Math.round(size.width)}x${Math.round(size.height)}`});
-                }
+        for (const [width, theme] of [[1280, 'dark'], [390, 'light']]) {
+            await page.setViewportSize({width, height: 900});
+            await page.locator('html').evaluate((root, theme) => root.setAttribute('data-theme-override', theme), theme);
+            if (width === 390) {
+                await page.evaluate(() => {
+                    document.querySelectorAll('[data-workspace-mask]').forEach(element =>
+                        element.classList.add('is-pending-value'));
+                    document.querySelectorAll('.performance-item').forEach(element =>
+                        element.classList.add('is-pending-card'));
+                });
             }
-            return {rectangles, pseudoRectangles,
-                findings: [...new Map(findings.map(item => [`${item.element}|${item.radii.join(',')}`, item])).values()].slice(0, 80)};
-        });
-        paintedRectangles += audit.rectangles;
-        paintedPseudoRectangles += audit.pseudoRectangles;
-        if (audit.findings.length) unresolved.push({route, shapes: audit.findings});
+            const audit = await page.evaluate(auditPaintedCorners);
+            paintedRectangles += audit.rectangles;
+            paintedPseudoRectangles += audit.pseudoRectangles;
+            if (audit.findings.length) unresolved.push({route, width, shapes: audit.findings});
+        }
     }
-    console.log(`G2_AUDIT ${JSON.stringify({routes: workspaceRoutes.length - 1, paintedRectangles,
+    console.log(`G2_AUDIT ${JSON.stringify({routes: workspaceRoutes.length, paintedRectangles,
         paintedPseudoRectangles, unresolved})}`);
     expect(paintedRectangles).toBeGreaterThan(0);
     expect(paintedPseudoRectangles).toBeGreaterThan(0);

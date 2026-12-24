@@ -1,15 +1,65 @@
-/* Tests for shared workspace split-layout calculations. Code version: v1.3.2 */
+/* Tests for shared workspace split-layout calculations. Code version: v1.3.3 */
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
     INVESTMENT_LAYOUT_MODULE_VERSION,
+    getInvestmentTableViewport,
+    revealInvestmentHoldingRow,
     resolveInvestmentOverviewHeight,
     resolveInvestmentTrackRange,
 } from '../../../app/web/static/assets/js/investment/layout.js';
+import {createInvestmentShareLinkedHoverRuntime} from '../../../app/web/static/assets/js/investment/runtime/share-linked-hover.js';
 
 test('module exposes a semantic cache-busting version', () => {
     assert.match(INVESTMENT_LAYOUT_MODULE_VERSION, /^v\d+\.\d+\.\d+$/);
+});
+
+const box = (top, bottom) => ({getBoundingClientRect: () => ({top, bottom}), offsetTop: top});
+
+function tableScroll(headerBottom) {
+    return {
+        ...box(98, 416),
+        clientTop: 2,
+        clientHeight: 300,
+        parentElement: {querySelector: () => box(100, headerBottom)},
+    };
+}
+
+test('an expanded Holdings header reduces the readable area without moving the bottom edge', () => {
+    const scroll = tableScroll(160);
+    assert.deepEqual(getInvestmentTableViewport(scroll), {top: 160, bottom: 400, height: 240});
+    scroll.parentElement.querySelector = () => box(100, 225);
+    assert.deepEqual(getInvestmentTableViewport(scroll), {top: 225, bottom: 400, height: 175});
+    const moves = [];
+    scroll.scrollBy = (move) => moves.push(move);
+    revealInvestmentHoldingRow(scroll, box(210, 250), box(250, 390));
+    revealInvestmentHoldingRow(scroll, box(255, 295), box(295, 470));
+    revealInvestmentHoldingRow(scroll, box(260, 300), box(300, 400));
+    assert.deepEqual(moves, [{top: -15, behavior: 'instant'}, {top: 30, behavior: 'instant'}]);
+});
+
+test('linked history reveals covered rows and leaves visible groups in place', (t) => {
+    const previous = globalThis.HTMLElement;
+    t.after(() => {
+        if (previous === undefined) delete globalThis.HTMLElement;
+        else globalThis.HTMLElement = previous;
+    });
+    globalThis.HTMLElement = class {};
+    const moves = [];
+    const scroll = Object.assign(new HTMLElement(), tableScroll(150), {
+        dataset: {investmentScrollIntentBound: '1'},
+        scrollTop: 100,
+        scrollTo: (move) => moves.push(move),
+    });
+    const runtime = createInvestmentShareLinkedHoverRuntime({
+        investmentHistorySurface: {querySelector: () => scroll},
+        investmentScrollIntentState: {},
+    });
+    runtime.scrollInvestmentHistoryRowsIntoView([box(125, 165)], 'auto');
+    runtime.scrollInvestmentHistoryRowsIntoView([box(300, 340), box(205, 245)]);
+    runtime.scrollInvestmentHistoryRowsIntoView([box(365, 405), box(325, 365)]);
+    assert.deepEqual(moves, [{top: 55, behavior: 'auto'}, {top: 255, behavior: 'smooth'}]);
 });
 
 test('track range reserves both desired minimums when space permits', () => {

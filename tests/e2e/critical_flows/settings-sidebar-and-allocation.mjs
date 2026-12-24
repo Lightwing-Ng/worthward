@@ -1,4 +1,4 @@
-/* Code version: v1.0.5 */
+/* Code version: v1.0.6 */
 import {expect, test, openBacktestParameterOverlay} from './support.mjs';
 
 const settingsViewports = [
@@ -38,7 +38,8 @@ function readSettingsSidebarGeometry() {
         navRowHeights: nav ? [...nav.querySelectorAll('.settings-nav-item')]
             .map((item) => item.getBoundingClientRect().height) : [],
         dockRadius: dock ? getComputedStyle(dock).borderRadius : '',
-        dockBlur: dock ? getComputedStyle(dock).backdropFilter : '',
+        dockBlur: dock ? getComputedStyle(dock, '::after').backdropFilter : '',
+        dockContainerBlur: dock ? getComputedStyle(dock).backdropFilter : '',
         documentOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
     };
 }
@@ -95,6 +96,7 @@ for (const viewport of settingsViewports) {
         expect(initial.navRowHeights.every((height) => Math.abs(height - 36) <= 1)).toBe(true);
         expect(initial.dockRadius).toBe('999px');
         expect(initial.dockBlur).toContain('blur(12px)');
+        expect(initial.dockContainerBlur).toBe('none');
 
         await page.mouse.move(
             (initial.nav.left + initial.nav.right) / 2,

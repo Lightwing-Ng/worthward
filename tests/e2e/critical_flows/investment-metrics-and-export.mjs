@@ -1,4 +1,4 @@
-/* Code version: v1.3.0 */
+/* Code version: v1.3.1 */
 import {
     expect,
     test,
@@ -1319,6 +1319,7 @@ test('keeps Investment price and money groups equal with elastic identity column
                             headerTop: headerRect?.top ?? 0,
                             headerBottom: headerRect?.bottom ?? 0,
                             scrollTop: scrollRect.top,
+                            bodyOrigin: holdingsBodyTable.getBoundingClientRect().top + holdingsScroll.scrollTop,
                             scrollBottom: scrollRect.bottom,
                             shellTop: shellRect.top,
                             shellBottom: shellRect.bottom,
@@ -1527,9 +1528,9 @@ test('keeps Investment price and money groups equal with elastic identity column
         expect(alignment.fixedLayerGeometry.headerTop).toBeGreaterThanOrEqual(
             alignment.fixedLayerGeometry.shellTop - 1,
         );
-        expect(alignment.fixedLayerGeometry.scrollTop).toBeGreaterThanOrEqual(
-            alignment.fixedLayerGeometry.headerBottom - 1,
-        );
+        const {scrollTop, headerTop, headerBottom, bodyOrigin} = alignment.fixedLayerGeometry;
+        expect(Math.abs(scrollTop - headerTop)).toBeLessThanOrEqual(1);
+        expect(Math.abs(bodyOrigin - headerBottom)).toBeLessThanOrEqual(1);
         expect(alignment.fixedLayerGeometry.scrollBottom).toBeLessThanOrEqual(
             alignment.fixedLayerGeometry.shellBottom + 1,
         );

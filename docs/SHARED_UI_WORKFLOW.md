@@ -1,6 +1,6 @@
 # Shared UI workflow
 
-Documentation version: `v1.4.1`
+Documentation version: `v1.4.2`
 
 This is the public entrypoint for shared visual and interaction work. A private
 sibling synchronization ledger may exist in a maintainer checkout, but it is not
@@ -45,11 +45,22 @@ required to build, run, test, or contribute to Worthward.
   applicable ledger row to `Pending` and include the exact synchronization
   reminders in the handoff.
 - Never declare parity from source text, one green test, or visual similarity alone.
-- The central shared layout contract at `v1.23.0` retains responsibility for
+- The central shared layout contract at `v1.24.1` retains responsibility for
   geometry and hit regions. Worthward's `--motion-spring-080` and
   `WorthwardMotion.springState` implement the motion contract without changing
   clamped model values. The resizer applies release velocity to its decorative
   pseudo-element; boundary stretch never moves its button hit region.
+
+## Live frosted surfaces
+
+Follow the [public material checks](../SHARED_UI_LAYOUT_CONTRACT.md#live-frosted-surfaces)
+and, in a maintainer checkout, the central
+[Live frosted surfaces](../../shared_docs/SHARED_UI_LAYOUT_CONTRACT.md#live-frosted-surfaces)
+section. Use the pixel comparison helpers in `tests/e2e/support/frosted-glass.mjs`
+to test the outer panel and its open menu independently. In the
+[Period menu regression](../tests/e2e/shared/shared-select-parity.spec.mjs),
+the panel transmits broad colors while softening stripes. The menu must also
+blur the actual Interval label beneath it when the panel becomes an overlay.
 
 ## Shared select keyboard controller
 

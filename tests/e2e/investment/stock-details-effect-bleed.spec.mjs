@@ -1,7 +1,8 @@
-/* Code version: v1.4.0
+/* Code version: v1.4.1
  * The inline Holdings share drawer follows its owning row.
  */
 import {expect, test} from '@playwright/test';
+import {expectFrostedBackdrop, glassPattern} from '../support/frosted-glass.mjs';
 import {mockInvestmentReadApis, setSidebarExpanded} from '../critical_flows/support.mjs';
 
 const mockStockDetails = async (page, extraTickers = []) => {
@@ -30,6 +31,105 @@ const mockStockDetails = async (page, extraTickers = []) => {
         intradayRows: () => [],
     });
 };
+
+for (const colorScheme of ['light', 'dark']) {
+    test(`live Holdings and History rows blur behind their headers in ${colorScheme} mode`, async ({page}) => {
+        await page.setViewportSize({width: colorScheme === 'light' ? 1_280 : 865, height: 1_100});
+        await page.emulateMedia({colorScheme, reducedMotion: 'reduce'});
+        await mockStockDetails(page, Array.from({length: 28}, (_, i) => `POS${i + 1}`));
+        await page.goto('/trade/investment?view=holdings&ticker=DRAM&range=ytd');
+        await setSidebarExpanded(page, false);
+        await expect(page.locator('#investment_holdings_panel .investment-holdings-summary-row')).toBeVisible();
+        await expect(page.locator('[data-investment-holding-detail="DRAM"]')).toHaveCount(1);
+        await page.evaluate(() => document.fonts.ready);
+        const holdings = '#investment_holdings_panel .investment-holdings-table-shell';
+        const profiles = ['squircle', 'superellipse(2)'];
+        const flash = page.locator(`${holdings} [data-animated-number]`).first();
+        await expect(flash).toBeAttached();
+        expect(profiles).toContain(await flash.evaluate(node => getComputedStyle(node, '::before').cornerShape));
+        const preview = page.locator('#hsbc_credit_card_progress');
+        expect(profiles).toContain(await preview.evaluate(node => {
+            node.dataset.previewing = 'true';
+            const shape = getComputedStyle(node).cornerShape;
+            delete node.dataset.previewing;
+            return shape;
+        }));
+        for (const selector of [holdings, '.investment-stock-details-table-shell', '#history_table_wrap']) {
+            if (selector === '#history_table_wrap') {
+                await page.goto('/trade/investment?view=holdings');
+                await expect(page.locator('#investment_holdings_panel .investment-holdings-summary-row')).toBeVisible();
+            }
+            const shell = page.locator(selector);
+            const header = shell.locator(':scope > [data-table-header]');
+            await expect(header).toBeVisible();
+            await expect(shell.locator('table[data-table-body]')).toHaveCount(1);
+            if (selector === '#history_table_wrap') {
+                const corners = shell.locator('table[data-table-body] tbody tr:last-child > :is(:first-child, :last-child)');
+                await expect(corners.first()).toBeAttached();
+                for (const shape of await corners.evaluateAll(nodes => nodes.map(node => getComputedStyle(node).cornerShape))) {
+                    expect(profiles).toContain(shape);
+                }
+            }
+            // Add a pattern only to the actual scrollport after the detail has opened.
+            // A stale table clone, an opaque cover, and a tint without blur all fail.
+            const scroll = shell.locator(':scope > [data-table-scroll]');
+            await scroll.evaluate((node, background) => {
+                const height = parseFloat(getComputedStyle(node).paddingBlockStart);
+                const pattern = document.createElement('div');
+                Object.assign(pattern.style, {
+                    position: 'absolute', top: `${height}px`, left: '0', width: '100%', height: '100%',
+                    background, pointerEvents: 'none',
+                });
+                node.append(pattern);
+            }, glassPattern);
+            await expect.poll(() => scroll.evaluate(async node => {
+                const top = parseFloat(getComputedStyle(node).paddingBlockStart);
+                node.scrollTo({top, left: 0, behavior: 'instant'});
+                await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                return Math.abs(node.lastElementChild.getBoundingClientRect().top - node.getBoundingClientRect().top);
+            }), {message: selector}).toBeLessThanOrEqual(1);
+            await expectFrostedBackdrop(header, `${selector} > [data-table-header]`);
+        }
+    });
+
+    test(`paints the Holdings summary and its overview on one surface in ${colorScheme} mode`, async ({page}) => {
+        await page.setViewportSize({width: 865, height: 1_182});
+        await page.emulateMedia({colorScheme, reducedMotion: 'reduce'});
+        await mockStockDetails(page);
+        await page.goto('/trade/investment?view=holdings&summary=expanded&summary-range=3m');
+        await setSidebarExpanded(page, false);
+
+        const summary = page.locator('.investment-holdings-table[data-table-header] .investment-holdings-summary-row');
+        const overview = page.locator('.investment-holdings-overview-content');
+        await expect(overview.locator('#investmentEquityChart')).toHaveAttribute('data-investment-chart-ready', '1');
+        await expect(page.locator('#investment_holdings_panel .investment-holdings-summary-row')).toBeVisible();
+        await page.evaluate(() => document.fonts.ready);
+        await overview.waitFor({state: 'visible'});
+        const [row, chart] = await Promise.all([summary.boundingBox(), overview.boundingBox()]);
+        // Sample the blank area across the seam, clear of the range switch and charts.
+        const seam = Math.floor(chart.y);
+        const strip = await page.screenshot({
+            clip: {x: Math.floor(Math.min(row.x + row.width, chart.x + chart.width)) - 120, y: seam - 2, width: 96, height: 4},
+            scale: 'css',
+        });
+        const maximumChannelDifference = await page.evaluate(async (png) => {
+            const image = new Image();
+            image.src = `data:image/png;base64,${png}`;
+            await image.decode();
+            const canvas = new OffscreenCanvas(image.width, image.height);
+            const context = canvas.getContext('2d');
+            context.drawImage(image, 0, 0);
+            const {data} = context.getImageData(0, 0, canvas.width, canvas.height);
+            const rowStride = canvas.width * 4;
+            return Math.max(...Array.from({length: rowStride}, (_, channel) => {
+                const samples = Array.from({length: canvas.height}, (_, y) => data[y * rowStride + channel]);
+                return Math.max(...samples) - Math.min(...samples);
+            }));
+        }, strip.toString('base64'));
+        // Chromium's compositing can round the same color by one 8-bit channel value.
+        expect(maximumChannelDifference).toBeLessThanOrEqual(1);
+    });
+}
 
 test('opens the Holdings summary independently of the single expanded ticker', async ({page}) => {
     await page.setViewportSize({width: 836, height: 1_230});
@@ -391,10 +491,12 @@ test('keeps the clicked ticker visible when switching after scrolling past an ex
     await page.evaluate(() => document.fonts.ready);
     await aaplRow.evaluate((row) => {
         const viewport = row.closest('.investment-holdings-table-scroll');
-        viewport.scrollTop += row.getBoundingClientRect().top - viewport.getBoundingClientRect().top - 12;
+        const header = viewport.parentElement.querySelector(':scope > [data-table-header]');
+        viewport.scrollTop += row.getBoundingClientRect().top - header.getBoundingClientRect().bottom - 12;
     });
     await expect.poll(() => aaplRow.evaluate((row) => (
-        row.getBoundingClientRect().top - row.closest('.investment-holdings-table-scroll').getBoundingClientRect().top
+        row.getBoundingClientRect().top
+            - row.closest('.investment-holdings-table-shell').querySelector(':scope > [data-table-header]').getBoundingClientRect().bottom
     ))).toBeCloseTo(12, 0);
 
     await aaplLink.evaluate((link) => {
@@ -408,7 +510,7 @@ test('keeps the clicked ticker visible when switching after scrolling past an ex
                 const bounds = row.getBoundingClientRect();
                 const scrollBounds = viewport.getBoundingClientRect();
                 samples.push({
-                    topGap: bounds.top - scrollBounds.top,
+                    topGap: bounds.top - viewport.parentElement.querySelector(':scope > [data-table-header]').getBoundingClientRect().bottom,
                     bottomGap: scrollBounds.bottom - bounds.bottom,
                 });
                 if (performance.now() - started < 450) {
@@ -449,8 +551,8 @@ for (const motion of ['reduce', 'no-preference']) {
             const hit = await row.evaluate((element, edge) => {
                 const viewport = element.closest('[data-table-scroll]');
                 const bounds = viewport.getBoundingClientRect();
-                const top = bounds.top + viewport.clientTop;
-                const bottom = top + viewport.clientHeight;
+                const top = viewport.parentElement.querySelector(':scope > [data-table-header]').getBoundingClientRect().bottom;
+                const bottom = bounds.top + viewport.clientTop + viewport.clientHeight;
                 const start = element.getBoundingClientRect();
                 const targetTop = (edge === 'top' ? top : bottom) - start.height / 2;
                 viewport.scrollBy({top: start.top - targetTop, behavior: 'instant'});
@@ -466,8 +568,9 @@ for (const motion of ['reduce', 'no-preference']) {
                         const sample = (now) => {
                             const scroll = panel.querySelector('[data-table-scroll]');
                             const row = scroll.querySelector(selector).getBoundingClientRect();
-                            const top = scroll.getBoundingClientRect().top + scroll.clientTop;
-                            gaps.push(Math.min(row.top - top, top + scroll.clientHeight - row.bottom));
+                            const top = scroll.parentElement.querySelector(':scope > [data-table-header]').getBoundingClientRect().bottom;
+                            const bottom = scroll.getBoundingClientRect().top + scroll.clientTop + scroll.clientHeight;
+                            gaps.push(Math.min(row.top - top, bottom - row.bottom));
                             if (now - started < 650) requestAnimationFrame(sample);
                             else resolve(gaps);
                         };
@@ -511,6 +614,15 @@ test('shows a translucent frosted tooltip over the Holdings chart in Dark mode',
     await expect(tooltip).toHaveCSS('background-color', 'rgba(255, 255, 255, 0.12)');
     await expect(tooltip).toHaveCSS('background-image', 'none');
     await expect(tooltip).toHaveCSS('backdrop-filter', 'saturate(1.6) blur(12px)');
+    // The tooltip must blur the chart itself, including its high-frequency detail.
+    const bounds = await tooltip.boundingBox();
+    await canvas.evaluate((chart, {bounds, glassPattern}) => {
+        const {x} = chart.getBoundingClientRect();
+        chart.style.backgroundImage = glassPattern;
+        chart.style.backgroundSize = `${bounds.width}px 100%`;
+        chart.style.backgroundPosition = `${bounds.x - x}px 0`;
+    }, {bounds, glassPattern});
+    await expectFrostedBackdrop(tooltip, '[data-investment-stock-details-tooltip="1"]');
 });
 
 
@@ -546,8 +658,8 @@ test('keeps the entire inline Holdings chart visible while dragging the divider 
         await page.mouse.move(x, y);
         const frames = await scroll.evaluate(async (element) => {
             const readLayout = () => {
-                const viewportTop = element.getBoundingClientRect().top + element.clientTop;
-                const viewportBottom = viewportTop + element.clientHeight;
+                const viewportTop = element.parentElement.querySelector(':scope > [data-table-header]').getBoundingClientRect().bottom;
+                const viewportBottom = element.getBoundingClientRect().top + element.clientTop + element.clientHeight;
                 const content = element.querySelector('.investment-holding-detail-content');
                 const bounds = [
                     content,

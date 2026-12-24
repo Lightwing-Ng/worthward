@@ -1,4 +1,4 @@
-/* Code version: v1.34.0 */
+/* Code version: v1.34.1 */
 /* Align modal titles with dismiss controls and body copy with topic icons. */
 /* Match the approved waiting notification's heading and supporting-copy hierarchy. */
 /* Reuse the canonical Frosted glass material for modal banner surfaces. */
@@ -410,6 +410,30 @@
         gap: 0;
     }
 
+    /* Keep the glass behind the scrollport. A filtered panel isolates its
+       menus from the field labels they need to blur. */
+    .workspace-controls-overlay-shell > .workspace-mode-layout::before {
+        content: "";
+        border-radius: var(--radius-panel);
+        corner-shape: var(--corner-shape-continuous);
+        background: var(--glass-surface-background-strong);
+        box-shadow: 0 18px 44px var(--theme-shadow-ambient);
+        backdrop-filter: var(--frosted-glass-blur);
+        -webkit-backdrop-filter: var(--frosted-glass-blur);
+    }
+
+    .workspace-controls-overlay-shell > .workspace-mode-layout > [data-workspace-controls-panel] {
+        padding: var(--workspace-controls-overlay-content-start) 14px 14px;
+        align-self: auto;
+        overflow-x: hidden;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        scrollbar-gutter: stable;
+        background: transparent;
+        box-shadow: none;
+    }
+
+    .workspace-controls-overlay-shell > .workspace-mode-layout::before,
     .workspace-controls-overlay-shell > .workspace-mode-layout > [data-workspace-controls-panel] {
         position: fixed;
         top: var(--sidebar-overlay-inset-top);
@@ -422,16 +446,6 @@
         max-width: var(--layout-sidebar-overlay-inline-size);
         height: auto;
         min-height: 0;
-        padding: var(--workspace-controls-overlay-content-start) 14px 14px;
-        align-self: auto;
-        overflow-x: hidden;
-        overflow-y: auto;
-        overscroll-behavior: contain;
-        scrollbar-gutter: stable;
-        background: var(--glass-surface-background-strong);
-        box-shadow: 0 18px 44px var(--theme-shadow-ambient);
-        backdrop-filter: var(--frosted-glass-blur);
-        -webkit-backdrop-filter: var(--frosted-glass-blur);
         transform: translate3d(-120%, 0, 0);
         opacity: 0;
         visibility: hidden;
@@ -443,10 +457,14 @@
     }
 
     .workspace-controls-overlay-shell.is-controls-overlay-open > .workspace-mode-layout > [data-workspace-controls-panel] {
+        pointer-events: auto;
+    }
+
+    .workspace-controls-overlay-shell.is-controls-overlay-open > .workspace-mode-layout::before,
+    .workspace-controls-overlay-shell.is-controls-overlay-open > .workspace-mode-layout > [data-workspace-controls-panel] {
         transform: translate3d(0, 0, 0);
         opacity: 1;
         visibility: visible;
-        pointer-events: auto;
         transition:
             transform var(--workspace-article-sidebar-morph-duration) var(--workspace-article-sidebar-morph-easing),
             opacity var(--motion-duration-emphasized) var(--motion-standard),
@@ -893,9 +911,14 @@
     position: absolute;
     inset: 0;
     border-radius: inherit;
-    background: linear-gradient(90deg, transparent 0%, color-mix(in srgb, var(--theme-glass-highlight) 84%, transparent) 50%, transparent 100%);
-    transform: translateX(-100%);
-    animation: pending-sheen 1.25s var(--motion-shimmer) infinite;
+    background:
+        linear-gradient(90deg, transparent 0%, color-mix(in srgb, var(--theme-glass-highlight) 84%, transparent) 50%, transparent 100%),
+        var(--glass-mask-background);
+    background-size: 220% 100%, auto;
+    background-position: 160% 0, 0 0;
+    backdrop-filter: var(--glass-mask-blur);
+    -webkit-backdrop-filter: var(--glass-mask-blur);
+    animation: workspace-pending-highlight 1.25s var(--motion-shimmer) infinite;
     pointer-events: none;
 }
 
@@ -2514,6 +2537,30 @@ footer {
     border-radius: var(--settings-general-card-radius);
     background: var(--settings-general-panel-background);
     border: var(--settings-general-panel-border);
+    backdrop-filter: var(--frosted-glass-blur);
+    -webkit-backdrop-filter: var(--frosted-glass-blur);
+}
+
+/* Let an open menu sample the other fields without inheriting a filtered parent. */
+.settings-general-panel:has([data-shared-select-dropdown]:not([hidden])) {
+    position: relative;
+    isolation: isolate;
+    background: transparent;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+}
+
+.settings-general-panel:has([data-shared-select-dropdown]:not([hidden]))::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    border-radius: inherit;
+    corner-shape: inherit;
+    background: var(--settings-general-panel-background);
+    backdrop-filter: var(--frosted-glass-blur);
+    -webkit-backdrop-filter: var(--frosted-glass-blur);
 }
 
 .settings-general-panel-network {
@@ -2822,7 +2869,7 @@ body.is-price-subplot-reordering {
     transform:
         translate3d(0, var(--price-subplot-order-y, 0px), 0)
         scale(var(--price-subplot-order-z, 1));
-    background: color-mix(in srgb, var(--frosted-glass-background-hover) 78%, transparent);
+    background: var(--frosted-glass-background-hover);
     box-shadow:
         0 22px 52px rgba(15, 23, 42, 0.18),
         0 0 0 1px var(--accent-border-medium);

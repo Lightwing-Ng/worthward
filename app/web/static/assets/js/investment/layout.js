@@ -1,19 +1,19 @@
 /**
  * Shared investment and workspace split-layout and resizer helpers.
  *
- * Code version: v1.8.0
+ * Code version: v1.8.1
  * - Fixed: Size paired Holdings charts from their minimum heights without a resize loop.
- * - Fixed: Keep rows and expanded charts clear of the fixed table header.
+ * - Fixed: Keep rows and expanded charts clear of the overlaid table header.
  * - Fixed: Keep the expanded Overview within the Holdings split at its chart minimum.
  * - Fixed: Fit the selected Holdings row before its chart during passive layout.
  * - Fixed: Follow the measured chart bounds while dragging the Holdings divider.
  * - Fixed: Keep Stock-details effects visible until real workspace scrolling is required.
  */
 
-export const INVESTMENT_LAYOUT_MODULE_VERSION = 'v1.8.0';
+export const INVESTMENT_LAYOUT_MODULE_VERSION = 'v1.8.1';
 
 export function getInvestmentTableViewport(scroll) {
-    // A header resize may settle before the scroll viewport catches up.
+    // The real rows scroll behind the header. Only the area below it is readable.
     const origin = scroll.getBoundingClientRect().top + scroll.clientTop;
     const bottom = origin + scroll.clientHeight;
     const header = scroll.parentElement?.querySelector(':scope > [data-table-header]');
@@ -242,18 +242,16 @@ export function bindInvestmentSectionResizer({
         if (!isVisibleElement(detail)) return 0;
         const scroll = detail.closest('.investment-holdings-table-scroll');
         if (!scroll) return 0;
-        // The viewport starts below the measured header. While the overview is
-        // open, reserve its minimum height instead of feeding its previous
-        // responsive height back into the splitter on every resize.
-        const shell = scroll.parentElement;
-        const header = shell?.querySelector(':scope > [data-table-header]');
+        // The scroll padding includes the responsive chart's previous height.
+        // Feeding that height back into the splitter makes the charts trade
+        // space on successive frames. Reserve only the fixed header and the
+        // minimum overview, even while the disclosure is animating.
+        const header = scroll.parentElement?.querySelector(':scope > [data-table-header]');
         const metrics = isVisibleElement(header) ? getHoldingsHeaderMetrics(header) : null;
-        const reportHeight = reportCard.getBoundingClientRect().height;
-        const reportChrome = metrics?.overviewMinimum
-            ? reportHeight - shell.getBoundingClientRect().height
-                + metrics.fixedHeaderHeight + metrics.overviewMinimum
-                + scroll.offsetHeight - scroll.clientHeight
-            : reportHeight - scroll.clientHeight;
+        const reservation = metrics?.overviewMinimum
+            ? Math.ceil(metrics.fixedHeaderHeight + metrics.overviewMinimum)
+            : readPixelProperty(scroll, 'padding-block-start');
+        const reportChrome = reportCard.getBoundingClientRect().height - scroll.clientHeight + reservation;
         return Math.ceil(reportChrome
             + getInlineDetailControlsHeight(detail)
             + readPixelProperty(detail, '--investment-holding-chart-min-height')

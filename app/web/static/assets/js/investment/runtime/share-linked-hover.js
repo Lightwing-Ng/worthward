@@ -1,10 +1,13 @@
 /**
  * Share-card capture and linked-hover interactions.
  *
- * Code version: v1.2.0
+ * Code version: v1.2.1
+ * - Fixed: Reveal linked history rows below the fixed column filters.
  * - Changed: Share the portfolio chart from the expanded Holdings summary.
  * - Added: Extracted from the Investment workspace composition root.
  */
+
+import {getInvestmentTableViewport} from '../layout.js?v=investment-layout-v1.8.1';
 
 export function createInvestmentShareLinkedHoverRuntime(runtime) {
 function getInvestmentShareViewTitle(view = runtime.state.activeInvestmentView) {
@@ -845,13 +848,6 @@ function clearInvestmentStockDetailHighlights() {
         runtime.state.activeInvestmentStockDetailRowIds = [];
     }
 
-function getElementScrollOffsetWithinContainer(element, scrollContainer) {
-        if (!(element instanceof HTMLElement) || !(scrollContainer instanceof HTMLElement)) return 0;
-        const elementRect = element.getBoundingClientRect();
-        const containerRect = scrollContainer.getBoundingClientRect();
-        return scrollContainer.scrollTop + (elementRect.top - containerRect.top);
-    }
-
 function markInvestmentProgrammaticScroll(bucketName, behavior = 'auto') {
         const bucket = getInvestmentScrollIntentBucket(bucketName);
         if (!bucket) return;
@@ -874,14 +870,13 @@ function scrollInvestmentHistoryRowsIntoView(rows, behavior = 'smooth') {
         const scrollContainer = getInvestmentHistoryScrollContainer();
         if (scrollContainer) {
             if (shouldSuppressInvestmentAutoScroll('history')) return;
-            const edgePadding = Math.max(12, Math.min(24, Math.round(scrollContainer.clientHeight * 0.08)));
-            const firstRowTop = getElementScrollOffsetWithinContainer(firstRow, scrollContainer);
-            const lastRowBottom = Math.max(...sortedRows.map((row) => getElementScrollOffsetWithinContainer(row, scrollContainer) + row.offsetHeight));
-            const visibleTop = scrollContainer.scrollTop + edgePadding;
-            const visibleBottom = scrollContainer.scrollTop + scrollContainer.clientHeight - edgePadding;
-            const isGroupAlreadyVisible = firstRowTop >= visibleTop && lastRowBottom <= visibleBottom;
-            if (isGroupAlreadyVisible) return;
-            const targetTop = firstRowTop - edgePadding;
+            const viewport = getInvestmentTableViewport(scrollContainer);
+            const edgePadding = Math.max(12, Math.min(24, Math.round(viewport.height * 0.08)));
+            const firstRowTop = firstRow.getBoundingClientRect().top;
+            const lastRowBottom = Math.max(...sortedRows.map((row) => row.getBoundingClientRect().bottom));
+            const visibleTop = viewport.top + edgePadding;
+            if (firstRowTop >= visibleTop && lastRowBottom <= viewport.bottom - edgePadding) return;
+            const targetTop = scrollContainer.scrollTop + firstRowTop - visibleTop;
             markInvestmentProgrammaticScroll('history', behavior);
             scrollContainer.scrollTo({ top: Math.max(0, targetTop), behavior });
             return;
@@ -1105,7 +1100,6 @@ function syncInvestmentHoverLinkedViews({
         getInvestmentStockDetailsPageForLedgerNos,
         clearInvestmentHistoryHighlights,
         clearInvestmentStockDetailHighlights,
-        getElementScrollOffsetWithinContainer,
         markInvestmentProgrammaticScroll,
         shouldSuppressInvestmentAutoScroll,
         scrollInvestmentHistoryRowsIntoView,

@@ -1,4 +1,4 @@
-/* Code version: v1.2.0 */
+/* Code version: v1.2.1 */
 (() => {
     const clamp = (value, minimum, maximum) => Math.min(Math.max(value, minimum), maximum);
 
@@ -99,7 +99,12 @@
             if (released) {
                 const position = axis === 'block' ? event.clientY : event.clientX;
                 velocityTracker?.sample(position, event.timeStamp);
-                latestRawValue = Number(options.valueFromPointer?.(position));
+                // A coalesced drag can end beyond the last pointermove.
+                const releasedValue = Number(options.valueFromPointer?.(position));
+                if (Number.isFinite(releasedValue) && releasedValue !== latestRawValue) {
+                    latestRawValue = releasedValue;
+                    commit(latestRawValue, 'pointer');
+                }
             }
             const releaseVelocity = released ? (velocityTracker?.velocity(event.timeStamp) || 0) : 0;
             const range = getRange();

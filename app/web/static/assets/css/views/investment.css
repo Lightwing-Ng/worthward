@@ -1,4 +1,4 @@
-/* Code version: v1.91.0 */
+/* Code version: v1.91.1 */
 
 :root {
     --investment-broker-filter-chevron-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1.41 1.59 6 6.17l4.59-4.58L12 3l-6 5-6-5z'/%3E%3C/svg%3E");
@@ -470,12 +470,12 @@
     display: grid;
     gap: 10px;
     padding: 12px;
-    border: var(--control-liquid-border);
+    border: var(--glass-popover-border);
     border-radius: var(--radius-panel);
-    background: var(--control-liquid-background);
-    box-shadow: var(--control-liquid-shadow-focus);
-    backdrop-filter: var(--control-liquid-blur);
-    -webkit-backdrop-filter: var(--control-liquid-blur);
+    background: var(--glass-popover-background);
+    box-shadow: var(--glass-popover-shadow);
+    backdrop-filter: var(--glass-popover-blur);
+    -webkit-backdrop-filter: var(--glass-popover-blur);
 }
 
 .investment-stock-details-time-filter-panel[hidden] {
@@ -506,6 +506,8 @@
     border: var(--control-liquid-border);
     border-radius: var(--radius-control);
     background: var(--glass-chip-background);
+    backdrop-filter: var(--glass-chip-blur);
+    -webkit-backdrop-filter: var(--glass-chip-blur);
     color: var(--text);
     font: inherit;
     font-size: var(--font-tooltip);
@@ -2922,7 +2924,6 @@ button.investment-holdings-rewards-toggle:focus-visible {
 /* The detail row follows the visible table viewport at narrow widths. */
 #investment_holdings_panel .investment-holdings-table-scroll {
     container-type: size;
-    scroll-padding-block-start: 0;
 }
 
 /* The reduced-motion transition must not delay chart sizing relative to the grid tracks. */

@@ -1,4 +1,4 @@
-{# Code version: v1.0.0 #}
+{# Code version: v1.0.1 #}
     <p class="settings-summary">{{ translate_ui('Review the authoritative strategy categories used by Backtest, then inspect each strategy and its reusable parameters.') }}</p>
     <nav class="settings-strategy-category-index" aria-label="{{ translate_ui('Strategy categories') }}">
         {% for group in strategy_settings_groups %}
@@ -41,7 +41,7 @@
                 {% if row.parameters %}
                 <div class="settings-strategy-params-shell">
                     <div class="scrollable-data-table-shell settings-strategy-params-table-shell">
-                        <table class="settings-table settings-strategy-params-table settings-strategy-scroll-table scrollable-data-table" aria-hidden="true">
+                        <table class="settings-table settings-strategy-params-table settings-strategy-scroll-table scrollable-data-table" data-table-header aria-hidden="true">
                             <colgroup>
                                 <col class="settings-strategy-params-col-label">
                                 <col class="settings-strategy-params-col-value">

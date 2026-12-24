@@ -1,4 +1,4 @@
-/* Code version: v1.2.0 */
+/* Code version: v1.2.1 */
 import {expect, test} from '@playwright/test';
 
 const widthTolerance = 1;
@@ -436,6 +436,24 @@ test('resizer keeps bounded values while faster edge releases produce stronger v
     ))).toBe('');
 
     await page.emulateMedia({reducedMotion: 'reduce'});
+    await handle.press('Home');
+    // A release can carry the final coordinate even without a matching move.
+    const release = await handle.evaluate((element) => {
+        const rect = element.getBoundingClientRect();
+        const x = rect.left + rect.width / 2;
+        const read = () => Number(element.getAttribute('aria-valuenow'));
+        const start = read();
+        const send = (type, offset) => (type === 'pointerdown' ? element : window).dispatchEvent(
+            new PointerEvent(type, {
+                bubbles: true, button: 0, pointerId: 95, clientX: x + offset, clientY: rect.top + rect.height / 2,
+            }),
+        );
+        send('pointerdown', 0);
+        send('pointermove', 32);
+        send('pointerup', 64);
+        return read() - start;
+    });
+    expect(release).toBe(64);
     await handle.press('Home');
     const box = await handle.boundingBox();
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
