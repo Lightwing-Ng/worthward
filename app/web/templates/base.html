@@ -1,4 +1,4 @@
-{# Code version: v0.66.11 #}
+{# Code version: v0.66.12 #}
 <!doctype html>
 <html lang="{{ language_html_lang or 'en-US' }}">
 {% from "_macros.html" import render_notice_banner with context %}
@@ -127,7 +127,7 @@
     </style>
     <script src="{{ url_for('static', filename='assets/js/branding-compat.js', v=version ~ '-branding-compat-v0.1.0') }}"></script>
     <script src="{{ url_for('static', filename='assets/js/color-tokens.js', v=version ~ '-color-tokens-js-v0.1.0') }}"></script>
-<link rel="stylesheet" href="{{ url_for('static', filename='assets/css/app.css', v=version ~ '-app-css-v0.117.19') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='assets/css/app.css', v=version ~ '-app-css-v0.117.20') }}">
     <script src="{{ url_for('static', filename='assets/js/responsive.js', v=version ~ '-responsive-v1.3.2') }}"></script>
     {% block head_extras %}{% endblock %}
 </head>
@@ -443,7 +443,7 @@
 <script type="module" src="{{ url_for('static', filename='assets/js/local-store-pagination.js', v=version ~ '-local-store-pagination-v1.2.8') }}"></script>
 <script src="{{ url_for('static', filename='assets/js/loading-indicator.js', v='loading-indicator-v1.0.0') }}"></script>
 <script src="{{ url_for('static', filename='assets/js/motion.js', v=version ~ '-motion-v1.4.0') }}"></script>
-<script src="{{ url_for('static', filename='assets/js/resizer.js', v=version ~ '-resizer-v1.2.0') }}"></script>
+<script src="{{ url_for('static', filename='assets/js/resizer.js', v=version ~ '-resizer-v1.2.1') }}"></script>
 <script src="{{ url_for('static', filename='assets/js/table-controller.js', v=version ~ '-table-controller-v1.0.5') }}"></script>
 <script src="{{ url_for('static', filename='assets/js/chart-axis-utils.js', v=version ~ '-chart-axis-utils-v1.10.1') }}"></script>
 <script src="{{ url_for('static', filename='assets/js/investment-filter-utils.js', v=version ~ '-investment-filter-utils-v1.3.0') }}"></script>
@@ -484,7 +484,7 @@
     <script src="{{ url_for('static', filename='assets/js/backtest/chart-controller-mount.js', v=version ~ '-backtest-chart-controller-mount-v1.5.1') }}"></script>
     <script src="{{ url_for('static', filename='assets/js/backtest/chart-controller.js', v=version ~ '-backtest-chart-controller-v1.13.1') }}"></script>
     <script src="{{ url_for('static', filename='assets/js/backtest.js', v=version ~ '-backtest-v0.42.0') }}"></script>
-<script type="module" src="{{ url_for('static', filename='assets/js/backtest/layout.js', v=version ~ '-backtest-layout-v0.7.11') }}"></script>
+<script type="module" src="{{ url_for('static', filename='assets/js/backtest/layout.js', v=version ~ '-backtest-layout-v0.7.12') }}"></script>
 {% if selected_strategy_id == 'dca' %}
     <script src="{{ url_for('static', filename='assets/js/dca.js', v=version ~ '-dca-v0.4.1') }}"></script>
 {% endif %}

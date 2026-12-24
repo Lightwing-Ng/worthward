@@ -1,6 +1,6 @@
 """Pure Settings design-token presentation builders.
 
-Code version: v1.38.0
+Code version: v1.38.1
 """
 
 from __future__ import annotations
@@ -703,7 +703,7 @@ def build_style_token_rows(
                 raw_token("--scrollable-data-table-summary-padding", "6px 8px"),
                 px_token("--scrollable-data-table-header-height", 28, 1),
                 px_token("--scrollable-data-table-min-width", 376, 1),
-                raw_token("--scrollable-data-table-header-color", "var(--theme-muted)"),
+                raw_token("--scrollable-data-table-header-color", "var(--field-title-color)"),
                 raw_token("--scrollable-data-table-scrollbar-gutter", "stable"),
                 raw_token("--scrollable-data-table-row-background", "var(--panel-strong)"),
                 raw_token("--scrollable-data-table-row-background-alt", "color-mix(in srgb, var(--panel-strong) 82%, var(--glass-surface-background-strong))"),

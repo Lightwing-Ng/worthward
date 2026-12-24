@@ -1,4 +1,4 @@
-/* Code version: v0.28.1 */
+/* Code version: v0.28.2 */
 .trade-controls,
 .ticker-form-controls,
 .ticker-controls {
@@ -863,6 +863,8 @@ input[type="number"],
 	background: var(--glass-surface-background-strong);
 	border-color: var(--theme-glass-border) !important;
 	box-shadow: var(--frosted-glass-shadow);
+	backdrop-filter: var(--frosted-glass-blur);
+	-webkit-backdrop-filter: var(--frosted-glass-blur);
 }
 .trade-strategy-select.trade-strategy-trigger:hover,
 .trade-strategy-select.trade-strategy-trigger:focus,
@@ -1510,10 +1512,6 @@ input[type="number"],
 		animation-timing-function: linear;
 	}
 }
-@keyframes pending-sheen {
-	0% { transform: translateX(-100%); }
-	100% { transform: translateX(100%); }
-}
 .secondary-button {
     display: inline-flex;
     align-items: center;
@@ -1528,6 +1526,8 @@ input[type="number"],
     border-radius: var(--radius-pill);
     background: var(--glass-chip-background-strong);
     box-shadow: var(--glass-chip-shadow);
+    backdrop-filter: var(--glass-chip-blur);
+    -webkit-backdrop-filter: var(--glass-chip-blur);
     color: var(--accent-text);
     font-size: var(--font-size-3);
     font-weight: var(--font-weight-semibold);

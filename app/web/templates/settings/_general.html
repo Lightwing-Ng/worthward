@@ -1,4 +1,4 @@
-{# Code version: v1.0.3 #}
+{# Code version: v1.0.4 #}
     <section class="settings-card settings-general-card settings-general-panel">
         <div class="settings-general-header">
             <p class="settings-general-kicker">{{ translate_ui('Appearance') }}</p>
@@ -64,7 +64,7 @@
             </div>
             <div class="settings-language-panel{% if settings_tab == 'current' %} is-active{% endif %}" data-language-panel="current" data-language-initial-page="{{ settings_page_number if settings_tab == 'current' else 1 }}"{% if settings_tab != 'current' %} hidden{% endif %}>
                 <div class="settings-language-table-shell scrollable-data-table-shell">
-                    <table class="settings-table settings-language-table scrollable-data-table" aria-hidden="true">
+                    <table class="settings-table settings-language-table scrollable-data-table" data-table-header aria-hidden="true">
                         <colgroup>
                             <col class="settings-language-col-no">
                             <col>
@@ -120,7 +120,7 @@
             </div>
             <div class="settings-language-panel{% if settings_tab == 'history' %} is-active{% endif %}" data-language-panel="history" data-language-initial-page="{{ settings_page_number if settings_tab == 'history' else 1 }}"{% if settings_tab != 'history' %} hidden{% endif %}>
                 <div class="settings-language-table-shell scrollable-data-table-shell">
-                    <table class="settings-table settings-language-history-table scrollable-data-table" aria-hidden="true">
+                    <table class="settings-table settings-language-history-table scrollable-data-table" data-table-header aria-hidden="true">
                         <colgroup>
                             <col class="settings-language-col-no">
                             <col class="settings-language-col-timestamp">

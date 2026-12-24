@@ -1,7 +1,8 @@
 /**
  * Export formatting and history-table presentation.
  *
- * Code version: v1.5.2
+ * Code version: v1.5.3
+ * - Fixed: Scroll the real Holdings and History tables under their frosted headers.
  * - Fixed: Preserve unavailable broker valuations in history rows and exports.
  * - Fixed: Holdings disclosure rows do not enter Markdown exports or table measurement.
  * - Added: HSBC dividend matching in Description, excluded from exports.
@@ -920,8 +921,7 @@ function buildTableAlignmentSync(tableShell, scrollContainer, scrollbarVariableN
         if (!(tableShell instanceof HTMLElement) || !(scrollContainer instanceof HTMLElement)) return null;
 
         if (window.WORTHWARD_TABLES?.attach) {
-            // The global standard table controller owns measurement and observes
-            // dynamically rendered shells. Investment keeps only its visual underlay lifecycle.
+            // The global table controller already observes dynamically rendered shells.
             return () => {};
         }
 
@@ -1048,88 +1048,6 @@ function buildTableAlignmentSync(tableShell, scrollContainer, scrollbarVariableN
         };
     }
 
-function attachScrollableTableFrostedUnderlay(tableShell, scrollContainer, {
-        underlayClassName = '',
-        underlayTableClassName = '',
-        scrollbarVariableName = '',
-    } = {}) {
-        if (!(tableShell instanceof HTMLElement) || !(scrollContainer instanceof HTMLElement)) return null;
-        const bodyTable = scrollContainer.querySelector('table');
-        if (!(bodyTable instanceof HTMLTableElement)) return null;
-        tableShell
-            .querySelectorAll('.scrollable-data-table-frosted-underlay')
-            .forEach((node) => node.remove());
-
-        const underlay = document.createElement('div');
-        underlay.className = [
-            'scrollable-data-table-frosted-underlay',
-            underlayClassName,
-        ].filter(Boolean).join(' ');
-        underlay.setAttribute('aria-hidden', 'true');
-        const underlayTable = bodyTable.cloneNode(true);
-        underlayTable.querySelectorAll('[id]').forEach((node) => {
-            node.removeAttribute('id');
-        });
-        underlayTable.removeAttribute('id');
-        underlayTable.classList.add('scrollable-data-table-frosted-underlay-table');
-        if (underlayTableClassName) {
-            underlayTable.classList.add(underlayTableClassName);
-        }
-        underlayTable.setAttribute('aria-hidden', 'true');
-        underlay.appendChild(underlayTable);
-        tableShell.insertBefore(underlay, tableShell.firstChild);
-
-        let frameId = 0;
-        let resizeObserver = null;
-
-        const syncUnderlay = () => {
-            frameId = 0;
-            const scrollbarWidth = Math.max(0, scrollContainer.offsetWidth - scrollContainer.clientWidth);
-            const shellRect = tableShell.getBoundingClientRect();
-            const scrollRect = scrollContainer.getBoundingClientRect();
-            const scrollViewportOffset = Math.max(0, scrollRect.top - shellRect.top);
-            const underlayOffset = scrollViewportOffset - scrollContainer.scrollTop;
-            const bodyWidth = bodyTable.getBoundingClientRect().width;
-            if (scrollbarVariableName) {
-                tableShell.style.setProperty(scrollbarVariableName, `${scrollbarWidth}px`);
-            }
-            tableShell.style.setProperty(
-                '--scrollable-data-table-underlay-offset-y', `${underlayOffset}px`,
-            );
-            if (bodyWidth > 0) {
-                underlayTable.style.width = `${bodyWidth}px`;
-            }
-        };
-
-        const scheduleUnderlaySync = () => {
-            if (frameId) return;
-            frameId = window.requestAnimationFrame(syncUnderlay);
-        };
-
-        scheduleUnderlaySync();
-        scrollContainer.addEventListener('scroll', scheduleUnderlaySync, { passive: true });
-        window.addEventListener('resize', scheduleUnderlaySync);
-
-        if (window.ResizeObserver) {
-            resizeObserver = new ResizeObserver(scheduleUnderlaySync);
-            resizeObserver.observe(tableShell);
-            resizeObserver.observe(scrollContainer);
-            resizeObserver.observe(bodyTable);
-        }
-
-        return () => {
-            if (frameId) {
-                window.cancelAnimationFrame(frameId);
-                frameId = 0;
-            }
-            scrollContainer.removeEventListener('scroll', scheduleUnderlaySync);
-            window.removeEventListener('resize', scheduleUnderlaySync);
-            resizeObserver?.disconnect();
-            underlay.remove();
-            tableShell.style.removeProperty('--scrollable-data-table-underlay-offset-y');
-        };
-    }
-
 function teardownHoldingsTableAlignmentSync() {
         if (typeof runtime.state.investmentHoldingsTableAlignmentCleanup === 'function') {
             runtime.state.investmentHoldingsTableAlignmentCleanup();
@@ -1142,20 +1060,11 @@ function attachHoldingsTableAlignmentSync(holdingsPanel) {
         if (!(holdingsPanel instanceof HTMLElement)) return;
         const tableShell = holdingsPanel.querySelector('.investment-holdings-table-shell');
         const scrollContainer = holdingsPanel.querySelector('.investment-holdings-table-scroll');
-        const alignmentCleanup = buildTableAlignmentSync(
+        runtime.state.investmentHoldingsTableAlignmentCleanup = buildTableAlignmentSync(
             tableShell,
             scrollContainer,
             '--investment-holdings-scrollbar-width'
         );
-        const underlayCleanup = attachScrollableTableFrostedUnderlay(tableShell, scrollContainer, {
-            underlayClassName: 'investment-holdings-frosted-underlay',
-            underlayTableClassName: 'investment-holdings-frosted-underlay-table',
-            scrollbarVariableName: '--investment-holdings-scrollbar-width',
-        });
-        runtime.state.investmentHoldingsTableAlignmentCleanup = () => {
-            if (typeof alignmentCleanup === 'function') alignmentCleanup();
-            if (typeof underlayCleanup === 'function') underlayCleanup();
-        };
     }
 
 function teardownHistoryTableAlignmentSync() {
@@ -1174,20 +1083,11 @@ function attachHistoryTableAlignmentSync(historyPanel) {
         const scrollContainer = historyPanel.matches('.investment-history-table-scroll')
             ? historyPanel
             : historyPanel.querySelector('.investment-history-table-scroll');
-        const alignmentCleanup = buildTableAlignmentSync(
+        runtime.state.investmentHistoryTableAlignmentCleanup = buildTableAlignmentSync(
             tableShell,
             scrollContainer,
             '--investment-history-scrollbar-width'
         );
-        const underlayCleanup = attachScrollableTableFrostedUnderlay(tableShell, scrollContainer, {
-            underlayClassName: 'investment-history-frosted-underlay',
-            underlayTableClassName: 'investment-history-frosted-underlay-table',
-            scrollbarVariableName: '--investment-history-scrollbar-width',
-        });
-        runtime.state.investmentHistoryTableAlignmentCleanup = () => {
-            if (typeof alignmentCleanup === 'function') alignmentCleanup();
-            if (typeof underlayCleanup === 'function') underlayCleanup();
-        };
     }
 
 function teardownStockDetailsTableAlignmentSync() {
@@ -1283,7 +1183,6 @@ function syncInvestmentEquityChartAxisMask() {
         buildInvestmentMarkdownFilterSummary,
         buildInvestmentMarkdownExport,
         buildTableAlignmentSync,
-        attachScrollableTableFrostedUnderlay,
         teardownHoldingsTableAlignmentSync,
         attachHoldingsTableAlignmentSync,
         teardownHistoryTableAlignmentSync,

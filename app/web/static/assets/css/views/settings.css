@@ -1,4 +1,4 @@
-/* Code version: v0.40.1 */
+/* Code version: v0.40.2 */
 
 .style-token-allocation-demo {
     display: grid;
@@ -933,7 +933,10 @@
 }
 
 .style-token-copy-button.is-copied {
-    background: color-mix(in srgb, var(--theme-accent-positive) 14%, var(--circular-icon-button-background));
+    --copy-success-tint: color-mix(in srgb, var(--theme-accent-positive) 14%, transparent);
+    background:
+        linear-gradient(var(--copy-success-tint), var(--copy-success-tint)),
+        var(--circular-icon-button-background);
     color: var(--theme-accent-positive);
     box-shadow: 0 0 0 3px color-mix(in srgb, var(--theme-accent-positive) 16%, transparent), var(--circular-icon-button-shadow-hover);
     transform: scale(1.06);

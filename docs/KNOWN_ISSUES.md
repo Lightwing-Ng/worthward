@@ -1,5 +1,21 @@
 # Known issues and operating constraints
 
+## Live frosted surfaces, 24 Dec 2026
+
+Holdings, Stock details, and History scroll their live rows behind a single
+fixed header. The measured header height reserves the first row's initial
+position and the visible area for keyboard navigation and row expansion.
+Pagination menus and dock tooltips sample the page independently of their
+parent controls. Loading masks stay in place while the highlight moves.
+The browser regression checks use a striped background in an isolated page
+to detect opaque covers, sharp stripes, and stale table copies.
+
+Language, language history, local market data and strategy parameters use
+the same fixed-header marker, including during Settings navigation. Mobile
+parameter cards remove the header inset. Open Settings selectors keep the
+panel material on a separate layer so text in neighboring fields blurs.
+The Stock details time filter uses the standard popover material.
+
 ## Comparing Holdings charts, 24 Dec 2026
 
 Expand Portfolio overview and one ticker to compare equity with price.

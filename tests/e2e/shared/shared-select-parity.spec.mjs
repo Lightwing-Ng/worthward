@@ -1,6 +1,7 @@
-/* Code version: v1.0.1 */
+/* Code version: v1.0.2 */
 import {expect, test} from '@playwright/test';
 import {openBacktestParameterOverlay} from '../support/backtest-parameter-overlay-helper.mjs';
+import {expectBlurredLabel, expectFrostedBackdrop, glassPattern} from '../support/frosted-glass.mjs';
 
 const viewports = [
     {width: 1_006, height: 791, hasTouch: false},
@@ -80,7 +81,18 @@ for (const colorScheme of ['light', 'dark']) {
                     await page.goto(surface === 'period'
                         ? '/workspaces/backtest?ticker=DRAM&strategy=grid-trading&interval=1d&range=1y'
                         : '/settings/style-tokens');
-                    if (surface === 'period') await openBacktestParameterOverlay(page);
+                    if (surface === 'period' && await openBacktestParameterOverlay(page)) {
+                        const panel = page.locator('[data-workspace-controls-panel]');
+                        const bounds = await panel.boundingBox();
+                        const backdrop = page.locator('[data-workspace-controls-backdrop]');
+                        await backdrop.evaluate((el, {bounds, glassPattern}) => {
+                            el.style.background = glassPattern;
+                            el.style.backgroundSize = `${bounds.width}px 100%`;
+                            el.style.backgroundPosition = `${bounds.x}px 0`;
+                        }, {bounds, glassPattern});
+                        await expectFrostedBackdrop(panel, '.workspace-controls-overlay-shell > .workspace-mode-layout::before');
+                        await backdrop.evaluate(el => el.style.removeProperty('background'));
+                    }
 
                     const field = page.locator(surface === 'period'
                         ? '#period_panel [data-shared-select-field]'
@@ -99,7 +111,13 @@ for (const colorScheme of ['light', 'dark']) {
                     await expect(menu).toBeVisible();
                     await expect(menu.locator('[aria-selected="true"]')).toBeFocused();
                     await expect.poll(() => chevronAngle(trigger)).toBe(0);
+                    await menu.evaluate(async (element) => {
+                        await Promise.allSettled(element.getAnimations().map((animation) => animation.finished));
+                    });
                     const presentation = await readMenuPresentation(menu);
+                    if (surface === 'period') {
+                        await expectBlurredLabel(menu, 'label[for="backtest_interval_1d"]');
+                    }
                     expect(presentation).toMatchObject({
                         backgroundColor: presentation.expectedBackgroundColor,
                         backgroundImage: presentation.expectedBackgroundImage,

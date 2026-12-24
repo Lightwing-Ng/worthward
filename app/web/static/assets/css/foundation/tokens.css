@@ -1,4 +1,4 @@
-/* Code version: v0.54.0 */
+/* Code version: v0.54.1 */
 :root {
 	color-scheme: var(--color-scheme);
 	/*
@@ -317,9 +317,8 @@
 	--settings-text-input-color: var(--text);
 	--settings-text-input-font-size: var(--font-form-control);
 	--settings-reading-guard-single-column-width: min(var(--layout-content-width), var(--responsive-breakpoint-layout-switch-min));
-	--settings-general-panel-background: color-mix(in srgb, var(--frosted-glass-background) 92%, transparent);
+	--settings-general-panel-background: var(--frosted-glass-background);
 	--settings-general-panel-border: 1px solid color-mix(in srgb, var(--theme-text) 8%, transparent);
-	--scrollable-data-table-header-color: color-mix(in srgb, var(--theme-text) 92%, var(--color-white-adaptive) 8%);
 	--style-token-demo-width: var(--layout-control-width);
 	--style-token-column-gap: 24px;
 	--style-token-resizer-width: 32px;
@@ -481,7 +480,7 @@
 	--scrollable-data-table-header-height: 28px;
 	--scrollable-data-table-min-width: 376px;
 	--scrollable-data-table-header-material: var(--frosted-glass-background);
-	--scrollable-data-table-header-color: var(--theme-muted);
+	--scrollable-data-table-header-color: var(--field-title-color);
 	--scrollable-data-table-scrollbar-gutter: stable;
 	--scrollable-data-table-row-background: var(--panel-strong);
 	--scrollable-data-table-row-background-alt: color-mix(in srgb, var(--panel-strong) 82%, var(--glass-surface-background-strong));

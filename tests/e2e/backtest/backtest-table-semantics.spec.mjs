@@ -1,4 +1,4 @@
-/* Code version: v1.0.4 */
+/* Code version: v1.0.5 */
 import {expect, test} from '@playwright/test';
 
 const BACKTEST_URL = [
@@ -61,39 +61,21 @@ test('wraps standard headers and centers Backtest date-time and ticker cells', a
             };
         })).toEqual({lineCount: 2, whiteSpace: 'normal'});
 
-        await expect.poll(() => shell.evaluate((element) => {
+        // The scrollport must extend under the header, with just one leading inset.
+        await expect.poll(() => shell.evaluate(element => {
             const header = element.querySelector(':scope > [data-table-header]');
-            const scrollContainer = element.querySelector(':scope > [data-table-scroll]');
-            const shellBounds = element.getBoundingClientRect();
-            const declaredHeaderHeight = Number.parseFloat(
-                getComputedStyle(element).getPropertyValue('--scrollable-data-table-header-height'),
-            );
+            const scroll = element.querySelector(':scope > [data-table-scroll]');
+            const body = scroll.querySelector('[data-table-body]');
+            const bounds = header.getBoundingClientRect();
+            const height = parseFloat(getComputedStyle(element).getPropertyValue('--scrollable-data-table-header-height'));
             return {
-                declaredHeaderHeight,
-                renderedHeaderHeight: header.getBoundingClientRect().height,
-                scrollStartOffset: scrollContainer.getBoundingClientRect().top - shellBounds.top,
+                wrapped: bounds.height > 28,
+                heightMatches: Math.abs(height - bounds.height) <= 1,
+                overlaps: Math.abs(scroll.getBoundingClientRect().top - bounds.top) <= 1,
+                firstRowAligned: Math.abs(body.getBoundingClientRect().top + scroll.scrollTop - bounds.bottom) <= 1,
             };
-        })).toEqual(expect.objectContaining({
-            declaredHeaderHeight: expect.any(Number),
-            renderedHeaderHeight: expect.any(Number),
-            scrollStartOffset: expect.any(Number),
-        }));
-
-        const heightState = await shell.evaluate((element) => {
-            const header = element.querySelector(':scope > [data-table-header]');
-            const scrollContainer = element.querySelector(':scope > [data-table-scroll]');
-            const shellBounds = element.getBoundingClientRect();
-            return {
-                declaredHeaderHeight: Number.parseFloat(
-                    getComputedStyle(element).getPropertyValue('--scrollable-data-table-header-height'),
-                ),
-                renderedHeaderHeight: header.getBoundingClientRect().height,
-                scrollStartOffset: scrollContainer.getBoundingClientRect().top - shellBounds.top,
-            };
-        });
-        expect(heightState.renderedHeaderHeight).toBeGreaterThan(28);
-        expect(Math.abs(heightState.declaredHeaderHeight - heightState.renderedHeaderHeight)).toBeLessThanOrEqual(1);
-        expect(Math.abs(heightState.scrollStartOffset - heightState.renderedHeaderHeight)).toBeLessThanOrEqual(1);
+        })).toEqual({wrapped: true, heightMatches: true, overlaps: true, firstRowAligned: true});
+        await expect(headerTable).toHaveCSS('backdrop-filter', 'blur(12px)');
 
         await expect(dateCell).toHaveCSS('text-align', 'center');
         await expect(tickerCell).toHaveCSS('text-align', 'center');

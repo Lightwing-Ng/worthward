@@ -1,7 +1,8 @@
 /**
  * Holdings workspace rendering and navigation.
  *
- * Code version: v1.12.0
+ * Code version: v1.12.1
+ * - Fixed: Keep a single Rewards disclosure in the scrolling table.
  * - Changed: Keep the paired overview chart aligned in the fixed Holdings header.
  * - Changed: Show pending settlement on the single Cash amount.
  * - Added: Disclose pending settlement and broker coverage in current cash.
@@ -57,10 +58,6 @@ function syncInvestmentRewardsBreakdown(brokerBenefitMetrics) {
 
 function bindInvestmentRewardsBreakdownControls(holdingsPanel) {
         if (!holdingsPanel) return;
-        holdingsPanel.querySelectorAll('.scrollable-data-table-frosted-underlay [data-investment-rewards-breakdown-trigger]').forEach((button) => {
-            button.disabled = true;
-            button.tabIndex = -1;
-        });
         if (holdingsPanel.dataset.investmentRewardsBreakdownBound === '1') return;
         holdingsPanel.dataset.investmentRewardsBreakdownBound = '1';
         holdingsPanel.addEventListener('click', (event) => {
@@ -77,8 +74,6 @@ function bindInvestmentRewardsBreakdownControls(holdingsPanel) {
                 button.setAttribute('aria-expanded', String(expanded));
                 button.setAttribute('aria-label', `${expanded ? 'Hide' : 'Show'} Rewards details`);
             });
-            holdingsPanel.querySelectorAll('.scrollable-data-table-frosted-underlay [data-investment-rewards-breakdown-row]')
-                .forEach((underlayRow) => { underlayRow.hidden = !expanded; });
             if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
                 detailRow.hidden = !expanded;
                 return;

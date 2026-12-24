@@ -1,4 +1,4 @@
-/* Code version: v1.4.0 */
+/* Code version: v1.4.1 */
 
 /* Rounded rectangles share one continuous corner profile. Circular markers,
    icon actions, and capsule controls retain their existing round geometry. */
@@ -32,6 +32,7 @@
     .beta-intro,
     .suggestions,
     .timing-error-state,
+    .about-disclaimer,
     .beta-discovery a:focus-visible
 ) {
     corner-shape: var(--corner-shape-continuous);
@@ -67,9 +68,11 @@
 /* The shell, frosted header, and data scrollport each clip their own surface. */
 :where(
     .scrollable-data-table-shell,
-    .scrollable-data-table-frosted-underlay,
     .scrollable-data-table-visual-overlay,
     .scrollable-data-table-shell > .scrollable-data-table[data-table-header],
+    .investment-holdings-table-shell,
+    :is(.scrollable-data-table, .investment-holdings-table) thead th:is(:first-child, :last-child),
+    :is(.scrollable-data-table, .investment-holdings-table, .investment-history-table) tbody tr:last-child > :is(:first-child, :last-child),
     .investment-holdings-table-shell > .investment-holdings-table[data-table-header],
     .scrollable-data-table-scroll,
     .investment-holdings-table-scroll,
@@ -85,6 +88,7 @@
 
 :where(
     .investment-import-form,
+    .hsbc-credit-card-progress[data-previewing="true"],
     .investment-import-field,
     .investment-import-textarea,
     .investment-transfer-link-shared-select-field,
@@ -144,31 +148,32 @@
     corner-shape: var(--corner-shape-continuous);
 }
 
+[data-animated-number]::before,
 .navigation-skeleton-card::after,
-    .navigation-skeleton-icon::after,
-    .is-pending-value[data-workspace-mask="compare-return"]::after,
-    .is-pending-value[data-workspace-mask="compare-ttm-dividend-yield"]::after,
-    .is-pending-value[data-workspace-mask="compare-summary"]::after,
-    .is-pending-value[data-workspace-mask="portfolio-total-return"]::after,
-    .is-pending-value[data-workspace-mask="trade-metric"]::after,
-    .is-pending-value[data-workspace-mask="trade-chart"]::after,
-    .is-pending-value[data-workspace-mask="trade-price-chart"]::after,
-    .is-pending-value[data-workspace-mask="trade-equity-chart"]::after,
-    .is-pending-value[data-workspace-mask="chart-area"]::after,
-    td.is-pending-value::after,
-    body.is-workspace-switching [data-workspace-mask="chart-area"].is-masked-during-switch::after,
-    body.is-workspace-switching [data-workspace-mask="price-subplots"].is-masked-during-switch::after,
-    body.is-workspace-switching [data-workspace-mask="trade-price-chart"].is-masked-during-switch::after,
-    body.is-workspace-switching [data-workspace-mask="trade-equity-chart"].is-masked-during-switch::after,
-    body.is-workspace-switching [data-workspace-mask="backtest-probability-detail-plot"].is-masked-during-switch::after,
-    body.is-workspace-switching [data-workspace-mask="compare-summary"].is-masked-during-switch::after,
-    body.is-workspace-switching [data-workspace-mask="page-heading"].is-masked-during-switch::after,
-    body.is-workspace-switching [data-workspace-mask="result-heading"].is-masked-during-switch::after,
-    body.is-workspace-switching [data-workspace-mask="result-date-range"].is-masked-during-switch::after,
-    body.is-workspace-switching [data-workspace-mask="local-store-date"].is-masked-during-switch::after,
-    body.is-workspace-switching [data-workspace-mask="settings-status-text"].is-masked-during-switch::after,
-    .investment-community-share-chart-shell.is-axis-masked::before,
-    .style-token-card::after,
-    .sidebar-dock-item::after {
+.navigation-skeleton-icon::after,
+.is-pending-value::after,
+.investment-community-share-chart-shell.is-axis-masked::before,
+.style-token-card::after,
+.sidebar-dock-item::after {
+    corner-shape: var(--corner-shape-continuous);
+}
+
+/* A mask that inherits its radius must also follow its owner's corner profile.
+   This preserves the circular donut and the capsule-shaped status masks. */
+.performance-item.is-pending-card::after,
+.chart-wrap.is-pending-value::after,
+.trade-chart-canvas-wrap.is-pending-value::after,
+.portfolio-donut-orbit.is-pending-value::after,
+body.is-workspace-switching [data-workspace-mask].is-masked-during-switch::after {
+    corner-shape: inherit;
+}
+
+body.is-workspace-switching .is-masked-during-switch:is(
+    [data-workspace-mask="compare-return"],
+    [data-workspace-mask="portfolio-total-return"],
+    [data-workspace-mask="trade-metric"],
+    [data-workspace-mask="local-store-date"],
+    [data-workspace-mask="settings-status-text"]
+)::after {
     corner-shape: var(--corner-shape-continuous);
 }
