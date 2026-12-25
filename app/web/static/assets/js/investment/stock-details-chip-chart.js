@@ -1,6 +1,6 @@
 /**
  * Personal remaining-lot distribution presentation.
- * Code version: v1.5.3
+ * Code version: v1.5.4
  */
 
 const quantityFormatter = new Intl.NumberFormat('en-US', {maximumFractionDigits: 6});
@@ -29,40 +29,87 @@ export function createInvestmentStockDetailsChipChart(card, {resolveTheme, getPr
     const emptyLabel = card.querySelector('[data-investment-stock-chips-empty]');
     let activeSnapshot = null;
     let destroyed = false;
+    let lastAriaLabel = null;
+    let cachedFontFamily = '';
+    let cachedTextColor = '';
+    let cachedTheme = null;
+    let cachedCanvasRect = null;
+    let cachedSourceRect = null;
+    const invalidateRectCache = () => {
+        cachedCanvasRect = null;
+        cachedSourceRect = null;
+    };
+
+    const syncCardMetadata = (snapshot, masked) => {
+        const ready = snapshot?.status === 'ready';
+        const nextDate = snapshot?.date || '';
+        const nextStatus = snapshot?.status || 'unavailable';
+        if (card.dataset.date !== nextDate) card.dataset.date = nextDate;
+        if (card.dataset.status !== nextStatus) card.dataset.status = nextStatus;
+        if (emptyLabel.hidden !== ready) emptyLabel.hidden = ready;
+        const nextEmptyText = snapshot?.status === 'empty'
+            ? 'No open lots at this time.'
+            : 'Cost history unavailable.';
+        if (emptyLabel.textContent !== nextEmptyText) emptyLabel.textContent = nextEmptyText;
+        if (masked) {
+            if ('totalQuantity' in card.dataset) delete card.dataset.totalQuantity;
+        } else {
+            const nextTotalQuantity = String(snapshot?.totalQuantity || 0);
+            if (card.dataset.totalQuantity !== nextTotalQuantity) {
+                card.dataset.totalQuantity = nextTotalQuantity;
+            }
+        }
+        const nextAriaLabel = ready
+            ? masked ? 'Personal cost-lot distribution' : `Cost distribution on ${formatSnapshotDate(snapshot.date)}. ${snapshot.bins.map((bin) => (
+                `${quantityFormatter.format(bin.quantity)} ${bin.side} shares at ${snapshot.currency} ${priceFormatter.format(bin.price)}${['carried-basis', 'cost-basis'].includes(bin.priceOrigin) ? ' (cost-basis anchor; original purchase price unavailable)' : ''}`
+            )).join('; ')}.${Number.isFinite(snapshot.price) ? ` Reference line: last price ${priceFormatter.format(snapshot.price)}.` : ''}`
+            : nextEmptyText;
+        if (nextAriaLabel !== lastAriaLabel) {
+            lastAriaLabel = nextAriaLabel;
+            canvas.setAttribute('aria-label', nextAriaLabel);
+        }
+    };
 
     const draw = (providedChart) => {
         if (destroyed) return;
         const masked = Boolean(card.closest('.is-share-sensitive-masked'));
         const snapshot = activeSnapshot;
-        const ready = snapshot?.status === 'ready';
-        if (masked) {
-            delete card.dataset.totalQuantity;
-        } else {
-            card.dataset.totalQuantity = String(snapshot?.totalQuantity || 0);
+        if (!canvas.isConnected) {
+            syncCardMetadata(snapshot, masked);
+            return;
         }
-        canvas.setAttribute('aria-label', ready
-            ? masked ? 'Personal cost-lot distribution' : `Cost distribution on ${formatSnapshotDate(snapshot.date)}. ${snapshot.bins.map((bin) => (
-                `${quantityFormatter.format(bin.quantity)} ${bin.side} shares at ${snapshot.currency} ${priceFormatter.format(bin.price)}${['carried-basis', 'cost-basis'].includes(bin.priceOrigin) ? ' (cost-basis anchor; original purchase price unavailable)' : ''}`
-            )).join('; ')}.${Number.isFinite(snapshot.price) ? ` Reference line: last price ${priceFormatter.format(snapshot.price)}.` : ''}`
-            : emptyLabel.textContent);
-        if (!canvas.isConnected) return;
-        const rect = canvas.getBoundingClientRect();
-        if (rect.width <= 0 || rect.height <= 0) return;
+        const rect = cachedCanvasRect || (cachedCanvasRect = canvas.getBoundingClientRect());
+        if (rect.width <= 0 || rect.height <= 0) {
+            cachedCanvasRect = null;
+            syncCardMetadata(snapshot, masked);
+            return;
+        }
         const ratio = Math.max(1, window.devicePixelRatio || 1);
-        canvas.width = Math.round(rect.width * ratio);
-        canvas.height = Math.round(rect.height * ratio);
+        const targetWidth = Math.round(rect.width * ratio);
+        const targetHeight = Math.round(rect.height * ratio);
+        if (canvas.width !== targetWidth) canvas.width = targetWidth;
+        if (canvas.height !== targetHeight) canvas.height = targetHeight;
         const ctx = canvas.getContext('2d');
-        if (!ctx) return;
+        if (!ctx) {
+            syncCardMetadata(snapshot, masked);
+            return;
+        }
         ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
         ctx.clearRect(0, 0, rect.width, rect.height);
         canvas._investmentChipGeometry = {bins: [], labels: [], referenceLine: null};
-        if (activeSnapshot?.status !== 'ready') return;
+        if (activeSnapshot?.status !== 'ready') {
+            syncCardMetadata(snapshot, masked);
+            return;
+        }
 
         const chart = providedChart?.scales?.y ? providedChart : getPriceChart?.();
         const yScale = chart?.scales?.y;
         const chartArea = chart?.chartArea;
-        if (!yScale || !chartArea || !chart.canvas?.isConnected || !(chart.height > 0)) return;
-        const sourceRect = chart.canvas.getBoundingClientRect();
+        if (!yScale || !chartArea || !chart.canvas?.isConnected || !(chart.height > 0)) {
+            syncCardMetadata(snapshot, masked);
+            return;
+        }
+        const sourceRect = cachedSourceRect || (cachedSourceRect = chart.canvas.getBoundingClientRect());
         const sourceScale = sourceRect.height / chart.height;
         const priceY = (price) => sourceRect.top + yScale.getPixelForValue(price) * sourceScale - rect.top;
         const top = Math.max(0, sourceRect.top + chartArea.top * sourceScale - rect.top);
@@ -71,11 +118,18 @@ export function createInvestmentStockDetailsChipChart(card, {resolveTheme, getPr
         const maximum = Math.max(yScale.min, yScale.max);
         const geometry = {bins: [], labels: [], referenceLine: null, top, bottom, minimum, maximum, canvasTop: rect.top};
         canvas._investmentChipGeometry = geometry;
-        if (!(bottom > top)) return;
+        if (!(bottom > top)) {
+            syncCardMetadata(snapshot, masked);
+            return;
+        }
 
-        const theme = resolveTheme?.() || {};
-        const style = getComputedStyle(card);
-        ctx.font = `11px ${style.fontFamily}`;
+        const theme = cachedTheme || (cachedTheme = resolveTheme?.() || {});
+        if (!cachedFontFamily || !cachedTextColor) {
+            const style = getComputedStyle(card);
+            cachedFontFamily = style.fontFamily;
+            cachedTextColor = style.color;
+        }
+        ctx.font = `11px ${cachedFontFamily}`;
         const bins = activeSnapshot.bins.filter((bin) => bin.price >= minimum && bin.price <= maximum);
         const currentPrice = activeSnapshot.price;
         const rows = new Map();
@@ -114,7 +168,7 @@ export function createInvestmentStockDetailsChipChart(card, {resolveTheme, getPr
             });
         });
         if (!masked) {
-            ctx.fillStyle = theme.muted || style.color;
+            ctx.fillStyle = theme.muted || cachedTextColor;
             ctx.textAlign = 'right';
             ctx.textBaseline = 'middle';
             const labeledRows = [];
@@ -137,33 +191,40 @@ export function createInvestmentStockDetailsChipChart(card, {resolveTheme, getPr
             geometry.referenceLine = {color: ctx.strokeStyle, lineWidth: ctx.lineWidth, dash: ctx.getLineDash(), left, right, y};
         }
         ctx.restore();
+        syncCardMetadata(snapshot, masked);
     };
 
     const render = (snapshot) => {
         if (destroyed || snapshot === activeSnapshot) return;
         activeSnapshot = snapshot;
         canvas._investmentChipSnapshot = snapshot;
-        card.dataset.date = snapshot?.date || '';
-        card.dataset.status = snapshot?.status || 'unavailable';
-        const ready = snapshot?.status === 'ready';
-        emptyLabel.hidden = ready;
-        emptyLabel.textContent = snapshot?.status === 'empty'
-            ? 'No open lots at this time.'
-            : 'Cost history unavailable.';
         draw();
     };
-    const resizeObserver = window.ResizeObserver ? new ResizeObserver(draw) : null;
+    const handleResize = () => {
+        cachedFontFamily = '';
+        cachedTextColor = '';
+        cachedTheme = null;
+        invalidateRectCache();
+        draw();
+    };
+    const resizeObserver = window.ResizeObserver ? new ResizeObserver(handleResize) : null;
     resizeObserver?.observe(canvas);
-    if (!resizeObserver) window.addEventListener('resize', draw);
+    if (!resizeObserver) window.addEventListener('resize', handleResize);
 
     return {
         render,
-        redraw: draw,
+        redraw: (providedChart) => {
+            cachedFontFamily = '';
+            cachedTextColor = '';
+            cachedTheme = null;
+            invalidateRectCache();
+            draw(providedChart);
+        },
         destroy() {
             render(null);
             destroyed = true;
             resizeObserver?.disconnect();
-            if (!resizeObserver) window.removeEventListener('resize', draw);
+            if (!resizeObserver) window.removeEventListener('resize', handleResize);
             canvas._investmentChipSnapshot = null;
             canvas._investmentChipGeometry = null;
         },

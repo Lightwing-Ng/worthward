@@ -1,4 +1,4 @@
-"""Tests for the LSTM Price Field strategy. Code version: v1.6.5."""
+"""Tests for the LSTM Price Field strategy. Code version: v1.6.6."""
 
 from __future__ import annotations
 
@@ -181,7 +181,9 @@ class LSTMPriceFieldStrategyTests(unittest.TestCase):
         strategy.training_progress = lambda done, total: observed.append((done, total))
         frame = _market_frame(80)
         result = strategy.compute_signals(frame, _cpu_params())
-        self.assertEqual(observed, [(origin, 80) for origin in range(80)])
+        total = len(frame)
+        self.assertEqual(observed[:-1], [(origin, total) for origin in range(total)])
+        self.assertEqual(observed[-1], (total, total))
         baseline = LSTMPriceFieldStrategy().compute_signals(frame, _cpu_params())
         pd.testing.assert_frame_equal(result.frame, baseline.frame)
 

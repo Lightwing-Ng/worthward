@@ -1,7 +1,7 @@
 """
 Tests for authoritative historical market-cap derivation.
 
-Code version: v0.11.5
+Code version: v0.11.7
 """
 
 from __future__ import annotations
@@ -16,6 +16,8 @@ from unittest.mock import patch
 
 import pandas as pd
 
+from app.core.markets.identity import PRICE_QUOTE_CURRENCY_ATTR
+from app.services.analysis.comparisons import build_series_payload
 from app.services.market import market_cap
 from app.services.market.market_cap import (
     build_market_cap_history,
@@ -227,6 +229,133 @@ class MarketCapTests(unittest.TestCase):
         self.assertEqual(market_cap.market_currency_for_ticker("VOLV-B.ST"), "SEK")
         self.assertEqual(market_cap.market_currency_for_ticker("GARAN.IS"), "TRY")
         self.assertEqual(market_cap.market_currency_for_ticker("CDR.WA"), "PLN")
+
+    def test_fx_alignment_preserves_subsecond_order_across_datetime_resolutions(self) -> None:
+        history = pd.DataFrame({
+            "Date": pd.Series(["2026-01-05 10:00:00.000000999"], dtype="datetime64[ns]"),
+            "MarketCap": [100.0],
+        })
+        rates = pd.DataFrame({
+            "Date": pd.Series(
+                ["2026-01-05 10:00:00", "2026-01-05 10:00:00.000001"],
+                dtype="datetime64[us]",
+            ),
+            "UsdPerUnit": [1.25, 1.30],
+        })
+        with patch.object(market_cap, "fetch_usd_exchange_rate_history", return_value=rates):
+            converted = market_cap._convert_market_cap_history_to_usd("GBP", history)
+
+        self.assertEqual(converted["MarketCap"].tolist(), [125.0])
+        self.assertEqual(converted["Date"].tolist(), history["Date"].tolist())
+        self.assertEqual(str(rates["Date"].dtype), "datetime64[us]")
+
+    def test_hsbc_listing_price_units_and_usd_market_caps_agree(self) -> None:
+        rows = [
+            ("HSBA.L", 1_000.0, "GBX", 1, 10.0, "yfinance_reported_shares"),
+            ("0005.HK", 100.0, "HKD", 1, 10.0, "yfinance_reported_shares"),
+            ("HSBC.US", 62.5, "USD", 5, 2.0, "yfinance_reported_shares"),
+            ("HSBC", 62.5, "USD", 5, 10.0, "sec_reported_shares"),
+        ]
+        day = pd.Timestamp("2026-01-05")
+        fx_by_currency = {"GBP": 1.25, "HKD": 0.125}
+        for ticker, close, quote_currency, ratio, shares, source in rows:
+            with self.subTest(ticker=ticker, source=source):
+                prices = pd.DataFrame({"Date": [day], "Close": [close]})
+                reported_shares = pd.DataFrame({"Date": [day], "Shares": [shares]})
+                reported_shares.attrs["reported_shares_source"] = source
+                if source == "sec_reported_shares":
+                    reported_shares.attrs["reported_shares_scope"] = "issuer_total"
+                quote = build_series_payload(ticker, prices)
+                with (
+                    patch.object(market_cap, "fetch_reported_shares", return_value=reported_shares),
+                    patch.object(market_cap, "_is_recent_market_cap_window", return_value=False),
+                    patch.object(
+                        market_cap, "fetch_usd_exchange_rate_history",
+                        side_effect=lambda currency, start, end: pd.DataFrame(
+                            {"Date": [day], "UsdPerUnit": [fx_by_currency[currency]]}
+                        ),
+                    ),
+                ):
+                    cap = build_market_cap_series_payload(ticker, prices)
+
+                self.assertEqual(quote.prices, [close])
+                self.assertEqual(quote.quote_currency, quote_currency)
+                self.assertEqual(quote.ordinary_shares_per_unit, ratio)
+                self.assertEqual(cap.market_cap_currency, "USD")
+                self.assertEqual(cap.market_caps, [125.0])
+        self.assertEqual(market_cap.yahoo_quote_symbol("5.HK"), "0005.HK")
+
+    def test_london_quote_uses_provider_currency_and_preserves_major_units(self) -> None:
+        day = pd.Timestamp("2026-01-05")
+        prices = pd.DataFrame({"Date": [day], "Close": [25.0]})
+        shares = pd.DataFrame({"Date": [day], "Shares": [4.0]})
+        with self.assertRaisesRegex(ValueError, "native price quote unit"):
+            build_market_cap_history("UNVERIFIED.L", prices)
+
+        # USD-traded London counters must not receive either a GBP FX rate or a
+        # pence factor. A provider using major GBP receives FX but no pence factor.
+        for currency, expected in (("USD", 100.0), ("GBP", 125.0), ("GBp", 1.25)):
+            with self.subTest(currency=currency):
+                prices.attrs[PRICE_QUOTE_CURRENCY_ATTR] = currency
+                with (
+                    patch.object(market_cap, "fetch_reported_shares", return_value=shares),
+                    patch.object(
+                        market_cap,
+                        "fetch_usd_exchange_rate_history",
+                        return_value=pd.DataFrame({"Date": [day], "UsdPerUnit": [1.25]}),
+                    ) as exchange_rates,
+                ):
+                    cap = build_market_cap_history("OTHER.L", prices)
+
+                self.assertEqual(cap["MarketCap"].tolist(), [expected])
+                if currency == "USD":
+                    exchange_rates.assert_not_called()
+                else:
+                    self.assertEqual(exchange_rates.call_args.args[0], "GBP")
+
+    def test_hsbc_market_cap_discards_unverified_legacy_share_basis(self) -> None:
+        day = pd.Timestamp("2026-01-05")
+        prices = pd.DataFrame({"Date": [day], "Close": [62.5]})
+        shares = pd.DataFrame({"Date": [day], "Shares": [10.0]})
+        shares.attrs["reported_shares_source"] = "merged_yfinance_and_sec_reported_shares"
+        with (
+            patch.object(market_cap, "fetch_reported_shares", return_value=shares),
+            patch.object(market_cap, "_is_recent_market_cap_window", return_value=True),
+            patch.object(market_cap, "fetch_sec_fund_net_assets", return_value=pd.DataFrame()),
+            patch.object(
+                market_cap, "fetch_longbridge_market_cap_snapshot",
+                return_value={"last_done": 62.5, "market_cap": 125.0, "implied_shares": 2.0},
+            ),
+        ):
+            cap = build_market_cap_history("HSBC", prices)
+
+        self.assertEqual(cap["MarketCap"].tolist(), [125.0])
+        self.assertEqual(cap.attrs["market_cap_source"], "longbridge_current")
+        self.assertIsNone(cap.attrs["market_cap_cross_check"])
+
+    def test_hsbc_shares_cache_merges_one_basis_without_converting_twice(self) -> None:
+        first_day, second_day = pd.to_datetime(["2026-01-05", "2026-02-26"])
+        yahoo = pd.DataFrame({"Date": [first_day], "Shares": [2.0]})
+        yahoo.attrs["reported_shares_source"] = "yfinance_reported_shares"
+        sec = pd.DataFrame({"Date": [second_day], "Shares": [9.5]})
+        sec.attrs["reported_shares_scope"] = "issuer_total"
+        with tempfile.TemporaryDirectory() as tempdir:
+            isolated_path = Path(tempdir) / "shares" / "HSBC.sqlite3"
+            with (
+                patch.object(market_cap, "shares_store_path_for", return_value=isolated_path),
+                patch.object(market_cap, "load_reported_shares", return_value=yahoo),
+                patch.object(market_cap.yf, "Ticker", return_value=_TickerWithoutShares()),
+                patch.object(market_cap, "fetch_yahoo_reported_shares_direct", return_value=pd.DataFrame()),
+                patch.object(market_cap, "fetch_sec_reported_shares", return_value=sec),
+            ):
+                merged = fetch_reported_shares("HSBC", first_day, second_day)
+            with patch.object(market_cap, "shares_store_path_for", return_value=isolated_path):
+                cached = fetch_reported_shares("HSBC", first_day, second_day)
+
+        self.assertEqual(merged["Shares"].tolist(), [2.0, 1.9])
+        self.assertEqual(cached["Shares"].tolist(), [2.0, 1.9])
+        self.assertEqual(cached.attrs["reported_shares_unit"], "ads_equivalent")
+        self.assertEqual(cached.attrs["reported_shares_source"], "merged_yfinance_and_sec_reported_shares")
 
     def test_reported_shares_cache_hit_restores_persisted_yfinance_provenance(self) -> None:
         with tempfile.TemporaryDirectory() as tempdir:

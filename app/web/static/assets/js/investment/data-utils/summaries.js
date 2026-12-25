@@ -1,12 +1,14 @@
 /**
  * Daily equity and ticker-summary composition utilities.
  *
- * Code version: v1.5.0
+ * Code version: v1.7.0
  * - Added: Capture posting-day positions before current snapshot overrides.
  * - Changed: Index account activity once for replay coverage and disposal dates.
- * - Fixed: Current marks, scoped FX, and cost basis agree across broker views.
- * - Added: Separate undated realized amounts from daily evidence.
- * - Added: Overview can request independently verified transaction-level realized amounts.
+ * - Fixed: All current views value snapshot shares at the same selected quote.
+ * - Added: Keep undated realized totals separate from verified daily activity.
+ * - Added: Overview can request verified transaction-level realized amounts.
+ * - Added: Daily replay coverage is verified independently of a broker performance total.
+ * - Added: Closed, confirmed Longbridge contracts audit every directional replay input.
  * - Changed: Realized reconciliation and current unrealized valuation have independent coverage.
  * - Added: Current broker/all-account snapshot scope is explicit.
  * - Fixed: Dated realized amounts use each account currency and current FX.
@@ -61,6 +63,8 @@ export function createInvestmentSummaryUtils(runtime) {
     const getNormalizedTransactionType = (...args) => runtime.getNormalizedTransactionType(...args);
     const getTickerQuoteCurrency = (...args) => runtime.getTickerQuoteCurrency(...args);
     const getTransactionAmount = (...args) => runtime.getTransactionAmount(...args);
+    const getTransactionBrokerRealizedPnl = (...args) => runtime.getTransactionBrokerRealizedPnl(...args);
+    const getTransactionEvidencedUnitPrice = (...args) => runtime.getTransactionEvidencedUnitPrice(...args);
     const getTransactionLotScope = (...args) => runtime.getTransactionLotScope(...args);
     const getTransactionLotScopeKey = (...args) => runtime.getTransactionLotScopeKey(...args);
     const getTransactionValuationQuantity = (...args) => runtime.getTransactionValuationQuantity(...args);
@@ -355,6 +359,61 @@ export function createInvestmentSummaryUtils(runtime) {
         return points;
     }
 
+    function auditLongbridgeContractReplayStep(
+        evidence, txn, normalizedType, quantity, amount, ledgerDate, scopeState,
+        previousShares, previousBasisStatus, realizedDelta,
+    ) {
+        if (!evidence.complete) return;
+        const source = txn?.source || {};
+        const netCash = getAuthoritativeSnapshotFiniteNumber(txn?.net_amount_raw);
+        const isTrade = ['buy', 'sell'].includes(normalizedType);
+        const validCommonEvidence = ledgerDate && ledgerDate === txn?.date
+            && netCash !== null && !scopeState.hasPartialTaxLotHistory
+            && previousBasisStatus === 'known' && scopeState.costBasisStatus === 'known'
+            && Number.isFinite(scopeState.totalCost) && Number.isFinite(realizedDelta);
+        if (!validCommonEvidence) {
+            evidence.complete = false;
+            return;
+        }
+        let expectedShares = previousShares;
+        if (isTrade) {
+            const unitPrice = getTransactionEvidencedUnitPrice(txn, quantity);
+            const signedCash = normalizedType === 'buy' ? -netCash : netCash;
+            if (
+                source.file_kind !== 'longbridge_fund_details_contract'
+                || source.fund_details_booking_date !== ledgerDate
+                || !Number.isInteger(Number(source.row_number)) || Number(source.row_number) <= 0
+                || !Number.isFinite(quantity) || quantity <= 1e-9 || signedCash <= 0
+                || !Number.isFinite(unitPrice) || unitPrice <= 0
+                || Math.abs(unitPrice - signedCash / quantity) > 1e-9
+            ) {
+                evidence.complete = false;
+                return;
+            }
+            // Every lot in this closed scope comes from evidenced contract cash.
+            // The existing directional matcher can therefore close either side
+            // without supplying an unknown opening position or acquisition cost.
+            expectedShares += normalizedType === 'buy' ? quantity : -quantity;
+            evidence.tradeCount += 1;
+        } else if (
+            source.file_kind === 'longbridge_cash_flow'
+            && ['dividend', 'foreign_tax_withholding', 'payment_in_lieu', 'adjustment', 'debit_interest']
+                .includes(normalizedType)
+            && (quantity === null || quantity === 0)
+            && Number.isFinite(amount) && Math.abs(netCash - amount) <= 1e-9
+        ) {
+            const expectedRealized = source.excluded_from_broker_pnl === true
+                || normalizedType === 'debit_interest' ? 0 : amount;
+            if (Math.abs(realizedDelta - expectedRealized) > 1e-9) evidence.complete = false;
+        } else {
+            // Transfers, opening balances, grants, and unsupported activity cannot
+            // supply the missing acquisition basis for this narrow proof.
+            evidence.complete = false;
+            return;
+        }
+        evidence.complete &&= Math.abs(expectedShares - scopeState.shares) <= 1e-9;
+    }
+
     function buildTickerSummaries(
         transactions,
         latestPrices,
@@ -371,6 +430,7 @@ export function createInvestmentSummaryUtils(runtime) {
     ) {
         const tickerMap = new Map();
         const lotScopeMap = new Map();
+        const longbridgeContractReplayEvidence = new Map();
         const orderedTransactions = sortInvestmentTaxLotTransactions(transactions);
         const tickerPriceIndex = buildTickerPriceIndex(tickerClosePrices);
         const renderedSplitFactorHints = buildRenderedSplitFactorHints(orderedTransactions, tickerPriceIndex);
@@ -479,6 +539,20 @@ export function createInvestmentSummaryUtils(runtime) {
                 const scopedState = createPositionState(ticker);
                 scopedState.lotScope = getTransactionLotScope(txn, ticker);
                 lotScopeMap.set(lotScopeKey, scopedState);
+                const scope = scopedState.lotScope;
+                const undatedCalibration = authoritativeBrokerPerformanceSnapshots.find((entry) => (
+                    entry.broker === scope.broker && entry.accountToken === scope.accountToken
+                    && !normalizeLedgerDate(entry.performanceSnapshotAsOf)
+                    && entry.performanceSnapshot?.[scope.ticker]?.calibrationSource
+                        === 'user_confirmed_broker_performance_calibration'
+                    && entry.performanceSnapshot?.[scope.ticker]?.currency === scope.currency
+                ));
+                if (['longbridge_hk', 'longbridge_sg'].includes(scope.broker)
+                    && scope.accountId && undatedCalibration) {
+                    longbridgeContractReplayEvidence.set(lotScopeKey, {
+                        complete: true, tradeCount: 0,
+                    });
+                }
             }
             const scopedState = lotScopeMap.get(lotScopeKey);
             const scopedVerification = verifiedTaxLotHistoryScopes.get([
@@ -488,6 +562,8 @@ export function createInvestmentSummaryUtils(runtime) {
                 scopedState.lotScope.currency,
             ].join('|')) ?? null;
             const scopedRealizedPnlBeforeTransaction = Number(scopedState.realizedPnl) || 0;
+            const scopedSharesBeforeTransaction = Number(scopedState.shares) || 0;
+            const scopedBasisBeforeTransaction = scopedState.costBasisStatus;
             if (syntheticCashEquivalentTicker) {
                 const valueAfter = Number(
                     txn?.normalized?.cash_equivalent_value_after
@@ -527,6 +603,30 @@ export function createInvestmentSummaryUtils(runtime) {
             const scopedRealizedPnlDelta = (
                 Number(scopedState.realizedPnl) || 0
             ) - scopedRealizedPnlBeforeTransaction;
+            const contractReplayEvidence = longbridgeContractReplayEvidence.get(lotScopeKey);
+            if (contractReplayEvidence) {
+                auditLongbridgeContractReplayStep(
+                    contractReplayEvidence, txn, normalizedType, quantity, amount,
+                    ledgerDate, scopedState, scopedSharesBeforeTransaction,
+                    scopedBasisBeforeTransaction, scopedRealizedPnlDelta,
+                );
+            }
+            const brokerRealizedPnl = getTransactionBrokerRealizedPnl(txn);
+            const hasTradeQuantity = Number.isFinite(quantity) && quantity > 1e-9;
+            const isRealization = (
+                (hasTradeQuantity && normalizedType === 'sell' && scopedSharesBeforeTransaction > 1e-9)
+                || (hasTradeQuantity && normalizedType === 'buy' && scopedSharesBeforeTransaction < -1e-9)
+                || (brokerRealizedPnl !== null && Math.abs(brokerRealizedPnl) > 1e-9)
+                || (syntheticCashEquivalentTicker && Math.abs(scopedRealizedPnlDelta) > 1e-9)
+            );
+            if (ledgerDate && isRealization) {
+                if (!scopedState.firstDisposalDate || ledgerDate < scopedState.firstDisposalDate) {
+                    scopedState.firstDisposalDate = ledgerDate;
+                }
+                if (!scopedState.lastDisposalDate || ledgerDate > scopedState.lastDisposalDate) {
+                    scopedState.lastDisposalDate = ledgerDate;
+                }
+            }
             if (ledgerDate && Math.abs(scopedRealizedPnlDelta) > 1e-9) {
                 scopedState.realizedPnlByDate[ledgerDate] = (
                     Number(scopedState.realizedPnlByDate[ledgerDate]) || 0
@@ -661,6 +761,22 @@ export function createInvestmentSummaryUtils(runtime) {
                 scopeState,
                 taxLotHistoryVerification,
             );
+            const contractReplayEvidence = longbridgeContractReplayEvidence.get(lotScopeKey);
+            const auditedClosedContractReplay = !performanceAsOf
+                && performanceEntry?.calibrationSource === 'user_confirmed_broker_performance_calibration'
+                && contractReplayEvidence?.complete && contractReplayEvidence.tradeCount > 0
+                && !scopeState.hasPartialTaxLotHistory
+                && Number.isFinite(scopeState.shares) && isFlatPosition(scopeState.shares);
+            const realizedReplayComplete = auditedClosedContractReplay || scopeState.realizedPnlStatus === 'complete'
+                && (scopeState.sellCount <= scopeState.brokerRealizedSellCount
+                    || !scopeState.hasPartialTaxLotHistory
+                    || verifiedTaxLotHistory);
+            // Quantity closure and complete activity can bound a confirmed
+            // closed-position report even when its historical basis is unknown.
+            const closedPositionActivityComplete = isFlatPosition(scopeState.shares)
+                && (!scopeState.hasPartialTaxLotHistory || verifiedTaxLotHistory)
+                && (realizedReplayComplete || verifiedTaxLotHistory
+                    || performanceEntry?.calibrationSource === 'user_confirmed_broker_performance_calibration');
             const nonPerformanceRealizedPnlLocal = Number(scopeState.nonPerformanceRealizedPnl) || 0;
             let status = 'complete';
             let source = scopeState.brokerRealizedSellCount > 0
@@ -714,6 +830,8 @@ export function createInvestmentSummaryUtils(runtime) {
                 status,
                 source,
                 sourceCurrency,
+                realizedReplayComplete,
+                closedPositionActivityComplete,
                 transactions: scopedActivity,
             });
             if (reconciliation.coverageStatus !== 'complete') {
@@ -730,23 +848,21 @@ export function createInvestmentSummaryUtils(runtime) {
                     baseCurrency,
                     scope,
                 );
+            const realizedPnlBaseRate = convertAmountToBaseCurrencyAtLatestRate(
+                1, sourceCurrency, fxTimeline, baseCurrency, scope,
+            );
             if (realizedPnl !== null && !Number.isFinite(realizedPnl)) {
                 status = 'unavailable';
                 source = 'missing_fx_rate';
             }
-            const realizedReplayComplete = scopeState.realizedPnlStatus === 'complete'
-                && (scopeState.sellCount <= scopeState.brokerRealizedSellCount
-                    || !scopeState.hasPartialTaxLotHistory
-                    || verifiedTaxLotHistory);
-            const realizedPnlBaseRate = includeRealizedPnlTransactions
-                ? convertAmountToBaseCurrencyAtLatestRate(1, sourceCurrency, fxTimeline, baseCurrency, scope)
-                : null;
             const accountResult = {
                 ...scope,
                 realizedPnl: Number.isFinite(realizedPnl) ? Number(realizedPnl.toFixed(12)) : null,
                 realizedPnlLocal: realizedPnlLocal === null
                     ? null
                     : Number(realizedPnlLocal.toFixed(12)),
+                realizedPnlBaseRate: Number.isFinite(realizedPnlBaseRate) && realizedPnlBaseRate > 0
+                    ? realizedPnlBaseRate : null,
                 reconstructedPositionShares: supplementalRealizedPnl?.status === 'complete'
                     ? Number(supplementalRealizedPnl.endingShares)
                     : null,
@@ -762,10 +878,6 @@ export function createInvestmentSummaryUtils(runtime) {
                 realizedPnlByDateLocal: status === 'complete'
                     ? {...reconciliation.realizedPnlByDateLocal}
                     : {},
-                ...(includeRealizedPnlTransactions ? {
-                    realizedPnlBaseRate: Number.isFinite(realizedPnlBaseRate) && realizedPnlBaseRate > 0
-                        ? realizedPnlBaseRate : null,
-                } : {}),
                 ...(includeRealizedPnlTransactions && status === 'complete' && realizedReplayComplete
                     && scope.currency === sourceCurrency && scopeState.realizedPnlTransactionsByDate
                     ? {realizedPnlTransactionsByDate: scopeState.realizedPnlTransactionsByDate}

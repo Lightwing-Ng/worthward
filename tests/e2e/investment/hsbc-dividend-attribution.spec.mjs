@@ -1,5 +1,5 @@
 /* HSBC dividend attribution through the transaction Description dropdown.
- * Code version: v1.0.1
+ * Code version: v1.0.2
  */
 
 import {expect, test} from '@playwright/test';
@@ -72,9 +72,10 @@ async function openDividendHistory(page, {width = 1280, ticker = '', rejectSave 
 for (const width of [1280, 390]) {
     test(`matches an unresolved dividend from Description and reads back the saved ticker at width ${width}`, async ({page}) => {
         const {row, select, writes} = await openDividendHistory(page, {width});
+        const description = row.locator('td').nth(4).locator('.investment-transfer-link-current');
         await expect(select).toHaveValue('');
         await expect(select).toHaveAttribute('aria-label', 'Match this HSBC dividend to a ticker');
-        await expect(row.locator('td').nth(4)).toContainText('CORP EVT PAYMENT SEC');
+        await expect(description).toHaveText('CORP EVT PAYMENT SEC');
         expect(writes).toHaveLength(0);
 
         const trigger = row.locator('[data-shared-select-trigger]');
@@ -103,9 +104,14 @@ for (const width of [1280, 390]) {
             csrf: 'dividend-browser-session',
         });
         await expect(row).toHaveAttribute('data-investment-history-ticker', 'QQQI');
-        await expect(row.locator('td').nth(4)).toContainText('QQQI · CORP EVT PAYMENT SEC');
+        await expect(description).toBeVisible();
+        await expect(description).toHaveText('CORP EVT PAYMENT SEC');
         await expect(select).toHaveValue('QQQI');
         await expect(trigger).toBeFocused();
+        await expect(trigger.locator('[data-shared-select-trigger-label]')).toHaveText('QQQI');
+        const descriptionBounds = await description.boundingBox();
+        const triggerBounds = await trigger.boundingBox();
+        expect(triggerBounds.y).toBeGreaterThanOrEqual(descriptionBounds.y + descriptionBounds.height);
         await expect(trigger).toHaveCSS('border-radius', '999px');
         await expect(trigger).toHaveCSS('corner-shape', /^(squircle|superellipse\(2\))$/);
         await expect(row.locator('td').nth(6)).toHaveText('12.34');
@@ -116,16 +122,22 @@ for (const width of [1280, 390]) {
 
 test('a confirmed dividend can be corrected and returned to unresolved', async ({page}) => {
     const {row, select, writes} = await openDividendHistory(page, {ticker: 'QQQI'});
+    const description = row.locator('td').nth(4).locator('.investment-transfer-link-current');
+    const triggerLabel = row.locator('[data-shared-select-trigger-label]');
     await expect(select).toHaveValue('QQQI');
+    await expect(description).toHaveText('CORP EVT PAYMENT SEC');
+    await expect(triggerLabel).toHaveText('QQQI');
 
     await select.selectOption('EUV', {force: true});
     await expect(row).toHaveAttribute('data-investment-history-ticker', 'EUV');
     await expect(select).toHaveValue('EUV');
+    await expect(description).toHaveText('CORP EVT PAYMENT SEC');
+    await expect(triggerLabel).toHaveText('EUV');
 
     await select.selectOption('', {force: true});
     await expect(row).toHaveAttribute('data-investment-history-ticker', '');
     await expect(select).toHaveValue('');
-    await expect(row.locator('td').nth(4)).toContainText('CORP EVT PAYMENT SEC');
+    await expect(description).toHaveText('CORP EVT PAYMENT SEC');
     expect(writes.map(({body}) => body)).toEqual([
         {record_key: RECORD_KEY, ticker: 'EUV'},
         {record_key: RECORD_KEY, ticker: ''},

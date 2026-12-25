@@ -1,6 +1,6 @@
 """Regression coverage for exclusive Playwright runtime ownership."""
 
-# Code version: v1.3.0
+# Code version: v1.3.1
 
 from __future__ import annotations
 
@@ -34,6 +34,7 @@ def _copy_e2e_launchers(tmp_path: Path, directory_name: str) -> Path:
     scripts_root = sandbox_root / "scripts"
     scripts_root.mkdir(parents=True)
     for relative_path in (
+        "scripts/e2e_fixture_app.py",
         "scripts/e2e_lock.py",
         "scripts/resolve_python.sh",
         "scripts/run_e2e_app.sh",
@@ -167,6 +168,13 @@ def test_app_launcher_isolates_training_state_and_cleans_only_its_runtime(
     for command in (["git", "init", "-q"], ["git", "add", "market_store/logos/TEST.svg"]):
         subprocess.run(command, cwd=sandbox_root, check=True, capture_output=True, timeout=10)
 
+    runtime = sandbox_root / "app/web/runtime.py"
+    runtime.parent.mkdir(parents=True)
+    runtime.write_text(
+        'def run_network_self_check(**_settings):\n'
+        '    raise AssertionError("The E2E app must not call external connectivity checks.")\n',
+        encoding="utf-8",
+    )
     probe = '''import json, os
 from pathlib import Path
 names = ("WORTHWARD_MARKET_STORE_DIR", "WORTHWARD_SETTINGS_STORE_DIR", "WORTHWARD_COMPUTE_ROOT")
@@ -177,6 +185,9 @@ state["port"] = os.environ.get("WORTHWARD_PORT")
 state["host"] = os.environ.get("WORTHWARD_HOST")
 state["cli_access"] = os.environ.get("WORTHWARD_LONGBRIDGE_CLI_ACCESS")
 state["debug"] = os.environ.get("WORTHWARD_DEBUG")
+if state["program"] == "main.py":
+    from app.web.runtime import run_network_self_check
+    state["network_rows"] = run_network_self_check(smtp_settings=None, broker_settings=None)["rows"]
 with Path(os.environ["E2E_TEST_OBSERVED"]).open("a") as stream:
     stream.write(json.dumps(state) + "\\n")
 root = Path(os.environ["WORTHWARD_COMPUTE_ROOT"])
@@ -212,6 +223,11 @@ root.mkdir(parents=True, exist_ok=True)
     assert completed.returncode == 0, completed.stdout + completed.stderr
     records = [json.loads(line) for line in observed.read_text(encoding="utf-8").splitlines()]
     assert [record["program"] for record in records] == ["seed_e2e_market_store.py", "main.py"]
+    network_rows = records[1]["network_rows"]
+    assert [row["key"] for row in network_rows] == [
+        "market", "sec", "longbridge", "logo", "google-hk", "smtp",
+    ]
+    assert all(row["state"] == "disabled" and not row["is_available"] for row in network_rows)
     for record in records:
         assert record["WORTHWARD_COMPUTE_ROOT"] == str(runtime_root / "compute-jobs")
         assert record["WORTHWARD_MARKET_STORE_DIR"] == str(runtime_root / "market_store")

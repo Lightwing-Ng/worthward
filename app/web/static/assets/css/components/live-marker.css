@@ -1,4 +1,4 @@
-/* Code version: v1.1.0 */
+/* Code version: v1.1.1 */
 
 .live-marker {
 	display: inline-block;
@@ -26,6 +26,7 @@
 	opacity: var(--live-marker-start-opacity);
 	pointer-events: none;
 	transform: translate(-50%, -50%) scale(var(--live-marker-start-scale));
+	will-change: transform, opacity;
 	animation: live-marker-breath var(--live-marker-duration) linear infinite;
 }
 

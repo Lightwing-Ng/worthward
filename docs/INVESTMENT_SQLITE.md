@@ -1,6 +1,6 @@
 # Investment SQLite ledger
 
-Documentation version: `v1.4.0`
+Documentation version: `v1.4.2`
 
 This document owns the investment ledger's SQLite persistence contract and
 explicit migration workflow. It changes storage without changing broker import,
@@ -90,12 +90,16 @@ commit boundary.
 
 ## Derived cache dependencies
 
-The derived transaction cache uses schema `investment-transactions-v19` at
+The derived transaction cache uses schema `investment-transactions-v22` at
 `settings_store/investment_cache/transactions_payload.sqlite3`. A cache entry
 binds the canonical ledger fingerprint, relevant local market-store
 fingerprints, and the optional
 `settings_store/private_investment_evidence.sqlite3` fingerprint. Each file
 fingerprint includes its path, existence, byte size, and `mtime_ns`.
+
+Version 22 rebuilds older projections so Schwab margin interest contributes
+its posted, signed cash amount to realized P&L. Reading the canonical ledger
+normalizes the legacy transaction label in memory.
 
 The private evidence store is an input to broker performance calibrations and
 verified tax-lot annotations. Its creation, revision, removal, or path change

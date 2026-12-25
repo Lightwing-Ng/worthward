@@ -1,7 +1,7 @@
 """
 SMTP settings persistence and Yahoo Mail SMTP checks.
 
-Code version: v0.5.1
+Code version: v0.5.2
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ import smtplib
 import socket
 import ssl
 
-from app.core.config import BASE_DIR
+from app.core.config import SETTINGS_STORE_DIR as SETTINGS_STORE_DIR
 from app.core.preferences.store import (
     LEGACY_SECTION_PATHS,
     ensure_settings_store_dir,
@@ -19,7 +19,6 @@ from app.core.preferences.store import (
     save_settings_section,
 )
 
-SETTINGS_STORE_DIR = BASE_DIR / "settings_store"
 SMTP_SETTINGS_PATH = LEGACY_SECTION_PATHS["smtp"]
 YAHOO_SMTP_HOST = "smtp.mail.yahoo.com"
 YAHOO_SMTP_PORT = 587

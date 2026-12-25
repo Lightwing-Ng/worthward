@@ -1,4 +1,4 @@
-/* Code version: v1.0.3
+/* Code version: v1.0.4
  * Runtime availability retains independently verified P&L components.
  */
 import assert from 'node:assert/strict';
@@ -171,12 +171,22 @@ test('an unresolved security transfer blocks both components and their reconcili
     assert.equal(original.unrealizedPnl, 20);
 });
 
-test('flat positions have no unrealized daily badge even with unavailable historical realized P&L', () => {
+test('flat positions retain realized P&L for the current session and have no unrealized exposure', () => {
     const runtime = makeRuntime();
+    const date = '2026-07-22';
+    runtime.normalizeInvestmentTicker = String;
+    runtime.getInvestmentRealtimeQuoteForTicker = () => ({session_date: date});
+    const closed = {
+        ticker: 'TEST', hasOpenPosition: false, realizedPnlUnavailable: false, realizedPnl: 12,
+        unrealizedPnlUnavailable: false, unrealizedPnl: null,
+        realizedPnlReconciliation: {realizedPnlByDate: {'2026-07-21': 15, [date]: -3}},
+    };
+    assert.deepEqual(runtime.resolveInvestmentHoldingDailyPnl(closed), {realized: -3, unrealized: 0});
+    runtime.getInvestmentRealtimeQuoteForTicker = () => ({session_date: '2026-07-23'});
+    assert.deepEqual(runtime.resolveInvestmentHoldingDailyPnl(closed), {realized: 0, unrealized: 0});
     assert.deepEqual(runtime.resolveInvestmentHoldingDailyPnl({
-        ticker: 'TEST', hasOpenPosition: false, realizedPnlUnavailable: true,
-        realizedPnl: null, unrealizedPnlUnavailable: false, unrealizedPnl: null,
-    }), {realized: 0, unrealized: 0});
+        ...closed, realizedPnlUnavailable: true, realizedPnl: null,
+    }), {realized: null, unrealized: 0});
 });
 
 test('unavailable stock metric markup never declares a numeric value', () => {

@@ -5,7 +5,7 @@ The guaranteed path is a small NumPy LSTM. Torch MPS/CUDA, MLX, and Core ML /
 Neural Engine are optional and are selected only after a real probe succeeds.
 Missing optional packages never fail module import.
 
-Code version: v1.5.1
+Code version: v1.5.2
 """
 
 from __future__ import annotations
@@ -847,6 +847,8 @@ def walk_forward_lstm_predictions(
     backend.origins_failed_closed = failed
     if minimum > 0 and backend.training_compute_seconds < minimum:
         raise RuntimeError("The minimum optimizer-work budget was not completed.")
+    if progress is not None and row_count > 0:
+        progress(row_count, row_count)
     return means, scales
 
 

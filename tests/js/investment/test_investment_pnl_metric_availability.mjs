@@ -1,4 +1,4 @@
-/* Code version: v1.0.0
+/* Code version: v1.0.1
  * Funding totals retain independent realized and unrealized coverage.
  */
 import assert from 'node:assert/strict';
@@ -49,6 +49,39 @@ const benefits = () => ({
     creditCardRewardIncome: 0,
 });
 
+test('posted Schwab margin charges and reversals retain signed realized and funding totals', () => {
+    const runtime = makeRuntime([]);
+    const charge = {
+        broker: 'schwab', type: 'margin_interest', currency: 'USD', date: '2026-02-02',
+        source: {action_raw: 'Margin Interest'}, normalized: {net_amount: '-3.50'},
+    };
+    const reversal = {
+        ...charge, type: 'debit_interest', date: '2026-02-03', normalized: {net_amount: '1.25'},
+    };
+    const rows = [charge, reversal];
+    assert.equal(runtime.getNormalizedTransactionType(charge), 'debit_interest');
+    assert.equal(runtime.getNormalizedTransactionType({...charge, broker: 'ibkr'}), 'margin_interest');
+    assert.equal(runtime.getInvestmentHistoricalRealizedPnl([charge], []), -3.5);
+    assert.equal(runtime.getInvestmentHistoricalRealizedPnl(rows, []), -2.25);
+    const realized = runtime.getRealizedPnlAttribution(rows, [], benefits());
+    assert.equal(realized.totalRealizedPnl, -2.25);
+    assert.deepEqual(realized.realizedPnlDetails.map(({label, value}) => [label, value]), [
+        ['Interest charged', '-2.25'],
+    ]);
+    const funding = runtime.getUsdFundingMetrics(rows);
+    assert.equal(funding.interestCharged, 2.25);
+    assert.equal(funding.interestChargedRows.length, 2);
+    assert.equal(funding.totalDeposits, 0);
+    assert.equal(funding.totalCommission, 0);
+    const definition = runtime.FUNDING_METRIC_DEFINITIONS.find(({key}) => key === 'interest-charged');
+    assert.equal(definition.formatValue({interestCharged: 0}), '0.00');
+    assert.equal(definition.formatValue(funding), '-2.25');
+    const refundOnly = runtime.getUsdFundingMetrics([reversal]);
+    assert.equal(definition.formatValue(refundOnly), '1.25');
+    assert.equal(definition.valueClass(refundOnly), 'investment-holdings-value-positive');
+    assert.equal(charge.type, 'margin_interest');
+});
+
 test('a closed account realized gap does not hide known open unrealized P&L or create a partial realized total', () => {
     const knownAccounts = [{broker: 'anonymous', realizedPnl: 15, realizedPnlLocal: 15}];
     const rows = [summary({realizedPnlAccounts: knownAccounts}), summary({
@@ -87,6 +120,25 @@ test('an unknown current basis does not hide complete realized P&L', () => {
     assert.equal(metrics.cumulativePnl, null);
     assert.ok(metrics.realizedPnlDetails.some(({label}) => label === 'Broker-reported reconciliation'));
     assert.deepEqual(metrics.unrealizedPnlDetails, []);
+});
+
+test('reported Forex follows the historical cutoff and has independent conversion coverage', () => {
+    const runtime = makeRuntime([summary()]);
+    const report = {
+        broker: 'ibkr', account: 'FX-ONLY', performance_snapshot_authoritative: true,
+        performance_snapshot_source: 'ibkr_csv_realized_summary',
+        performance_snapshot_as_of: '2026-03-10',
+        performance_snapshot: {CAD: {asset_category: 'Forex', realized_total: '-4', currency: 'USD'}},
+    };
+    window.WORTHWARD_INVESTMENT_DATA.broker_summaries = {ibkr: report};
+    assert.equal(runtime.getInvestmentHistoricalRealizedPnl([], [], {asOfDate: '2026-03-09'}), 0);
+    assert.equal(runtime.getInvestmentHistoricalRealizedPnl([], [], {asOfDate: '2026-03-10'}), -4);
+    assert.equal(runtime.getInvestmentHistoricalRealizedPnl([], [], {asOfDate: '2026-03-10', brokerCode: 'schwab'}), 0);
+    report.performance_snapshot.CAD.currency = 'EUR';
+    const metrics = runtime.getHoldingsSummaryMetrics([], {}, 120, benefits());
+    assert.equal(metrics.totalRealizedPnl, null);
+    assert.equal(metrics.cumulativePnl, null);
+    assert.equal(metrics.totalUnrealizedPnl, 20);
 });
 
 test('missing reward FX blocks realized and cumulative totals without blocking current unrealized P&L', () => {

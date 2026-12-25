@@ -1,4 +1,4 @@
-/* Code version: v1.1.3 */
+/* Code version: v1.1.4 */
 import {
     expect,
     test,
@@ -516,19 +516,25 @@ test('keeps investment pagination visible at the lower resize limit', async ({pa
         });
         scroll.scrollTop = scroll.scrollHeight;
         const table = scroll.querySelector('.investment-history-table');
+        const header = scroll.closest('.investment-history-table-shell').querySelector('[data-table-header]');
         const scrollRect = scroll.getBoundingClientRect();
+        const tableRect = table.getBoundingClientRect();
         const lastRowRect = rows.at(-1).getBoundingClientRect();
         const finalPaginationRect = pagination.getBoundingClientRect();
         const tailSpacerHeight = Number.parseFloat(getComputedStyle(scroll, '::after').height) || 0;
         return {
             rowBehindGlass,
-            tableTailClearance: scroll.scrollHeight - table.offsetHeight,
+            // The scrollport includes the fixed header's inset before its first row.
+            bodyOrigin: tableRect.top + scroll.scrollTop,
+            headerBottom: header.getBoundingClientRect().bottom,
+            tableTailClearance: scrollRect.bottom - tableRect.bottom,
             tailSpacerHeight,
             gapAbovePagination: finalPaginationRect.top - lastRowRect.bottom,
             gapBelowPagination: scrollRect.bottom - finalPaginationRect.bottom,
         };
     });
     expect(glassScrollContract.rowBehindGlass).toBe(true);
+    expect(Math.abs(glassScrollContract.bodyOrigin - glassScrollContract.headerBottom)).toBeLessThanOrEqual(1);
     expect(glassScrollContract.tailSpacerHeight).toBeGreaterThan(0);
     expect(Math.abs(
         glassScrollContract.tableTailClearance - glassScrollContract.tailSpacerHeight,

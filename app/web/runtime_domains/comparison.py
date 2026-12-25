@@ -1,10 +1,11 @@
 """Build the comparison web-runtime context.
 
-Code version: v0.7.0
+Code version: v0.8.0
 """
 
 from __future__ import annotations
 
+from app.core.markets.identity import PRICE_QUOTE_CURRENCY_ATTR, resolve_quote_unit
 from app.core.markets.sessions import (
     market_session_last_bar_minute,
     market_session_segments,
@@ -1305,8 +1306,13 @@ def build_comparison_context(context: dict[str, object]) -> dict[str, object]:
             .tolist()
         )
         # Keep the ticker on the shared axis even before that market has live bars.
+        quote_unit = resolve_quote_unit(
+            ticker, provider_currency=reference_dataset.attrs.get(PRICE_QUOTE_CURRENCY_ATTR),
+        )
         return SeriesPayload(
             ticker=ticker.upper(),
+            quote_currency=quote_unit.currency,
+            ordinary_shares_per_unit=quote_unit.ordinary_shares_per_unit,
             dates=display_dates,
             raw_dates=reference_dates,
             normalized_returns=[None for _ in reference_dates],

@@ -1,4 +1,4 @@
-/* Personal Stock-details cost lots share the price-chart scale. Code version: v1.6.3 */
+/* Personal Stock-details cost lots share the price-chart scale. Code version: v1.6.5 */
 
 import {expect, test} from '@playwright/test';
 import {mockInvestmentReadApis, setSidebarExpanded} from '../critical_flows/support.mjs';
@@ -107,17 +107,20 @@ async function waitForStablePriceChart(page) {
     const canvas = page.locator(priceCanvasSelector);
     await expect.poll(() => canvas.evaluate(async (element) => {
         const chart = window.Chart?.getChart(element);
-        const isIdle = () => Boolean(chart)
+        const isRendered = () => Boolean(chart?.chartArea)
             && chart === window.Chart?.getChart(element)
-            && !element._layoutSyncTimer && !element._layoutSyncRaf && !element._hoverSyncRaf;
-        if (!isIdle()) return false;
+            && Math.abs(chart.width - element.clientWidth) <= 1
+            && Math.abs(chart.height - element.clientHeight) <= 1;
+        if (!isRendered()) return false;
         const readBounds = () => {
             const {left, top, width, height} = element.getBoundingClientRect();
-            return [left, top, width, height, chart.width, chart.height];
+            const plot = chart.chartArea;
+            return [left, top, width, height, chart.width, chart.height,
+                plot.left, plot.right, plot.top, plot.bottom, chart.scales.y.min, chart.scales.y.max];
         };
         const bounds = readBounds();
         await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-        return isIdle() && readBounds().every((value, index) => value === bounds[index]);
+        return isRendered() && readBounds().every((value, index) => value === bounds[index]);
     })).toBe(true);
 }
 
@@ -778,6 +781,64 @@ test('keeps an unpriced incoming transfer unavailable instead of showing a zero-
     expect(writes).toEqual([]);
 });
 
+test('keeps portfolio hover snapping on rendered points after the ticker axis widens', async ({page}) => {
+    await installStockDetailsClock(page, '2026-07-25T12:00:00Z');
+    await mockInvestmentReadApis(page, {
+        startingCash: 1_010,
+        transactions: [
+            {ledger_no: 1, broker: 'ibkr', date: '2026-07-22', type: 'buy', ticker: 'DRAM', currency: 'USD', quantity: 0.001, price: 1_000_000, amount: -1_000},
+            {ledger_no: 2, broker: 'ibkr', date: '2026-07-22', type: 'buy', ticker: 'AAPL', currency: 'USD', quantity: 10, price: 1, amount: -10},
+        ],
+        priceHistoryByTicker: {
+            DRAM: [{date: '2026-07-22', close: 900_000}, {date: '2026-07-23', close: 1_000_000}, {date: '2026-07-24', close: 1_100_000}],
+            AAPL: [{date: '2026-07-22', close: 1}, {date: '2026-07-23', close: 1.1}, {date: '2026-07-24', close: 1.2}],
+        },
+        realtimeQuotes: [],
+        intradayRows: () => [],
+    });
+    await page.emulateMedia({reducedMotion: 'reduce'});
+    await page.setViewportSize({width: 1_280, height: 1_000});
+    await page.goto('/trade/investment?view=holdings&ticker=AAPL&summary=expanded&summary-range=ytd&range=ytd');
+    const canvas = page.locator('#investment_equity_chart canvas');
+    await expect(canvas).toBeVisible();
+    await waitForStablePriceChart(page);
+    const before = await canvas.evaluate(async (element) => {
+        const chart = window.Chart.getChart(element);
+        const points = chart.getDatasetMeta(0).data;
+        const rect = element.getBoundingClientRect();
+        chart._hoverCacheRegression = true;
+        element.dispatchEvent(new MouseEvent('mousemove', {
+            clientX: rect.left + points[0].x * rect.width / chart.width,
+            clientY: rect.top + chart.chartArea.top + 10,
+        }));
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        return {boundary: (points[0].x + points[1].x) / 2, width: chart.width, height: chart.height};
+    });
+    await page.locator('#investment_holdings_panel .investment-holdings-table-scroll tr[data-investment-holdings-ticker="DRAM"] td').first().click();
+    await expect.poll(() => canvas.evaluate((element) => {
+        const points = window.Chart.getChart(element).getDatasetMeta(0).data;
+        return (points[0].x + points[1].x) / 2;
+    })).toBeGreaterThan(before.boundary + 1);
+    const expectedIndex = await canvas.evaluate((element, previous) => {
+        const chart = window.Chart.getChart(element);
+        if (!chart._hoverCacheRegression || chart.width !== previous.width || chart.height !== previous.height) {
+            throw new Error('The regression must change plot geometry without replacing or resizing the chart.');
+        }
+        const points = chart.getDatasetMeta(0).data;
+        const boundary = (points[0].x + points[1].x) / 2;
+        const pointerX = (boundary + previous.boundary) / 2;
+        const rect = element.getBoundingClientRect();
+        element.dispatchEvent(new MouseEvent('mousemove', {
+            clientX: rect.left + pointerX * rect.width / chart.width,
+            clientY: rect.top + chart.chartArea.top + 10,
+        }));
+        return Math.abs(points[0].x - pointerX) < Math.abs(points[1].x - pointerX) ? 0 : 1;
+    }, before);
+    await expect.poll(() => canvas.evaluate((element) => (
+        window.Chart.getChart(element).getActiveElements()[0]?.index
+    ))).toBe(expectedIndex);
+});
+
 test('recolors the latest personal lots with live quotes while historical hover keeps its own close', async ({page}) => {
     await installStockDetailsClock(page, '2026-07-27T12:00:00Z', true);
     let livePrice = 15;
@@ -867,6 +928,7 @@ test('expands a Holdings row, scopes history and export, and restores the portfo
     const stockHistory = page.locator('#investment_stock_details');
     await expect(dram).toBeVisible();
     await expect(page.locator('#investment_view_segmented label')).toHaveText(['Holdings', 'Metrics']);
+    await expect(page.locator('#investment_view_segmented label').filter({hasText: 'Overview'})).toHaveCount(0);
     await expect(page.locator('#investment_history tr[data-investment-history-row="4"]')).toBeVisible();
     await dram.locator('td').first().click();
     await expect(expanded.locator(priceCanvasSelector)).toBeVisible();

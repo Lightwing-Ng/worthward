@@ -1,4 +1,4 @@
-/* Code version: v1.4.2 */
+/* Code version: v1.4.4 */
 import {expect, test} from '@playwright/test';
 
 for (const width of [1138, 800, 390]) {
@@ -61,14 +61,16 @@ for (const width of [1138, 800, 390]) {
             const motion = await toggle.evaluate(e => {
                 const slider = e.parentElement.querySelector('.ios-switch-slider');
                 const c = getComputedStyle(slider, '::after');
+                // Serialize both easing values through Chromium's CSS engine.
                 const probe = document.createElement('span');
                 probe.style.transitionTimingFunction = 'var(--motion-bouncy)';
-                slider.append(probe);
+                document.body.append(probe);
                 const shared = getComputedStyle(probe).transitionTimingFunction;
                 probe.remove();
                 return {duration: c.transitionDuration, easing: c.transitionTimingFunction, shared};
             });
             expect(motion.duration).toContain('0.56s');
+            expect(motion.shared).toMatch(/^linear\(/);
             expect(motion.easing).toContain(motion.shared);
         }
         for (const theme of ['light', 'dark']) {

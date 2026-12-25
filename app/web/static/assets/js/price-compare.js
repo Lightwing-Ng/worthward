@@ -1,4 +1,4 @@
-/* Code version: v0.35.0 */
+/* Code version: v0.36.0 */
 (() => {
 	const bootstrap = window.WORTHWARD_BOOTSTRAP = window.WORTHWARD_BOOTSTRAP || {};
 	const state = window.WORTHWARD_APP;
@@ -1384,7 +1384,7 @@
 			chipSeriesByTicker.has(ticker) || locallyCoveredTickers.has(ticker)
 		));
 		let shouldLoadFallbackChips = chipsEnabled && !hasCompleteChipPayload;
-		const currencies = series.map((item) => currencyForTicker(item.ticker));
+		const currencies = series.map((item) => currencyForTicker(item.ticker, item.quote_currency));
 		const showCurrency = new Set(currencies).size > 1;
 		const sharedRawDates = Array.isArray(series[0]?.raw_dates) ? series[0].raw_dates : [];
 		const hasUsSessionExtendedHours = sharedRawDates.some((value) => {
@@ -1409,7 +1409,10 @@
 			: [];
 		const theme = readTheme();
 		const dateAxisCanvasFont = `400 12px ${getComputedStyle(document.body).fontFamily}`;
-		const sessionTickIndexes = marketSessionEvents.map(({index}) => index);
+		const usSessionOverlay = priceCompareRuntime.createPriceUsSessionOverlay(
+			sharedRawDates, requestedPeriod === "1d" ? state.chart?.usSessionWindows : [], theme,
+		);
+		const sessionTickIndexes = [...new Set(marketSessionEvents.map(({index}) => index).concat(usSessionOverlay.boundaryIndexes))];
 		hideSharedHover();
 		destroyPriceCharts();
 		let sharedYAxisWidth = Y_AXIS_MIN_WIDTH;
@@ -2075,7 +2078,7 @@
 						},
 					},
 				},
-				plugins: [chipDistributionLayoutPlugin, chipDistributionPlugin, dynamicScaleWidthPlugin, oneDaySessionDividerPlugin, multiDaySessionDividerPlugin, multiMarketSessionEventPlugin, dateXAxisLabelPlugin, firstDayReferencePricePlugin, oneDayPriceCandlestickPlugin, closingLogoPlugin, sharedHoverGuidePlugin],
+				plugins: [chipDistributionLayoutPlugin, usSessionOverlay, chipDistributionPlugin, dynamicScaleWidthPlugin, oneDaySessionDividerPlugin, multiDaySessionDividerPlugin, multiMarketSessionEventPlugin, dateXAxisLabelPlugin, firstDayReferencePricePlugin, oneDayPriceCandlestickPlugin, closingLogoPlugin, sharedHoverGuidePlugin],
 			});
 			chart.$costDistributionContext = chipSnapshotContext;
 			chart.$costDistribution = chipsEnabled && fullChipState
@@ -2173,6 +2176,7 @@
 			const hadMarketMarker = [...priceCharts.values()].some((chart) => chart.$priceMarketSessionMarker);
 			if (!sameDate) priceQuotes.clear();
 			state.chart.series = nextSeries;
+			if (Array.isArray(payload.usSessionWindows)) state.chart.usSessionWindows = payload.usSessionWindows;
 			if (payload.liveDate) state.chart.tradingDate = payload.liveDate;
 			updatePriceCompareHeadingDate(payload.liveDate);
 			renderPriceSubplots();
@@ -2185,11 +2189,11 @@
 		}
 	};
 
-	const refreshPriceWorkspace = async () => {
+	const refreshPriceWorkspace = async (foreground = false) => {
 		if (document.hidden || !isPriceComparison()) return;
-		const session = await marketSession.refresh();
+		const session = await marketSession.refresh(foreground);
 		if (document.hidden || !isPriceComparison()) return;
-		void priceQuotes.refresh(session);
+		void priceQuotes.refresh(session, foreground);
 		const usActive = session?.is_realtime_allowed && (session.session !== "overnight" || readPriceComparisonSelection().includeOvernight);
 		if (usActive || state.chart?.series?.some((item) => marketForTicker(item.ticker) !== "US")) {
 			void refreshLivePrices();
@@ -2239,7 +2243,7 @@
 		marketSession.reset();
 		marketSession.setListingSessions();
 		renderPriceSubplots();
-		if (readPriceComparisonSelection().period === "1d") void refreshPriceWorkspace();
+		if (readPriceComparisonSelection().period === "1d") void refreshPriceWorkspace(true);
 		else void marketSession.refresh();
 		teardownPriceSubplotOrdering = initializePriceSubplotOrdering();
 		updatePriceCompareHeadingDate();
@@ -2247,9 +2251,7 @@
 			refreshTimer = window.setInterval(refreshPriceWorkspace, REFRESH_MS);
 		}
 	};
-	document.addEventListener("visibilitychange", () => {
-		if (!document.hidden && isPriceComparison()) void refreshPriceWorkspace();
-	});
+	priceCompareRuntime.bindPriceWorkspaceWake(isPriceComparison, refreshPriceWorkspace);
 	bootstrap.refreshPriceCompareLive = refreshLivePrices;
 	bootstrap.formatPriceSharedTooltipDate = formatSharedTooltipDate;
 	bootstrap.formatPriceCompareHeadingDate = formatPriceCompareHeadingDate;
@@ -2271,6 +2273,6 @@
 		teardownPriceSubplotOrdering();
 		destroyPriceCharts();
 	};
-	window.addEventListener("beforeunload", stopPriceCompareWorkspace, {once: true});
+	window.addEventListener("pagehide", event => { if (!event.persisted) stopPriceCompareWorkspace(); });
 	window.addEventListener("worthward:theme-mode-change", () => window.requestAnimationFrame(renderPriceSubplots));
 })();

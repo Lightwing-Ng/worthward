@@ -1,4 +1,4 @@
-/* Code version: v1.0.3 */
+/* Code version: v1.0.4 */
 import {
     expect,
     test,
@@ -134,6 +134,11 @@ test('starts every backtest strategy with its starter parameters from the dropdo
                 `[data-trade-strategy-dropdown] [data-value="${strategyId}"]:visible`,
             ).first();
             await expect(option).toBeVisible();
+            // Opening scales and translates the entire list. Scrolling a deep
+            // option into view mid-animation can leave its center on the prior row.
+            await page.locator('[data-trade-strategy-dropdown]').evaluate((menu) =>
+                Promise.all(menu.getAnimations().map((animation) => animation.finished)),
+            );
             const navigation = page.waitForURL((url) => {
                 const selectedStrategyId = url.searchParams.get('strategy');
                 return url.pathname === '/workspaces/backtest'

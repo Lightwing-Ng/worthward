@@ -1,6 +1,6 @@
 # Architecture guide
 
-Documentation version: `v1.154.0`
+Documentation version: `v1.156.2`
 
 ## Canonical SQLite persistence
 
@@ -955,6 +955,25 @@ the daily P&L badges shown on other Holdings surfaces:
   only on the reported date.
 - Daily realized and unrealized P&L remain available beneath their respective
   values where those badges are rendered.
+- A full liquidation retains the security's realized result for that session in
+  both the ticker row and the daily total. Its remaining unrealized exposure is zero.
+- Account realized P&L includes reported IBKR Forex gains and losses in the
+  All brokers and IBKR scopes. Each account and reported currency contributes
+  its authoritative Forex baseline once. A matched Forex P/L Details row
+  supplements that baseline when its disposal falls outside the covered
+  interval. Historical points admit the accepted baseline on its report date
+  and individual details on or after their ledger booking date.
+  Conversion notionals, translation adjustments, and fees already included in
+  the reported result do not enter this component.
+- Posted Schwab margin interest contributes to realized P&L as a signed cash
+  expense on its ledger date. Legacy margin-interest rows use the same rule.
+- With `All brokers` and `Lowest-cost lots first`, the daily realized badge uses
+  the Stock details transactions for a session with a usable
+  [Portfolio sale attribution](#data-ownership). It sums the Portfolio amounts
+  for qualifying sales, the scoped Stock details amounts for other sales, and
+  the session's other realized transactions, such as dividends and withholding.
+  A broker-filtered view or a session with no usable Portfolio sale attribution
+  uses the reconciled daily result.
 - Holdings rows may be rendered in fixed and scrollable DOM layers; realtime
   synchronization must update every matching ticker row in both layers.
 
@@ -981,9 +1000,28 @@ exchange overnight phase. Age is measured from `observed_at`, independent
 of provider receipt time in `fetched_at`. A missing ticker stays eligible for
 the next request even when the other symbols are cached.
 
+Opening or resuming a page requests `refresh=1`, which limits cache reuse
+to two seconds and preserves in-flight coalescing. Investment rechecks the
+calendar on focus, visibility, page restoration, resume, and reconnect. A
+recent calendar response alone cannot suppress that check. Hidden tabs
+request held symbols on a best-effort 60-second cadence while active.
+Restoration replaces suspended requests. Results from canceled polls cannot
+publish a calendar, update a price, or start another timer.
+
+Each Investment poll applies the held tickers first. A second request can
+update closed rows while the primary timer runs. The next poll cancels any
+unfinished secondary request. Only the first batch can update portfolio
+equity. A missing or older observation keeps a verified same-session
+overnight price as last available with its original timestamp. That price
+cannot light a marker or extend the live curve. The regular price baseline
+remains separate and is restored when overnight eligibility ends.
+
 The adapter chain tries Longbridge, yfinance, and Yahoo Chart. A regular
 Longbridge CLI row with no timestamp can trigger a bounded lookup of
-timestamped trades. The snapshot rejects nonpositive prices, missing or
+timestamped trades. An explicitly empty Longbridge overnight or post-market
+session cannot supply a last trade. With no valid overnight trade, the
+adapter can return the latest completed trading day's timestamped post-market
+observation while other sources remain eligible. The snapshot rejects nonpositive prices, missing or
 future timestamps, and inconsistent US trading dates. After 180 seconds,
 or when an observation predates the exchange overnight open in its active
 phase, a quote becomes `delayed`. A later valid observation can replace it.
@@ -995,9 +1033,16 @@ Holdings displays the daily price change and unrealized P&L for a delayed US
 quote when its source timestamp belongs to the active session and trading
 date. The regular close remains the baseline. A clock sits outside the
 badge so that the amount keeps the same padding and alignment. Its tooltip
-gives the source and observation time. The daily summary
-lists each delayed contributor and stays hidden if a required quote or prior
-close is unavailable. Delayed prices never enable the live chart or pulse.
+gives the source and observation time. Delayed prices never enable the live
+chart or pulse.
+
+The daily unrealized P&L badge sums eligible open positions in the selected
+broker scope. If a required quote or prior close is missing, the badge shows
+the available subtotal. One clock identifies delayed or incomplete coverage.
+Its tooltip and accessible description list delayed contributors, the coverage
+count and any symbols missing a quote or daily change. A verified zero remains
+visible. The badge stays hidden when no position qualifies. Missing changes
+never count as zero or change the cumulative valuation.
 
 The Holdings summary starts with Cash and omits the instrument count.
 Clicking the summary or activating its Portfolio overview button in the
@@ -1498,6 +1543,38 @@ typical date format, axis font, and axis line height; endpoint alignment rules d
 not apply to this centered hover badge. Both badges are transient and clear with
 the hover overlay.
 
+## Cross-listed one-day Price comparison
+
+A current one-day comparison builds a shared New York time axis from the
+selected date and the included venues' session windows. Each bar retains its
+observed timestamp. The venue's trading date, session boundaries, and the
+request's as-of time determine which bars appear. Missing data and exchange
+breaks remain visible gaps. The initial render and live endpoint use the
+same alignment. Live refresh follows the effective range in the rendered
+workspace, including a server-selected Exact date. A one-day live marker sits
+on the observation within the listing's active segment. Longbridge bars
+take precedence over overlapping Yahoo minutes. Five-minute bars retain
+their interval and cover their own component minutes. A more recent
+quote can update the line independently of a slower history request.
+Zero-volume Yahoo observations retain a quote-only label and cannot become
+traded candles. The panel distinguishes delayed and pending data.
+
+From the first US exchange overnight trading date, Prices shows the aggregate
+21:00–04:00 exchange window on its New York time axis. The preceding
+20:00–21:00 window is exchange/SIP maintenance after a full trading day, or
+the period before exchange open at the start of the week or after a holiday.
+Nasdaq's launch cutoff is 03:55. These windows describe the exchange
+schedule. Individual provider bars retain their own timestamps and carry
+venue attribution only when the provider supplies it.
+
+Price panels display each listing's native quote unit. For HSBC, the London
+ordinary share uses GBX, the Hong Kong ordinary share uses HKD, and each
+NYSE ADS is quoted in USD and represents five ordinary shares. Quote-unit
+metadata takes precedence over a ticker suffix. Market cap converts the
+native quote to major currency units before applying same-date USD FX and
+matches the shares quantity to the price's ordinary-share or ADS basis.
+An ambiguous shares basis cannot supply market capitalization.
+
 ## Price comparison cost-distribution snapshots
 
 The Price comparison Canvas owns both the price series and the optional right-side estimated Cost Distribution. The idle profile represents the complete selected OHLCV range. While the shared price crosshair is active, every subplot switches to a cumulative snapshot containing only OHLCV rows at or before the crosshair timestamp. Snapshot distributions retain the complete range's price-bin domain, so the shared Y-axis and bar-price positions never move while the cursor scrubs horizontally.
@@ -1688,11 +1765,12 @@ Broker-reported closed-trade P&L remains authoritative; security-transfer basis
 reconstruction is explicitly labelled FIFO reconstructed in its transfer-basis
 detail and remains separate from the selected buy/sell matcher shown in Stock
 details.
-Matched security receipts replay individual carried allocations through both
-ordinary lot replay and broker snapshot boundaries. Each allocation retains
-its evidenced share of the total basis, including across split-adjusted
-quantities. Legacy receipts can retain an evidenced total alone. A nonempty
-allocation list must reconcile its quantities and costs before it supports P&L.
+Matched security receipts replay the individual carried allocations in both
+ordinary lot replay and snapshot-boundary replay. Each allocation preserves
+its share of the evidenced total basis, including when quantities are converted
+to the position's split basis. A legacy receipt with only an evidenced total
+retains that total. A nonempty allocation list must reconcile its quantities
+and costs before it can support P&L.
 An evidenced FIFO-reconstructed transfer may consume FIFO lots when the
 available inventory reproduces that exact basis. Earlier selected-method sales
 can leave a different inventory; in that case preserve the existing matcher
@@ -1705,14 +1783,13 @@ In All brokers Stock details, Lowest-cost lots first displays the Portfolio
 value for qualifying sales by default. The Investment setting `Show broker
 realized P&L alongside portfolio` adds the broker-scoped figure to those rows.
 Broker-scoped P&L supplies the displayed amount when Portfolio attribution is
-unavailable or a broker filter limits the view. Portfolio attribution replays
-recorded trades in a single inventory per security and currency. It matches a
-sale's net proceeds against the cheapest available basis and consumes each
-share once. When the order of same-day cross-broker executions is uncertain,
-that day's acquisitions enter the pool after that day's sales. Verified
-internal security transfers remain neutral in this replay. Broker-based
-reconciliation and portfolio valuations continue to use the scoped results
-described above.
+unavailable or a broker filter limits the view. Portfolio attribution replays recorded
+trades in a single inventory per security and currency. It matches a sale's net
+proceeds against the cheapest available basis and consumes each share once.
+When the order of same-day cross-broker executions is uncertain, that day's
+acquisitions enter the pool after that day's sales. Verified internal security
+transfers remain neutral in this replay. Broker-based reconciliation and portfolio
+valuations continue to use the scoped results described above.
 
 Locally stored user assignments can reserve whole acquisitions for a specific
 portfolio sale. The reserved quantity must cover exactly the sale quantity;
@@ -1720,8 +1797,9 @@ any remaining portfolio activity uses the ordinary chronological matcher over
 unreserved lots. A user-confirmed same-day pair can establish eligibility when
 the recorded intraday order is uncertain. The display identifies an applied
 assignment and uses recorded acquisition costs and sale proceeds, including
-evidenced fees. Assignments are stored in the Investment preferences and only
-applied to the `All brokers` Portfolio attribution in Stock details.
+evidenced fees. Assignments are stored in the Investment preferences and apply
+to the `All brokers` Portfolio figures in Stock details and the Holdings daily
+realized badge. Cumulative Holdings P&L uses the scoped reconciliation.
 
 Futu statement and email cash distributions with an explicit symbol in the
 source description resolve their missing ticker during normalization. The same
@@ -2026,21 +2104,37 @@ Overview Tooltip P&L is not Equity less funding flows.
   behind the current Realized P&L are split into a dated timeline, and a
   historical point sums the events dated on or before it plus cash rewards,
   interest, and standalone fees effective at that point. The latest point
-  therefore equals Holdings exactly, and a point is unavailable only when
-  Holdings Realized P&L is unavailable.
+  therefore reconciles to Holdings.
+- An independently supported daily replay that reconciles to an undated
+  broker total preserves the transaction dates, including short covers and
+  fund redemptions. Replay uses the signed execution cash and the account's
+  lot selection. Foreign gains and losses retain their base-currency
+  conversion even when they offset over the full history.
+  For a confirmed closed position, its cumulative trading result is known
+  once its final disposal has occurred. Separately dated dividends and taxes
+  enter on their own dates, including after liquidation. If the allocation
+  among several disposals cannot be verified against the broker, the tooltip
+  can still show the complete dated ledger balance as `Realized P&L (ledger)`.
+  The cumulative label identifies that same basis. If neither source covers
+  the requested date, the affected total is unavailable. Later points carry
+  the confirmed balance forward. The closing boundary does not date the
+  broker report or assign the residual to the individual closing sale.
 - Per-sale reconstruction dates are used as-is. A broker performance baseline
   (`baselineRealizedPnlLocal`) is dated to the scope's last `sell` or
   `transfer_out` on or before the baseline's performance as-of date, the
   latest date by which that realized amount must have occurred. It is never
   dated to the performance artifact's own as-of date. A ticker-level remainder
-  uses the ticker's last disposal when available. An account balance with
-  no as-of date contributes only its unattributed remainder at the latest
-  daily point, even if the account has a sale.
+  uses the ticker's last disposal. An account residual without a supported boundary,
+  or a ticker remainder without a disposal, enters only the latest daily point
+  or the current Holdings valuation.
 - Unrealized P&L remains a point-in-time tax-lot replay using ledger entries
   effective at that point and its observed historical close; incomplete basis
-  or valuation evidence leaves that component unavailable.
-- The one live endpoint reuses the current Holdings summary for all three
-  values. Cumulative P&L is rounded after adding the unrounded components.
+  or valuation evidence is unavailable rather than fabricated. Its replay basis
+  is not yet rolled back from the Holdings lot state, so it can differ from
+  Holdings methodology on dates where it is available.
+- A chart point valued from current Holdings reuses that summary for all three
+  values, including when live quotes are inactive. Cumulative P&L is realized
+  plus unrealized when both components are complete.
 
 ## High-precision Overview intraday equity valuation contract
 
@@ -2056,12 +2150,11 @@ for market-close evidence.
   date-only transaction, the project convention time `20:00:00`, and any
   pre-market, post-market, or final-minute record become part of the next
   trading-day opening state.
-- A verified sale enters intraday Realized P&L at the same minute as its
-  position change. Account transaction amounts must reconcile to the daily
-  realized amount and the available cost lots at the hovered minute. Date-only
-  amounts enter intraday valuation at the next trading-day opening. The daily
-  chart uses the full daily total, and the current Holdings endpoint uses
-  current totals.
+- Realized P&L follows the same minute boundary as open lots. A timestamp is
+  usable when the verified account replay reconciles its transaction amounts
+  to the daily realized result. Date-only balances become visible from the
+  next trading-day opening on the minute chart. The daily chart retains the
+  full daily result and the current Holdings point uses current totals.
 - For every held ticker, price is the latest positive one-minute close observed
   at or before the visible minute. The price is carried across sparse minute
   gaps. If the ticker has no usable one-minute row for that trading day, the
@@ -2330,13 +2423,9 @@ sets of values.
 - Live account and order APIs authorize a request through either a signed browser
   session established by the six-digit PIN or a configured, correctly presented
   access token of at least 32 characters. The PIN unlock remains browser-session-only.
-- A yfinance rate limit pauses all requests through that client, including
-  individual retries. Holdings sends sequential batches with open positions
-  first. During the pause, the server can read one-minute bars through the
-  separate Yahoo Chart transport for up to four unresolved US symbols per
-  batch. Chart has its own HTTP 429 cooldown. Only bars from the active
-  pre-market, regular, or post-market session can supply a quote. The API
-  preserves the source and timestamp without writing to price history.
+- A Yahoo rate-limit signal pauses every yfinance request routed through the
+  shared market-data service; the backoff is bounded and browser Investment
+  polling must not bypass it with per-ticker request fan-out.
 - Investment identity labels treat bare US tickers and their `.US` aliases as
   one placeholder family. A valid stored name is preserved across a degraded
   yfinance profile refresh; a vetted fallback is rendered in memory without

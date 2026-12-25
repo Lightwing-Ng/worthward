@@ -1,6 +1,6 @@
 /**
  * IBKR realized Forex from accepted performance reports and matched Forex P/L Details.
- * Code version: v1.0.0
+ * Code version: v1.0.2
  * - Fixed: Dated conversions preserve each report or detail's IBKR account.
  */
 

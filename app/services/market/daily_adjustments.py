@@ -1,6 +1,6 @@
 """Reconcile optional daily fields across quote and corporate-action providers.
 
-Code version: v1.0.0
+Code version: v1.1.0
 """
 
 from __future__ import annotations
@@ -9,7 +9,7 @@ import math
 
 import pandas as pd
 
-from app.core.markets.identity import PRICE_QUOTE_CURRENCY_ATTR, normalize_quote_currency
+from app.core.markets.identity import PRICE_QUOTE_CURRENCY_ATTR, resolve_quote_unit
 
 
 DAILY_FIELDS = ("Adj Close", "Dividends", "Stock Splits")
@@ -21,20 +21,21 @@ def missing_daily_dates(history: pd.DataFrame) -> pd.Series:
     return history.loc[history[fields].isna().any(axis=1), "Date"]
 
 
-def _compatible_quote_units(history: pd.DataFrame, reference: pd.DataFrame) -> bool:
-    local = normalize_quote_currency(history.attrs.get(PRICE_QUOTE_CURRENCY_ATTR))
-    remote = normalize_quote_currency(reference.attrs.get(PRICE_QUOTE_CURRENCY_ATTR))
-    return not (local and remote and local != remote)
+def _compatible_quote_units(ticker: str, history: pd.DataFrame, reference: pd.DataFrame) -> bool:
+    local = resolve_quote_unit(ticker, provider_currency=history.attrs.get(PRICE_QUOTE_CURRENCY_ATTR))
+    remote = resolve_quote_unit(ticker, provider_currency=reference.attrs.get(PRICE_QUOTE_CURRENCY_ATTR))
+    return not (local.currency and remote.currency and local.currency != remote.currency)
 
 
 def fill_daily_fields(
+        ticker: str,
         history: pd.DataFrame,
         reference: pd.DataFrame,
 ) -> pd.DataFrame:
     """Fill only unknown values on matched dates, quote units, and share bases."""
     if history.empty or reference.empty or not {"Date", "Close"}.issubset(reference):
         return history
-    if not _compatible_quote_units(history, reference):
+    if not _compatible_quote_units(ticker, history, reference):
         return history
 
     # Different feeds can round the same unadjusted price differently. Never
@@ -81,7 +82,7 @@ def merge_daily_history(
     incoming = incoming.loc[~incoming["Date"].duplicated(keep=False)]
     if incoming.empty:
         return history
-    if not _compatible_quote_units(history, incoming):
+    if not _compatible_quote_units(ticker, history, incoming):
         raise ValueError(f"Cannot merge {ticker} daily prices in different quote units.")
     if replace_overlap:
         prior = history.drop_duplicates("Date", keep="last").set_index("Date")
@@ -103,7 +104,7 @@ def merge_daily_history(
                 if field in aligned:
                     incoming[field] = incoming[field].fillna(aligned[field]) if field in incoming else aligned[field]
 
-    supplemented = fill_daily_fields(history, incoming)
+    supplemented = fill_daily_fields(ticker, history, incoming)
     additions = incoming.loc[~incoming["Date"].isin(history["Date"])]
     if additions.empty:
         return supplemented

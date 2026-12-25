@@ -1,4 +1,4 @@
-/* Code version: v3.80.2 */
+/* Code version: v3.80.3 */
 
 .lstm-training-menu {
 	margin: 0;
@@ -1650,6 +1650,7 @@
     pointer-events: none;
     opacity: 0;
     transition: opacity 120ms var(--motion-standard);
+    contain: layout style;
     z-index: calc(var(--layer-chart-overlay-line) + 4);
 }
 

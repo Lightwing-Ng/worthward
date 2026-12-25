@@ -1,4 +1,4 @@
-/* Code version: v0.3.5 */
+/* Code version: v0.3.8 */
 import {expect, test} from '@playwright/test';
 
 test('breathes for open US market sessions in Prices, including overnight', async ({page}) => {
@@ -479,6 +479,325 @@ test('keeps mixed-market Price Y axes currency-free while retaining tooltip curr
         /^HKD\s/,
         /^USD\s/,
     ]);
+});
+
+test('keeps the three HSBC listings on their actual current-day Prices timeline', async ({page}) => {
+    await page.setViewportSize({width: 1_280, height: 1_000});
+    const tradingDate = '2026-12-07';
+    let asOf = new Date('2026-12-07T08:38:00Z');
+    await page.clock.install({time: asOf});
+
+    // The shared axis uses New York wall time. In winter, Hong Kong opens on
+    // the previous wall date and London opens at the Hong Kong closing boundary.
+    const start = Date.parse('2026-12-06T20:00:00Z');
+    const rawDates = Array.from({length: 1_440}, (_, minute) => (
+        new Date(start + minute * 60_000).toISOString().slice(0, 16).replace('T', ' ')
+    ));
+    const usSessionWindows = [
+        {kind: 'pre_open', start: '2026-12-06 20:00', end: '2026-12-06 21:00'},
+        {
+            kind: 'exchange_overnight', start: '2026-12-06 21:00', end: '2026-12-07 04:00',
+            venue_closes: {NASDAQ: '2026-12-07 03:55', NYSE_ARCA: '2026-12-07 04:00'},
+        },
+    ];
+    const fixtures = [
+        {
+            ticker: 'HSBA.L', currency: 'GBX', shares: 1,
+            prices: {'2026-12-07 03:00': 1_262.60, '2026-12-07 03:37': 1_265.40},
+        },
+        {
+            ticker: '5.HK', currency: 'HKD', shares: 1,
+            prices: {
+                '2026-12-06 20:30': 129.80, '2026-12-06 22:59': 127.60,
+                '2026-12-07 00:00': 128.00, '2026-12-07 02:59': 128.50,
+            },
+        },
+        {
+            ticker: 'HSBC', currency: 'USD', shares: 5,
+            prices: {
+                '2026-12-06 20:00': 82.98, '2026-12-06 20:30': 83.02,
+                '2026-12-07 03:00': 83.50, '2026-12-07 03:37': 84.02,
+            },
+        },
+    ];
+    const buildSeries = (usPending) => fixtures.map(({ticker, currency, shares, prices}) => {
+        const values = rawDates.map((date) => usPending && ticker === 'HSBC' ? null : prices[date] ?? null);
+        const candles = values.map((close, index) => ({
+            x: index,
+            o: close,
+            h: close,
+            l: close,
+            c: close,
+            v: close === null ? null : 100,
+            synthetic: false,
+        }));
+        return {
+            ticker,
+            quote_currency: currency,
+            ordinary_shares_per_unit: shares,
+            raw_dates: rawDates,
+            dates: rawDates,
+            prices: values,
+            candlestick_prices: candles,
+        };
+    });
+    const seededTickers = {AAPL: 'HSBA.L', NVDA: '5.HK', MSFT: 'HSBC'};
+
+    await page.route('**/workspaces/prices?*', async (route) => {
+        const request = new URL(route.request().url());
+        const seedPage = new URL('/workspaces/prices?ticker=AAPL&ticker=NVDA&ticker=MSFT&range=1y', request);
+        const response = await route.fetch({url: seedPage.href});
+        const seededHtml = (await response.text())
+            .replace(/\b(AAPL|NVDA|MSFT)\b/g, (ticker) => seededTickers[ticker]);
+        if (request.searchParams.get('range') !== '1d' && request.searchParams.get('period') !== '1d') {
+            await route.fulfill({response, body: seededHtml});
+            return;
+        }
+        const overnight = request.searchParams.get('overnight') !== '0';
+        const html = seededHtml
+            .replace(/(<option value="1y")\s+selected/, '$1')
+            .replace('<option value="1d"', '<option value="1d" selected')
+            .replace(/(<div\b[^>]*data-one-day-overnight-field[^>]*)>/, (_match, field) => (
+                field.replace('data-overnight-source-ready="0"', 'data-overnight-source-ready="1"').replace(/\s+hidden$/, '') + '>'
+            ))
+            .replace(/(<input id="include_overnight_hours"[^>]*)>/, (_match, input) => (
+                input.replace(/\s+(disabled|checked)\b/g, '') + (overnight ? ' checked>' : '>')
+            ))
+            .replace('data-overnight-opt-out disabled', 'data-overnight-opt-out')
+            .replace(/<article\b[^>]*price-subplots-surface[^>]*>/, (article) => (
+                article.replace(/ data-price-compare-(?:range-mode|period|trading-date|overnight)="[^"]*"/g, '')
+                    .replace(/>$/, ` data-price-compare-range-mode="exact" data-price-compare-period="1d" data-price-compare-trading-date="${tradingDate}" data-price-compare-overnight="${Number(overnight)}">`)
+            ))
+            .replace(/(data-price-compare-axis-timezone) hidden/, '$1')
+            .replace(/(<script[^>]*id="worthward_state"[^>]*>)([\s\S]*?)(<\/script>)/,
+                (_match, prefix, original, suffix) => {
+                    const state = JSON.parse(original);
+                    state.comparisonCurrentDate = tradingDate;
+                    state.chart.tradingDate = tradingDate;
+                    state.chart.series = buildSeries(true);
+                    state.chart.usSessionWindows = usSessionWindows;
+                    state.chart.profiles = fixtures.map(({ticker}) => ({ticker, company_name: 'HSBC Holdings plc'}));
+                    return prefix + JSON.stringify(state).replaceAll('<', '\\u003c') + suffix;
+                });
+        await route.fulfill({response, body: html});
+    });
+    const observedSessions = [];
+    await page.route('**/api/market-session/us-equity?*', async (route) => {
+        const endpoint = new URL(route.request().url());
+        endpoint.searchParams.set('as_of', asOf.toISOString());
+        const response = await route.fetch({url: endpoint.href});
+        observedSessions.push((await response.json()).session);
+        await route.fulfill({response});
+    });
+
+    const liveRequests = [];
+    let usPending = false;
+    let releaseLiveResponse;
+    const liveResponseGate = new Promise((resolve) => { releaseLiveResponse = resolve; });
+    await page.route('**/api/compare/live?*', async (route) => {
+        const params = new URL(route.request().url()).searchParams;
+        liveRequests.push(params);
+        const usExcluded = params.get('overnight') === '0';
+        await liveResponseGate;
+        const asOfNewYork = new Date(asOf.getTime() - 5 * 60 * 60_000).toISOString().slice(0, 19) + '-05:00';
+        await route.fulfill({
+            json: {
+                success: true,
+                period: '1d',
+                axisDate: tradingDate,
+                currentComparisonDate: tradingDate,
+                liveDate: tradingDate,
+                liveSessionActive: true,
+                sources: {'HSBA.L': 'local', '5.HK': 'local', HSBC: usExcluded ? 'excluded' : usPending ? 'pending' : 'longbridge'},
+                usSessionWindows,
+                marketSessions: {
+                    'HSBA.L': {
+                        session: 'intraday', session_date: tradingDate, as_of: asOfNewYork,
+                        session_start: '2026-12-07 03:00', session_end: '2026-12-07 11:30',
+                        is_realtime_allowed: true,
+                    },
+                    '5.HK': {
+                        session: 'off', session_date: tradingDate, as_of: asOfNewYork,
+                        is_realtime_allowed: false,
+                    },
+                },
+                series: buildSeries(usPending || usExcluded),
+            },
+        });
+    });
+
+    const subplot = (ticker) => page.locator(`[data-price-subplot][data-ticker="${ticker}"]`);
+    const usSubplot = subplot('HSBC');
+    const usMarker = usSubplot.locator('[data-price-market-session-marker]');
+    const usNoData = usSubplot.locator('[data-price-subplot-no-data]');
+    const londonMarker = subplot('HSBA.L').locator('[data-price-market-session-marker]');
+    const londonStatus = subplot('HSBA.L').locator('[data-price-subplot-market-status]');
+    try {
+        await page.goto('/workspaces/prices?ticker=HSBA.L&ticker=0005.HK&ticker=HSBC&range=1d');
+        await expect.poll(() => liveRequests.length).toBeGreaterThan(0);
+        expect(liveRequests[0].getAll('ticker')).toEqual(['HSBA.L', '5.HK', 'HSBC']);
+        expect(liveRequests[0].get('axis_date')).toBe(tradingDate);
+        expect(liveRequests[0].get('live_date')).toBe(tradingDate);
+        expect(liveRequests[0].get('overnight')).toBe('1');
+        await expect(usNoData).toContainText('No minute prices for this trading date');
+        await expect(usNoData).toBeVisible();
+        await expect(usMarker).toBeHidden();
+        const schedule = page.getByRole('list', {name: 'US exchange schedule in New York time'});
+        await expect(schedule).toBeVisible();
+        await expect(schedule.locator('[data-price-us-window="pre_open"]')).toContainText(/Before exchange open\s+20:00–21:00/);
+        await expect(schedule.locator('[data-price-us-window="maintenance"]')).toBeHidden();
+        await expect(schedule.locator('[data-price-us-window="exchange_overnight"]')).toContainText(/21:00–04:00\s+Nasdaq 03:55/);
+        const scales = await page.locator('[data-price-subplot-canvas]').evaluateAll((canvases) => (
+            canvases.map((canvas) => {
+                const chart = window.Chart.getChart(canvas);
+                return {left: chart.scales.x.left, right: chart.scales.x.right, ticks: chart.data.labels.length};
+            })
+        ));
+        expect(scales).toHaveLength(3);
+        for (const scale of scales) {
+            expect(scale.ticks).toBe(rawDates.length);
+            expect(scale.left).toBeCloseTo(scales[0].left, 0);
+            expect(scale.right).toBeCloseTo(scales[0].right, 0);
+        }
+    } finally {
+        releaseLiveResponse();
+    }
+    await expect(usNoData).toBeHidden();
+    await expect(usMarker).toBeVisible();
+    await expect(londonMarker).toBeVisible();
+    await expect(subplot('5.HK').locator('[data-price-market-session-marker]')).toBeHidden();
+    const usUnit = usSubplot.locator('[data-price-listing-unit]');
+    await expect(usUnit).toContainText('USD per ADS');
+    await expect(usUnit).toHaveAttribute('title', '1 ADS = 5 ordinary shares');
+    await expect(page.locator('[data-price-compare-axis-timezone]')).toHaveText('New York time');
+
+    const canvasFor = (ticker) => subplot(ticker).locator('canvas');
+    const plot = (ticker) => canvasFor(ticker).evaluate((canvas) => {
+        const chart = window.Chart.getChart(canvas);
+        return chart.data.labels.flatMap((label, index) => {
+            const value = chart.data.datasets[0].data[index];
+            return Number.isFinite(value) ? [{label, value}] : [];
+        });
+    });
+    for (const fixture of fixtures) {
+        expect(await plot(fixture.ticker)).toEqual(
+            Object.entries(fixture.prices).map(([label, value]) => ({label, value})),
+        );
+    }
+    // A 24-hour axis has more minute indices than horizontal pixels, so give
+    // the Chart.js hover callback the exact index for these tooltip assertions.
+    const hoverAt = (ticker, date) => canvasFor(ticker).evaluate((canvas, timestamp) => {
+        const chart = window.Chart.getChart(canvas);
+        const index = chart.data.labels.indexOf(timestamp);
+        chart.options.onHover({y: chart.chartArea.top}, [{index}], chart);
+    }, date);
+    const tooltip = page.locator('.price-shared-tooltip');
+
+    await hoverAt('5.HK', '2026-12-06 20:30');
+    await expect(tooltip).toContainText('09:30 HKT');
+    await expect(tooltip).toContainText('01:30 GMT');
+    await expect(tooltip).toContainText('20:30 EST (-1)');
+    await expect(tooltip).toContainText('HKD 129.80');
+
+    await hoverAt('HSBA.L', '2026-12-07 03:00');
+    await expect(tooltip).toContainText('08:00 GMT');
+    await expect(tooltip).toContainText('GBX 1,262.60');
+    await expect(tooltip).toContainText('USD 83.50');
+
+    await page.setViewportSize({width: 600, height: 841});
+    const sidebar = page.locator('#sidebar_toggle');
+    if (await sidebar.getAttribute('aria-expanded') === 'true') await sidebar.click();
+    await expect(sidebar).toHaveAttribute('aria-expanded', 'false');
+    const controls = page.locator('#price_compare_controls_toggle');
+    if (await controls.getAttribute('aria-expanded') === 'true') await controls.click();
+    await expect(controls).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.locator('[data-price-compare-axis-timezone]')).toBeVisible();
+    for (const fixture of fixtures) {
+        await expect(subplot(fixture.ticker).locator('[data-price-listing-unit]')).toBeVisible();
+    }
+    await expect(page.getByRole('list', {name: 'US exchange schedule in New York time'})).toBeVisible();
+    const positions = await canvasFor('HSBC').evaluate((canvas) => {
+        const chart = window.Chart.getChart(canvas);
+        const boundary = (timestamp) => chart.scales.x.getPixelForValue(chart.data.labels.indexOf(timestamp));
+        return {
+            bands: chart.$priceUsSessionBands,
+            preOpen: boundary('2026-12-06 20:00'),
+            officialOpen: boundary('2026-12-06 21:00'),
+            officialClose: boundary('2026-12-07 04:00'),
+        };
+    });
+    expect(positions.bands).toEqual([
+        {kind: 'pre_open', left: positions.preOpen, right: positions.officialOpen},
+        {kind: 'exchange_overnight', left: positions.officialOpen, right: positions.officialClose},
+    ]);
+    const markerPosition = (ticker) => subplot(ticker).evaluate((panel) => {
+        const canvas = panel.querySelector('canvas');
+        const chart = window.Chart.getChart(canvas);
+        const index = chart.data.labels.indexOf('2026-12-07 03:37');
+        const value = chart.data.datasets[0].data[index];
+        const canvasRect = canvas.getBoundingClientRect();
+        const markerRect = panel.querySelector('[data-price-market-session-marker]').getBoundingClientRect();
+        const markerX = markerRect.left + markerRect.width / 2 - canvasRect.left;
+        const markerY = markerRect.top + markerRect.height / 2 - canvasRect.top;
+        const expectedX = chart.scales.x.getPixelForValue(index) * canvasRect.width / chart.width;
+        const expectedY = chart.scales.y.getPixelForValue(value) * canvasRect.height / chart.height;
+        return {
+            error: Math.hypot(markerX - expectedX, markerY - expectedY),
+            horizontalFraction: markerX / canvasRect.width,
+        };
+    });
+    for (const ticker of ['HSBA.L', 'HSBC']) {
+        await expect.poll(async () => (await markerPosition(ticker)).error).toBeLessThanOrEqual(1);
+        expect((await markerPosition(ticker)).horizontalFraction).toBeLessThan(0.65);
+    }
+
+    // Retain the same-date overnight history during a pending provider result.
+    // Once premarket starts, the 03:37 overnight bar is still just three minutes
+    // old but can no longer light the current-session indicator.
+    usPending = true;
+    const overnightAsOf = asOf;
+    asOf = new Date('2026-12-07T09:00:00Z');
+    await page.clock.fastForward(asOf.getTime() - overnightAsOf.getTime());
+    await expect.poll(() => observedSessions.at(-1)).toBe('pre');
+    await expect(usMarker).toBeHidden();
+    await page.evaluate(() => window.WORTHWARD_BOOTSTRAP.refreshPriceCompareLive());
+    await expect(usNoData).toBeHidden();
+    expect((await plot('HSBC')).at(-1)).toEqual({label: '2026-12-07 03:37', value: 84.02});
+    await expect(londonMarker).toBeVisible();
+    await expect(londonMarker).toHaveAttribute('data-marker-state', 'delayed');
+    await expect(londonMarker).toHaveAccessibleName('HSBA.L: Latest price delayed');
+    await expect.poll(async () => (await markerPosition('HSBA.L')).error).toBeLessThanOrEqual(1);
+    expect(await londonMarker.evaluate((marker) => getComputedStyle(marker, '::before').content)).toBe('none');
+    await expect(londonStatus).toHaveAttribute('data-state', 'delayed');
+    await expect(londonStatus).toHaveText('Market open · Latest minute delayed');
+    expect((await plot('HSBA.L')).at(-1)).toEqual({label: '2026-12-07 03:37', value: 1_265.40});
+
+    const controlsToggle = page.locator('[data-workspace-controls-toggle]');
+    if (await controlsToggle.getAttribute('aria-expanded') === 'false') await controlsToggle.click();
+    const overnightSwitch = page.getByRole('checkbox', {name: 'Overnight'});
+    await expect(overnightSwitch).toBeChecked();
+    expect(new URL(page.url()).searchParams.has('overnight')).toBe(false);
+    await overnightSwitch.uncheck();
+    await expect(page).toHaveURL(/overnight=0/);
+    await expect.poll(() => liveRequests.at(-1)?.get('overnight')).toBe('0');
+    await expect(page.locator('[data-price-compare-overnight]')).toHaveAttribute('data-price-compare-overnight', '0');
+
+    const setPeriod = (period) => page.locator('#period').evaluate((select, value) => {
+        select.value = value;
+        select.dispatchEvent(new Event('change', {bubbles: true}));
+    }, period);
+    await setPeriod('1y');
+    await expect(page.locator('[data-price-compare-period]')).toHaveAttribute('data-price-compare-period', '1y');
+    expect(new URL(page.url()).searchParams.get('overnight')).toBe('0');
+    await setPeriod('1d');
+    await expect(page.locator('[data-price-compare-period]')).toHaveAttribute('data-price-compare-period', '1d');
+    await expect(overnightSwitch).toBeVisible();
+    await expect(overnightSwitch).not.toBeChecked();
+    expect(new URL(page.url()).searchParams.get('overnight')).toBe('0');
+
+    await overnightSwitch.check();
+    await expect(page).toHaveURL(/overnight=1/);
+    await expect.poll(() => liveRequests.at(-1)?.get('overnight')).toBe('1');
 });
 
 test('retries a transient per-ticker chip error without discarding successful profiles', async ({page}) => {

@@ -1,4 +1,4 @@
-/* Code version: v1.0.0
+/* Code version: v1.0.1
  * Realized P&L uses market history and the posting account's own FX evidence.
  */
 import assert from 'node:assert/strict';
@@ -38,7 +38,7 @@ afterEach(() => {
 function realized(rows, brokerCode = 'all') {
     const benefits = runtime.getBrokerBenefitMetrics(rows, {}, 0);
     const disclosed = runtime.getMetricsRewardDisclosureMetrics(benefits, rows, {brokerCode});
-    const current = runtime.getRealizedPnlAttribution(rows, [], disclosed);
+    const current = runtime.getRealizedPnlAttribution(rows, [], disclosed, brokerCode);
     const historical = runtime.getInvestmentHistoricalRealizedPnl(rows, [], {asOfDate: date, brokerCode});
     return {benefits, disclosed, current, historical};
 }
@@ -96,7 +96,7 @@ test('ticker totals and their historical attribution use the same rate for each 
         execution('longbridge_hk', 'A', 10),
         execution('longbridge_hk', 'B', 12),
     ];
-    const [ticker] = runtime.buildTickerSummaries(rows, {}, 0, {}, {includeRealizedPnlTransactions: true});
+    const [ticker] = runtime.buildTickerSummaries(rows, {}, 0, {});
     assert.equal(ticker.realizedPnl, 20);
     assert.deepEqual(ticker.realizedPnlByDate, {[date]: 20});
     assert.deepEqual(Object.fromEntries(ticker.realizedPnlAccounts.map((account) => [
@@ -122,7 +122,7 @@ test('current security prices use one market FX rate independent of account exec
     assert.equal(current(rows, 'all').marketValue, null);
 });
 
-test('historical attribution responds to updated market history without using a future close', () => {
+test('replacing market history invalidates a cached slice without changing the transaction array', () => {
     const rows = [row('hsbc', 'A', 'fee', -80), execution('longbridge_hk', 'A', 10)];
     assert.equal(realized(rows).historical, -10);
     window.WORTHWARD_INVESTMENT_DATA.fx_rate_history_by_currency = {HKD: history({[nextDay]: 8})};
@@ -176,6 +176,18 @@ test('credit-card postings never borrow FX trades, including trades at the same 
     const restored = realized(rows);
     assert.equal(restored.current.totalRealizedPnl, 16);
     assert.equal(restored.historical, 16);
+});
+
+test('IBKR report conversion resolves account aliases and ignores other account executions', () => {
+    window.WORTHWARD_INVESTMENT_DATA.broker_snapshots = {primary: {
+        broker: 'ibkr', account: 'U90000001', performance_snapshot_authoritative: true,
+        performance_snapshot_source: 'ibkr_csv_realized_summary', performance_snapshot_as_of: date,
+        performance_snapshot: {HKD: {asset_category: 'Forex', currency: 'HKD', realized_total: '100'}},
+    }};
+    const rows = [execution('ibkr', 'U***00001', 10), execution('ibkr', 'U***00002', 12)];
+    const {current, historical} = realized(rows);
+    assert.equal(current.totalRealizedPnl, 10);
+    assert.equal(historical, 10);
 });
 
 test('IBKR postings resolve masked account aliases and ignore other account executions', () => {

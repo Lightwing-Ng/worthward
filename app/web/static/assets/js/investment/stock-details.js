@@ -1,13 +1,15 @@
 /**
  * Investment stock-details composition and chart runtime.
  *
- * Code version: v0.46.0
- * - Changed: Share the calendar, cursor, and chart lifecycle with the portfolio plot.
- * - Changed: Load the updated quote eligibility helper.
+ * Code version: v0.46.1
+ * - Fixed: Refresh the linked hover when the cursor time or source changes.
+ * - Changed: Share calendar coordinates and hover with the portfolio chart.
+ * - Changed: Load the shared daily replay utilities.
  * - Changed: Load the shared account FX and valuation utilities.
+ * - Refactored: Share axis geometry, date labels, and chart lifecycle with portfolio charts.
+ * - Fixed: Simultaneously expanded Holdings charts share their plot boundaries.
  * - Added: Use local lot assignments in Portfolio realized P&L.
  * - Added: Portfolio-level realized P&L alongside broker-attributed sell rows.
- * - Fixed: The live cost-lot snapshot reports the quote observation date.
  * - Fixed: The live marker uses the same endpoint as the daily and intraday price plots.
  * - Fixed: Uses the current Investment data-utils cache version.
  * - Fixed: Loads retained historical evidence for omitted-ticker P&L reconciliation.
@@ -55,7 +57,7 @@ import {
     aggregateInvestmentScopedPositionStates,
     isInvestmentRealizedPnlUnavailable,
     parseInvestmentOptionalNumber,
-} from './data-utils.js?v=investment-data-utils-v1.129.0';
+} from './data-utils.js?v=investment-data-utils-v1.130.1';
 import {
     INVESTMENT_TRADE_MARKER_GLOW_MAX_DISTANCE_PX,
     INVESTMENT_TRADE_MARKER_GLOW_MAX_NEIGHBORS,
@@ -108,11 +110,11 @@ import {
 import {
     applyInvestmentStockDetailsHorizontalGuideStyle,
     createInvestmentStockDetailsChipChart,
-} from './stock-details-chip-chart.js?v=investment-stock-details-chip-chart-v1.5.3';
+} from './stock-details-chip-chart.js?v=investment-stock-details-chip-chart-v1.5.4';
 
 const aggregateInvestmentStockDetailPositionStates = aggregateInvestmentScopedPositionStates;
 
-export const INVESTMENT_STOCK_DETAILS_MODULE_VERSION = 'v0.46.0';
+export const INVESTMENT_STOCK_DETAILS_MODULE_VERSION = 'v0.46.1';
 
 export function resolveInvestmentStockDetailsHistoricalUnrealizedPnl(snapshot, {
     ledgerDate,

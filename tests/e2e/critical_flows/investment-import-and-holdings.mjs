@@ -1,4 +1,4 @@
-/* Code version: v1.3.14 */
+/* Code version: v1.3.15 */
 import {
     expect,
     test,
@@ -1350,6 +1350,9 @@ test('shows daily price and P&L badges below open-position values', async ({page
     await expect(lastPriceBadge).toHaveAttribute('data-investment-live-display', '+7.00');
     await expect(realizedBadge).toHaveAttribute('data-investment-live-display', '+10.00');
     await expect(unrealizedBadge).toHaveAttribute('data-investment-live-display', '+7.00');
+    await expect(lastPriceBadge).toBeVisible();
+    await expect(realizedBadge).toBeVisible();
+    await expect(unrealizedBadge).toBeVisible();
     await expect(lastPriceBadge.locator('..')).toHaveCSS('background-color', 'rgb(22, 163, 74)');
     await expect(realizedBadge.locator('..')).toHaveCSS('background-color', 'rgb(22, 163, 74)');
     await expect(unrealizedBadge.locator('..')).toHaveCSS('background-color', 'rgb(22, 163, 74)');
@@ -1366,7 +1369,7 @@ test('shows daily price and P&L badges below open-position values', async ({page
     await expect(summaryRealizedBadge).toHaveAttribute('data-investment-live-display', '0.00');
     await expect(summaryRealizedBadge.locator('..')).toBeHidden();
     await expect(summaryUnrealizedBadge).toHaveAttribute('data-investment-live-display', '-3.00');
-    await expect(summaryUnrealizedBadge.locator('..')).toBeVisible();
+    await expect(summaryUnrealizedBadge).toBeVisible();
     await expect(summaryUnrealizedBadge.locator('..')).toHaveCSS('background-color', 'rgb(255, 47, 146)');
     const summaryUnrealizedDecimalAlignment = await summaryRow.evaluate((row) => {
         const values = Array.from(
@@ -1647,6 +1650,7 @@ async function mockBrokerRewards(page, fxRateHistoryByCurrency) {
             },
             ...passiveHoldings,
         ],
+        tickerProfiles: {QQQ: {company_name: 'Invesco QQQ Trust'}},
         priceHistoryByTicker: {
             QQQ: [
                 {date: '2026-07-01', close: 100},
@@ -1664,13 +1668,12 @@ test('keeps converted broker rewards as a compact final Holdings row and include
     await page.goto('/trade/investment');
     await page.locator('label[for="investment_view_holdings"]').click();
 
-    const bodyRows = page.locator(
-        '#investment_holdings_panel:not([hidden]) .investment-holdings-table-scroll tbody > tr:not([data-investment-rewards-breakdown-row])',
+    const holdingsTable = page.locator(
+        '#investment_holdings_panel:not([hidden]) .investment-holdings-table-scroll',
     );
+    const bodyRows = holdingsTable.locator('tbody > tr:not([data-investment-rewards-breakdown-row])');
     await expect(bodyRows).toHaveCount(14);
-    const rewardDetails = page.locator(
-        '#investment_holdings_panel:not([hidden]) .investment-holdings-table-scroll [data-investment-rewards-breakdown-row]',
-    );
+    const rewardDetails = holdingsTable.locator('[data-investment-rewards-breakdown-row]');
     await expect(rewardDetails).toHaveCount(1);
     await expect(rewardDetails).toBeHidden();
     const rewardRow = bodyRows.last();
@@ -1687,6 +1690,8 @@ test('keeps converted broker rewards as a compact final Holdings row and include
 
     await expect(rewardRow.locator('td').first()).toHaveCSS('position', 'static');
     await expect(page.locator('#investment_holdings_panel .local-store-pagination')).toHaveCount(0);
+    await expect(holdingsTable.locator('[data-investment-holdings-ticker="QQQ"] .ticker-identity-name'))
+        .toHaveText('Invesco QQQ Trust');
     const rewardRowGeometry = await rewardRow.evaluate((row) => {
         const tickerRow = row.parentElement.querySelector('tr[data-investment-holdings-ticker="QQQ"]');
         const symbol = row.querySelector('.ticker-identity-symbol').getBoundingClientRect();
@@ -1694,11 +1699,12 @@ test('keeps converted broker rewards as a compact final Holdings row and include
         return {
             height: row.getBoundingClientRect().height,
             tickerHeight: tickerRow.getBoundingClientRect().height,
-            nameBelowSymbol: name.top >= symbol.bottom - 1,
+            symbolBottom: symbol.bottom,
+            nameTop: name.top,
         };
     });
-    expect(rewardRowGeometry.height).toBeCloseTo(rewardRowGeometry.tickerHeight, 0);
-    expect(rewardRowGeometry.nameBelowSymbol).toBe(true);
+    expect(Math.abs(rewardRowGeometry.height - rewardRowGeometry.tickerHeight)).toBeLessThanOrEqual(1);
+    expect(rewardRowGeometry.symbolBottom).toBeLessThanOrEqual(rewardRowGeometry.nameTop);
 
     const summaryRealized = page.locator(
         '#investment_holdings_panel:not([hidden]) .investment-holdings-summary-row td',

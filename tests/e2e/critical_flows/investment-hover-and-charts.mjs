@@ -1,4 +1,4 @@
-/* Code version: v1.0.9 */
+/* Code version: v1.0.10 */
 import {
     expect,
     test,
@@ -222,17 +222,20 @@ test('reuses Frosted Glass Overview Tooltip DOM on one valuation point', async (
         },
     });
     await page.goto('/trade/investment?view=holdings&summary=expanded');
+    await expect(page.locator('#workspace_modal_overlay')).toBeHidden();
     const canvas = page.locator('#investmentEquityChart');
     const tooltip = page.locator('[data-investment-chart-tooltip="1"]');
+    await expect(canvas).toHaveAttribute('data-investment-chart-ready', '1');
     await canvas.scrollIntoViewIfNeeded();
     await page.evaluate(() => document.fonts.ready);
     const readPoint = () => canvas.evaluate((node) => {
-        const element = window.Chart?.getChart(node)?.getDatasetMeta(0)?.data?.[0];
-        if (!element) return null;
+        const chart = window.Chart?.getChart(node);
+        const element = chart?.getDatasetMeta(0)?.data?.[0];
+        if (!element || !chart.width || !chart.height) return null;
         const center = element.getCenterPoint();
         const rect = node.getBoundingClientRect();
-        const x = rect.left + center.x;
-        const y = rect.top + center.y;
+        const x = rect.left + center.x * rect.width / chart.width;
+        const y = rect.top + center.y * rect.height / chart.height;
         return document.elementFromPoint(x, y) === node ? {x, y} : null;
     });
     let point = null;
@@ -242,6 +245,7 @@ test('reuses Frosted Glass Overview Tooltip DOM on one valuation point', async (
         await page.mouse.move(point.x, point.y);
         return (await tooltip.count()) > 0 && (await tooltip.getAttribute('class'))?.includes('is-visible');
     }).toBe(true);
+    await expect(tooltip).toHaveClass(/is-visible/);
     const hoverLine = page.locator('#investment_equity_chart [data-investment-equity-hover-line]');
     const hoverDateLabel = page.locator('#investment_equity_chart [data-investment-equity-hover-date-label]');
     await expect(hoverLine).toHaveClass(/is-visible/);
@@ -282,11 +286,10 @@ test('reuses Frosted Glass Overview Tooltip DOM on one valuation point', async (
         textAlign: 'center',
     });
 
-    // Wait for the initial tooltip layout before measuring reuse.
     await expect(tooltip).toHaveAttribute('data-investment-pnl-state', 'ready');
-    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-
-    await page.evaluate(() => {
+    await page.evaluate(async () => {
+        // Let the settled P&L tooltip finish its positioning draw first.
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         const chart = window.Chart?.getChart(document.querySelector('#investmentEquityChart'));
         if (!chart) return;
         const originalUpdate = chart.update.bind(chart);
@@ -533,6 +536,72 @@ test('keeps current broker snapshots out of historical Overview hover P&L', asyn
     ).toHaveText('100.00');
 });
 
+test('reconciles undated realized adjustments at the closed-market Holdings endpoint', async ({page}) => {
+    await page.clock.setFixedTime(new Date('2026-12-06T08:00:00Z'));
+    const scope = {broker: 'longbridge_hk', account: 'H99999999', ticker: 'QQQ', currency: 'USD'};
+    await mockInvestmentReadApis(page, {
+        brokers: [scope.broker],
+        transactions: [
+            {...scope, ledger_no: 1, date: '2026-11-02', type: 'buy', quantity: 10, price: 100, amount: -1_000},
+            {...scope, ledger_no: 2, date: '2026-11-09', type: 'sell', quantity: 5, price: 105, amount: 525},
+            {...scope, ledger_no: 3, date: '2026-11-16', type: 'sell', quantity: 5, price: 120, amount: 600},
+            {...scope, ledger_no: 4, date: '2026-11-16', type: 'dividend', amount: 25},
+            {...scope, ledger_no: 5, date: '2026-12-04', type: 'buy', ticker: 'SPY', quantity: 1, price: 150, amount: -150},
+        ],
+        priceHistoryByTicker: {QQQ: [
+            {date: '2026-11-02', close: 100}, {date: '2026-11-09', close: 105}, {date: '2026-11-16', close: 120},
+            {date: '2026-12-04', close: 150},
+        ], SPY: [{date: '2026-12-04', close: 150}]},
+        intradayRows: () => [],
+        brokerSummaries: {[scope.broker]: {
+            broker: scope.broker,
+            account: scope.account,
+            performance_snapshot_authoritative: true,
+            performance_snapshot: {QQQ: {
+                currency: 'USD', realized_total: '123.45', realized_total_includes_nonperformance: true,
+                calibration_source: 'user_confirmed_broker_performance_calibration', unrealized_total: '0',
+            }},
+        }},
+    });
+    await page.goto('/trade/investment?view=holdings&summary=expanded&summary-range=3m');
+    await expect(page.locator('#workspace_modal_overlay')).toBeHidden();
+    await expect(page.locator('#investmentEquityChart')).toHaveAttribute('data-investment-chart-ready', '1');
+    const tooltip = page.locator('[data-investment-chart-tooltip="1"]');
+    const tooltipValue = (key) => tooltip.locator(`[data-investment-tooltip-pnl="${key}"] .chart-tooltip-value`);
+    async function hoverDate(date) {
+        await expect.poll(() => page.evaluate((day) => (
+            window.Chart?.getChart(document.getElementById('investmentEquityChart'))
+                ?.data.labels.findIndex((label) => String(label).startsWith(day)) ?? -1
+        ), date)).toBeGreaterThanOrEqual(0);
+        const pointLocation = await page.evaluate((day) => {
+            const chart = window.Chart.getChart(document.getElementById('investmentEquityChart'));
+            const index = chart.data.labels.findIndex((label) => String(label).startsWith(day));
+            const point = chart.getDatasetMeta(0).data[index];
+            const canvas = chart.canvas.getBoundingClientRect();
+            return {x: canvas.left + point.x, y: canvas.top + point.y};
+        }, date);
+        await page.mouse.move(pointLocation.x, pointLocation.y);
+        await expect(tooltip).toHaveAttribute('data-investment-pnl-state', 'ready');
+    }
+
+    const realizedLabel = tooltip.locator('[data-investment-tooltip-pnl="realizedPnl"] .chart-tooltip-label');
+    await hoverDate('2026-11-09');
+    await expect(realizedLabel).toHaveText('Realized P&L (ledger)');
+    await expect(tooltipValue('realizedPnl')).toHaveText('25.00');
+    await expect(tooltipValue('cumulativePnl')).toHaveText('50.00');
+
+    await hoverDate('2026-11-16');
+    await expect(realizedLabel).toHaveText('Realized P&L');
+    await expect(tooltipValue('realizedPnl')).toHaveText('123.45');
+    await expect(tooltipValue('cumulativePnl')).toHaveText('123.45');
+
+    await hoverDate('2026-12-04');
+    await expect(page.locator('[data-investment-live-field="summary_realized_pnl"]')).toHaveText('123.45');
+    await expect(tooltipValue('realizedPnl')).toHaveText('123.45');
+    await expect(tooltipValue('unrealizedPnl')).toHaveText('0.00');
+    await expect(tooltipValue('cumulativePnl')).toHaveText('123.45');
+});
+
 test('Overview hover recognizes timed sales during the session and date-only sales at the next opening', async ({page}) => {
     await page.clock.setFixedTime(new Date('2026-11-22T18:00:00Z'));
     const scope = {broker: 'ibkr', account: 'TEST-001', ticker: 'QQQ', currency: 'USD'};
@@ -560,6 +629,11 @@ test('Overview hover recognizes timed sales during the session and date-only sal
     });
     await page.setViewportSize({width: 1_440, height: 960});
     await page.goto('/trade/investment?view=holdings&summary=expanded&summary-range=1m');
+    await expect(page.locator('#workspace_modal_overlay')).toBeHidden();
+    await expect.poll(() => page.locator('#investment_view_surface').evaluate((surface) => ({
+        height: surface.style.height,
+        overflow: surface.style.overflow,
+    }))).toEqual({height: '', overflow: ''});
     await expect(page.locator('#investmentEquityChart')).toHaveAttribute('data-investment-chart-ready', '1');
     const tooltip = page.locator('[data-investment-chart-tooltip="1"]');
     async function checkPnl(minute, expectedDay, values) {
@@ -594,7 +668,7 @@ test('Overview hover recognizes timed sales during the session and date-only sal
     });
 });
 
-test('shows daily 3M P&L on the first hover and when revisiting earlier dates', async ({page}) => {
+test('serves cached 3M historical P&L immediately across back-and-forth summary chart hovers', async ({page}) => {
     await page.clock.setFixedTime(new Date('2026-08-03T18:00:00Z'));
     await mockInvestmentReadApis(page, {
         transactions: [
@@ -614,7 +688,7 @@ test('shows daily 3M P&L on the first hover and when revisiting earlier dates', 
     await expect(page.locator('#workspace_modal_overlay')).toBeHidden();
     await expect(page.locator('#investment_equity_range_3m')).toBeChecked();
     const summaryCanvas = page.locator(
-        '#investment_equity_chart canvas#investmentEquityChart',
+        '#investment_holdings_panel thead tr.investment-holdings-summary-group td canvas#investmentEquityChart',
     );
     await expect(summaryCanvas).toBeVisible();
     await expect(summaryCanvas).toHaveAttribute('data-investment-chart-ready', '1');

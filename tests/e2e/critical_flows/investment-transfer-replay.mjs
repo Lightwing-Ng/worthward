@@ -1,4 +1,4 @@
-/* Code version: v1.3.4 */
+/* Code version: v1.3.5 */
 import {
     expect,
     test,
@@ -705,6 +705,7 @@ test('scopes an unbound Schwab receipt without blanking unaffected All brokers s
 
     const holdings = page.locator('#investment_holdings_panel');
     await expect(holdings).toBeVisible();
+    await expect(page.getByRole('radio', {name: 'Holdings'})).toBeChecked();
     await expect(holdings.locator('.investment-holdings-empty')).toHaveCount(0);
     const dramRow = page.locator('#investment_holdings_panel [data-table-scroll] tr[data-investment-holdings-ticker="DRAM"]');
     const qqqiRow = page.locator('#investment_holdings_panel [data-table-scroll] tr[data-investment-holdings-ticker="QQQI"]');
@@ -714,6 +715,7 @@ test('scopes an unbound Schwab receipt without blanking unaffected All brokers s
     await page.locator('label[for="investment_view_metrics"]').click();
     const metrics = page.locator('#investment_metrics_panel');
     await expect(metrics).toBeVisible();
+    await expect(page.getByRole('radio', {name: 'Metrics'})).toBeChecked();
     await expect(metrics).not.toContainText(
         'All brokers holdings, equity, and P&L are unavailable',
     );

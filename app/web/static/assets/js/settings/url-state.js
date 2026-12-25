@@ -1,10 +1,10 @@
 /**
  * Canonical Settings URL state parsing and serialization.
  *
- * Code version: v0.2.0
+ * Code version: v0.3.0
  */
 
-export const SETTINGS_URL_STATE_MODULE_VERSION = 'v0.2.0';
+export const SETTINGS_URL_STATE_MODULE_VERSION = 'v0.3.0';
 
 const SETTINGS_DEFAULT_SECTION = 'about';
 const SETTINGS_DEFAULT_TAB = 'current';
@@ -18,6 +18,7 @@ const SETTINGS_SECTIONS = new Set([
     'color-tokens',
     'material-tokens',
     'network',
+    'storage',
     'strategies',
     'email-smtp',
     'broker-access',

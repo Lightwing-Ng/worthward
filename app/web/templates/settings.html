@@ -1,4 +1,4 @@
-{# Code version: v0.20.4 #}
+{# Code version: v0.21.1 #}
 {% from "_collapse.html" import render_collapse %}
 {% extends "base.html" %}
 {% from "_macros.html" import render_notice_banner, render_switch with context %}
@@ -19,6 +19,7 @@
     'local-market-store',
     'material-tokens',
     'network',
+    'storage',
     'strategies',
     'style-tokens'
 ] %}
@@ -85,6 +86,10 @@
         <span class="settings-nav-icon-shell" aria-hidden="true"><span class="icon icon-settings-network"></span></span>
         <span class="settings-nav-label">{{ labels.network_self_check }}</span>
     </a>
+    <a href="{{ settings_urls.storage }}" class="settings-nav-item settings-nav-item-storage{% if settings_section == 'storage' %} is-active{% endif %}">
+        <span class="settings-nav-icon-shell" aria-hidden="true"><span class="icon icon-settings-storage"></span></span>
+        <span class="settings-nav-label">{{ translate_ui('Storage') }}</span>
+    </a>
     <a href="{{ settings_urls.strategies }}" class="settings-nav-item settings-nav-item-strategies{% if settings_section == 'strategies' %} is-active{% endif %}">
         <span class="settings-nav-icon-shell" aria-hidden="true"><span class="icon icon-settings-strategies"></span></span>
         <span class="settings-nav-label">{{ labels.strategy_settings }}</span>
@@ -97,7 +102,7 @@
 {% endblock %}
 
 {% block page_scripts %}
-<script type="module" src="{{ url_for('static', filename='assets/js/settings.js', v=version ~ '-settings-js-v0.28.9') }}"></script>
+<script type="module" src="{{ url_for('static', filename='assets/js/settings.js', v=version ~ '-settings-js-v0.29.1') }}"></script>
 {% endblock %}
 
 {% block workspace_content %}
@@ -125,6 +130,8 @@
     {% include "settings/_font_tokens.html" %}
     {% elif settings_section == "network" %}
     {% include "settings/_network.html" %}
+    {% elif settings_section == "storage" %}
+    {% include "settings/_storage.html" %}
     {% elif settings_section == "strategies" %}
     {% include "settings/_strategies.html" %}
     {% elif settings_section == "email-smtp" %}

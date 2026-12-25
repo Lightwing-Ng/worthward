@@ -1,4 +1,4 @@
-/* Code version: v1.2.3 */
+/* Code version: v1.2.4 */
 import {
     expect,
     test,
@@ -512,6 +512,10 @@ test('pins the Bayesian overview origin on primary press, mouse click, and touch
     await pinnedIndex('A normal mouse click must pin the origin');
     await page.mouse.click(anchor.x, anchor.y, {button: 'right'});
     const contextMenu = page.locator('#chart_context_menu');
+    await expect(contextMenu).toBeVisible();
+    // The pin snaps the pan back to zero. Its queued scroll can reach the
+    // document after the context menu opens at the new canvas position.
+    await page.locator('[data-backtest-trade-chart-stack]').dispatchEvent('scroll', {bubbles: false});
     await expect(contextMenu).toBeVisible();
     await expect(contextMenu.locator('[data-chart-context-action="download-svg"]'))
         .toHaveText('Download SVG');

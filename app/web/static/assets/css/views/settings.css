@@ -1,4 +1,38 @@
-/* Code version: v0.40.2 */
+/* Code version: v0.41.2 */
+
+.icon-settings-storage {
+    mask: url("/static/images/folder.fill.svg") center/contain no-repeat;
+    -webkit-mask: url("/static/images/folder.fill.svg") center/contain no-repeat;
+}
+
+.icon-settings-encrypted {
+    mask: url("/static/images/lock.shield.fill.svg") center/contain no-repeat;
+    -webkit-mask: url("/static/images/lock.shield.fill.svg") center/contain no-repeat;
+}
+
+[data-project-storage] {
+    grid-template-columns: minmax(0, 1fr);
+    overflow-wrap: anywhere;
+}
+
+[data-project-storage] input,
+[data-project-storage] button {
+    font-family: var(--font-family-base);
+}
+
+[data-project-storage] .field > label,
+[data-project-storage] .settings-service-meta {
+    margin: 0;
+}
+
+[data-project-storage] .settings-form-actions {
+    width: min(100%, var(--layout-control-width));
+}
+
+[data-project-storage] [data-storage-count] {
+    color: var(--accent-text);
+    margin-inline-start: 6px;
+}
 
 .style-token-allocation-demo {
     display: grid;
@@ -289,6 +323,7 @@
     overflow: clip;
 }
 
+.settings-shell-storage,
 .settings-shell-broker-access,
 .settings-shell-email-smtp {
     --settings-shell-content-max-width: var(--layout-content-width);

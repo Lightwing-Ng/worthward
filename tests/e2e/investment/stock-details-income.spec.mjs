@@ -1,6 +1,12 @@
-/* Cash postings and trading results in the Stock details tooltip. Code version: v1.0.2 */
+/* Cash postings and trading results in the Stock details tooltip. Code version: v1.0.3 */
 import {expect, test} from '@playwright/test';
 import {mockInvestmentReadApis} from '../critical_flows/support.mjs';
+
+async function openStockDetails(page) {
+    await page.goto('/trade/investment?view=holdings&ticker=QQQI&range=auto');
+    await expect(page.locator('#investment_startup')).toHaveJSProperty('hidden', true);
+    await expect(page.locator('#investment_holdings_panel .investment-holdings-summary-row')).toBeVisible();
+}
 
 function stockTooltip(page) {
     const chart = page.locator('#stock_panel .investment-stock-details-price-chart-canvas');
@@ -44,8 +50,7 @@ test('Stock details separates cumulative net dividends and trading P&L at the ho
         priceHistoryByTicker: {[ticker]: days.map(date => ({date, close: 51}))},
         intradayRows: () => [],
     });
-    await page.goto('/trade/investment?view=holdings&ticker=QQQI&range=auto');
-    await expect(page.locator('#investment_holdings_panel .investment-holdings-summary-row')).toBeVisible();
+    await openStockDetails(page);
     const {hover, tooltip} = stockTooltip(page);
     await hover(days[0], '0.00', '0.00', '0.00');
     await hover(days[2], '9.00', '-6.00', '3.00');
@@ -75,8 +80,7 @@ test('an overnight point uses its trading date for income without changing the p
         }],
         intradayRows: () => [],
     });
-    await page.goto('/trade/investment?view=holdings&ticker=QQQI&range=auto');
-    await expect(page.locator('#investment_holdings_panel .investment-holdings-summary-row')).toBeVisible();
+    await openStockDetails(page);
     const {hover, tooltip} = stockTooltip(page);
     await hover('2026-12-21 21:39', '25.00', '0.00', '25.00');
     await expect(tooltip.locator('.chart-tooltip-date')).toContainText('21 Dec 2026');
@@ -113,8 +117,7 @@ for (const live of [true, false]) {
             }] : [],
             intradayRows: () => [],
         });
-        await page.goto('/trade/investment?view=holdings&ticker=QQQI&range=auto');
-        await expect(page.locator('#investment_holdings_panel .investment-holdings-summary-row')).toBeVisible();
+        await openStockDetails(page);
         await expect(page.locator('#workspace_modal_overlay')).toBeHidden();
         const canvas = page.locator('#stock_panel .investment-stock-details-price-chart-canvas');
         await expect(canvas).toBeVisible();

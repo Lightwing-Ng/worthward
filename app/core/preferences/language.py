@@ -1,7 +1,7 @@
 """
 Language preference persistence and translation helpers.
 
-Code version: v0.14.1
+Code version: v0.17.1
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from typing import Any, Literal
 
 from app.core.config import SETTINGS_STORE_DIR
+from app.core.preferences.storage_language import STORAGE_TRANSLATIONS
 from app.core.preferences.store import LEGACY_SECTION_PATHS, load_settings_section, save_settings_section
 
 LanguageCode = Literal["en", "zh_hant_hk", "zh_hans_cn"]
@@ -181,6 +182,8 @@ SETTINGS_TRANSLATION_ROWS = _build_translation_rows(
         ("US overnight prices are excluded", "目前區間未包含美股夜盤行情", "当前区间未包含美股夜盘行情"),
         ("Live price", "即時價格", "实时价格"),
         ("No minute prices for this trading date", "該交易日暫無分鐘行情", "该交易日暂无分钟行情"),
+        ("{currency} per ADS", "每份 ADS 以 {currency} 報價", "每份 ADS 以 {currency} 报价"),
+        ("1 ADS = {shares} ordinary shares", "1 份 ADS 對應 {shares} 股普通股", "1 份 ADS 对应 {shares} 股普通股"),
         ("Ticker comparison", "股票代號比較", "股票代码比较"),
         ("Price comparisons support up to 5 tickers. Remove an extra ticker before switching.", "價格比較最多支援 5 個股票代號。切換前請移除多餘的股票代號。", "价格比较最多支持 5 个股票代码。切换前请移除多余的股票代码。"),
         ("Resolve the highlighted ticker before switching metrics.", "切換指標前請先修正醒目的股票代號。", "切换指标前请先修正突出显示的股票代码。"),
@@ -690,7 +693,9 @@ SETTINGS_TRANSLATION_ROWS = _build_translation_rows(
     )
 )
 
-DEFAULT_TRANSLATION_ROWS = DEFAULT_TRANSLATION_ROWS + SETTINGS_TRANSLATION_ROWS
+DEFAULT_TRANSLATION_ROWS = DEFAULT_TRANSLATION_ROWS + SETTINGS_TRANSLATION_ROWS + _build_translation_rows(
+    STORAGE_TRANSLATIONS
+)
 
 
 TRANSLATION_KEY_ALIASES = {

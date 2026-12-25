@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-# Code version: v1.7.0
+# Code version: v1.7.1
 
 set -euo pipefail
 
@@ -76,6 +76,6 @@ export WORTHWARD_DEBUG="0"
 
 PYTHONPATH="$ROOT_DIR" "$PYTHON_BIN" "$ROOT_DIR/scripts/seed_e2e_market_store.py" "$WORTHWARD_MARKET_STORE_DIR"
 
-"$PYTHON_BIN" "$ROOT_DIR/main.py" &
+PYTHONPATH="$ROOT_DIR" "$PYTHON_BIN" -m scripts.e2e_fixture_app &
 APP_PID="$!"
 wait "$APP_PID"

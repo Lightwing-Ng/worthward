@@ -1,6 +1,6 @@
 """Build the workspace web-runtime context.
 
-Code version: v0.6.1
+Code version: v0.7.1
 """
 
 from __future__ import annotations
@@ -378,6 +378,8 @@ def build_workspace_context(context: dict[str, object]) -> dict[str, object]:
                 settings_title = translate_ui("Broker access")
             elif settings_section == "local-market-store":
                 settings_title = labels["local_market_store"]
+            elif settings_section == "storage":
+                settings_title = translate_ui("Storage")
             elif settings_section == "clear-caches":
                 settings_title = translate_ui("Clear caches")
             elif settings_section == "style-tokens":
@@ -1142,6 +1144,14 @@ def build_workspace_context(context: dict[str, object]) -> dict[str, object]:
                             )
                             if not target_trading_date:
                                 raise ValueError("Select a shared trading date.")
+                            if (
+                                exact_start
+                                and date_constraints.message
+                                and c.pd.Timestamp(exact_start).date()
+                                != c.pd.Timestamp(target_trading_date).date()
+                            ):
+                                adjustment = date_constraints.message
+                                notice = f"{notice} {adjustment}" if notice else adjustment
                             live_session_date = c.current_one_day_compare_trading_date(
                                 validated_tickers, c.pd.Timestamp.now(tz="Asia/Shanghai"),
                                 include_overnight=include_overnight,
@@ -1341,7 +1351,10 @@ def build_workspace_context(context: dict[str, object]) -> dict[str, object]:
                                         "Unable to load the current comparison session: %s", exc
                                     )
                                 else:
-                                    has_current_calendar_data = bool(scheduled_exchange_windows and include_overnight) or any(
+                                    has_current_calendar_data = bool(
+                                        scheduled_exchange_windows
+                                        and (include_overnight or len(selected_markets) > 1)
+                                    ) or any(
                                         source != "pending" for source in current_sources
                                     )
                                 if has_current_calendar_data:

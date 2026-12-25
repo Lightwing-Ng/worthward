@@ -1,7 +1,7 @@
 """
 Comparison and return-series logic.
 
-Code version: v0.17.0
+Code version: v0.18.0
 """
 
 from __future__ import annotations
@@ -13,8 +13,10 @@ import pandas as pd
 from app.core.config import PERIOD_OFFSETS
 from app.core.markets.calendar import nyse_exchange_overnight_windows, nyse_market_session_state
 from app.core.markets.identity import (
+    PRICE_QUOTE_CURRENCY_ATTR,
     infer_ticker_market,
     market_timezone_for_ticker,
+    resolve_quote_unit,
 )
 from app.core.markets.sessions import (
     market_included_bar_segments,
@@ -977,6 +979,9 @@ def build_series_payload(
         daily_history: pd.DataFrame | None = None,
         dividend_mode: str = "price",
 ) -> SeriesPayload:
+    quote_unit = resolve_quote_unit(
+        ticker, provider_currency=dataset.attrs.get(PRICE_QUOTE_CURRENCY_ATTR),
+    )
     has_intraday_timestamps = dataset["Date"].map(
         lambda value: pd.Timestamp(value).hour != 0 or pd.Timestamp(value).minute != 0
     ).any()
@@ -1101,6 +1106,8 @@ def build_series_payload(
             candlestick_prices.append(price_candlestick)
     return SeriesPayload(
         ticker=ticker.upper(),
+        quote_currency=quote_unit.currency,
+        ordinary_shares_per_unit=quote_unit.ordinary_shares_per_unit,
         dates=dataset["Date"].map(
             lambda value: format_display_datetime(value) if has_intraday_timestamps else format_display_date(value)
         ).tolist(),

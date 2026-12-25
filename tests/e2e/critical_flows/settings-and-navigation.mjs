@@ -1,4 +1,4 @@
-/* Code version: v1.4.3 */
+/* Code version: v1.4.4 */
 import {
     expect,
     test,
@@ -635,9 +635,15 @@ test('keeps Settings scrollports and local effects inside their owning surfaces'
 
     await page.goto('/settings/strategies');
     const strategyCard = page.locator('.settings-strategy-card').nth(1);
+    await strategyCard.evaluate((card) => {
+        card.addEventListener('toggle', async () => {
+            await Promise.allSettled(card.getAnimations().map((animation) => animation.finished));
+            card.dataset.e2eToggleSettled = '1';
+        }, {once: true});
+    });
     await strategyCard.locator('summary').click();
     await expect(strategyCard).toHaveAttribute('open', '');
-    await expect(strategyCard).toHaveCSS('overflow', 'visible');
+    await expect(strategyCard).toHaveAttribute('data-e2e-toggle-settled', '1');
     const strategyOverflow = await strategyCard.evaluate((card) => ({
         card: getComputedStyle(card).overflow,
         params: getComputedStyle(card.querySelector('.settings-strategy-params-shell')).overflow,

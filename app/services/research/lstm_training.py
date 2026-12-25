@@ -1,6 +1,6 @@
 """Durable local LSTM training launch and history service.
 
-Code version: v0.11.0
+Code version: v0.11.1
 
 The browser action trains exactly the submitted form state so the completed
 configuration can be observed in LSTM Price Field. Genetic search remains an
@@ -34,6 +34,7 @@ from app.infrastructure.compute_jobs import (
     matching_run_directories,
     project_compute_workspace_root,
     read_json_object,
+    summarize_training_progress,
     write_json_atomic,
 )
 from app.infrastructure.storage import has_valid_ticker_format, normalize_ticker
@@ -472,6 +473,16 @@ class LstmTrainingManager:
             effective_status = "starting"
         else:
             effective_status = "unknown"
+        progress = self._progress_summary(status, effective_status)
+        completion_error = None
+        if effective_status == "completed":
+            if not result or result.get("status", "completed") != "completed":
+                completion_error = "The training run has no durable completed result."
+            elif progress["percent"] != 100.0:
+                completion_error = "The completed training result conflicts with its measured progress."
+            if completion_error:
+                effective_status = "failed_closed"
+                progress = self._progress_summary(status, effective_status)
         launch_error = None
         if effective_status in {"unknown", "stale"} and launch:
             launch_error = self._launch_error(state)
@@ -544,12 +555,12 @@ class LstmTrainingManager:
             "accuracy_label": accuracy_label,
             "device": best.get("device") if best else None,
             "status": effective_status,
-            "phase": str(status.get("phase") or effective_status),
+            "phase": effective_status if completion_error else str(status.get("phase") or effective_status),
             "active": effective_status in ACTIVE_STATUSES,
             "pid": pid,
             "started_at": started_at,
             "updated_at": updated_at,
-            "completed_at": str(result.get("completed_at") or status.get("completed_at") or ""),
+            "completed_at": "" if completion_error else str(result.get("completed_at") or status.get("completed_at") or ""),
             "elapsed_seconds": status.get("elapsed_seconds"),
             "duration_seconds": status.get("duration_seconds") or request.get("duration_seconds"),
             "generation": status.get("generation"),
@@ -558,9 +569,9 @@ class LstmTrainingManager:
             "selected_params": selected_params,
             "base_params": base_params,
             "result_available": (state / "result.sqlite3").is_file(),
-            "progress": self._progress_summary(status, effective_status),
+            "progress": progress,
             "files": self._training_files(state),
-            "error": str(status.get("error") or launch_error or "") or None,
+            "error": str(status.get("error") or completion_error or launch_error or "") or None,
         }
 
     @staticmethod
@@ -627,20 +638,7 @@ class LstmTrainingManager:
 
     @staticmethod
     def _progress_summary(status: Mapping[str, Any], effective_status: str) -> dict[str, Any]:
-        progress = status.get("progress")
-        summary: dict[str, Any] = {"percent": None}
-        if isinstance(progress, Mapping):
-            completed, total = progress.get("completed"), progress.get("total")
-            if (
-                type(completed) is int and type(total) is int
-                and 0 <= completed <= total and total > 0
-            ):
-                percent = round(completed / total * 100, 1)
-                if math.isfinite(percent):
-                    summary = {"completed": completed, "total": total, "unit": "origins", "percent": percent}
-        if effective_status == "completed":
-            summary["percent"] = 100.0
-        return summary
+        return summarize_training_progress(status.get("progress"), finished=effective_status == "completed")
 
     @staticmethod
     def _training_files(state: Path) -> list[dict[str, Any]]:

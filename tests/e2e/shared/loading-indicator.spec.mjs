@@ -1,4 +1,4 @@
-/* Code version: v1.0.2 */
+/* Code version: v1.0.4 */
 import {expect, test} from '@playwright/test';
 import {mockInvestmentReadApis} from '../critical_flows/support.mjs';
 
@@ -242,6 +242,177 @@ const holdingsCases = [
     {width: 1006, height: 500, touch: false, theme: 'light', motion: 'reduce'},
 ];
 
+const holdingsDeepLink = '/trade/investment?view=holdings&ticker=QQQI&range=3m';
+
+test('Holdings progress preserves the completion boundary in its visible ring and accessible readings', {tag: '@task-progress'}, async ({page}) => {
+    await page.emulateMedia({reducedMotion: 'reduce'});
+    await mockInvestmentReadApis(page);
+    await page.goto('/trade/investment?view=holdings');
+    const overlay = page.locator('#workspace_modal_overlay');
+    const indicator = page.locator('#workspace_modal_overlay_icon');
+    const copy = page.locator('#workspace_modal_overlay_copy');
+    await expect(page.locator('#investment_holdings_panel')).toBeVisible();
+    await expect(overlay).toBeHidden();
+
+    // Holdings currently has four actual loading steps. Feed the exact boundary
+    // counts into its production renderer using the isolated page's modal nodes.
+    await page.evaluate(async () => {
+        const {createInvestmentStockHistoryFilterRuntime} = await import(
+            '/static/assets/js/investment/runtime/stock-history-filters.js'
+        );
+        const runtime = createInvestmentStockHistoryFilterRuntime({
+            state: {},
+            workspaceModalOverlay: document.getElementById('workspace_modal_overlay'),
+            workspaceModalOverlayTitle: document.getElementById('workspace_modal_overlay_title'),
+            workspaceModalOverlayCopy: document.getElementById('workspace_modal_overlay_copy'),
+            workspaceModalOverlayIcon: document.getElementById('workspace_modal_overlay_icon'),
+            WORKSPACE_MODAL_DEFAULT_ICON_CLASS: 'icon workspace-modal-icon',
+            INVESTMENT_LOADING_MODAL_TITLE: 'Loading investment data',
+            INVESTMENT_LOADING_MODAL_COPY: 'Reading activity.',
+            INVESTMENT_LOADING_MODAL_ICON_CLASS: 'suggestion-loading-spinner',
+        });
+        const owner = runtime.showInvestmentLoadingModal({determinate: true});
+        window.updateHoldingsProgressForTest = (completed, label) => {
+            runtime.updateInvestmentLoadingProgress({completed, total: 100_000_000, label, owner});
+        };
+    });
+
+    await page.evaluate(() => window.updateHoldingsProgressForTest(99_999_999, 'One step remains.'));
+    await expect(overlay).toBeVisible();
+    await expect(copy).toHaveText('99999999 of 100000000 loading steps complete. One step remains.');
+    await expectDeterminate(indicator, 99.9);
+    await expect(indicator).toHaveAttribute('data-loading-progress', '99.9');
+    await expect(indicator).toHaveAttribute('aria-valuetext', '99999999 of 100000000 loading steps complete. One step remains.');
+    const arc = indicator.locator('[data-loading-arc]');
+    await expect(arc).toBeVisible();
+    const remainingGap = await arc.evaluate((node) => {
+        const style = getComputedStyle(node);
+        const radius = node.r.baseVal.value;
+        const caps = 2 * radius * Math.asin(parseFloat(style.strokeWidth) / (2 * radius));
+        return 2 * Math.PI * radius - caps - parseFloat(style.strokeDasharray);
+    });
+    expect(remainingGap).toBeGreaterThanOrEqual(1);
+
+    await page.evaluate(() => window.updateHoldingsProgressForTest(100_000_000, 'Holdings are ready.'));
+    await expect(copy).toHaveText('100000000 of 100000000 loading steps complete. Holdings are ready.');
+    await expectDeterminate(indicator, 100);
+    await expect(indicator).toHaveAttribute('data-loading-progress', '100');
+    await expect(indicator).toHaveAttribute('aria-valuetext', '100000000 of 100000000 loading steps complete. Holdings are ready.');
+    await expect(arc).toHaveCSS('stroke-dasharray', 'none');
+    await expect(arc).toBeVisible();
+});
+
+test('a Holdings deep link paints its skeleton while Chart.js is still loading', async ({page}) => {
+    const chart = deferred();
+    const transactions = deferred();
+    await mockInvestmentReadApis(page, {
+        transactions: [{
+            ledger_no: 1, broker: 'ibkr', date: '2026-11-09', type: 'buy',
+            ticker: 'QQQI', currency: 'USD', quantity: 5, price: 100, amount: -500,
+        }],
+        summary: {position_snapshot_authoritative: true, position_snapshot_as_of: '2026-11-09'},
+        positionSnapshot: {QQQI: {quantity: '5', market_value: '500', last_price: '100'}},
+        priceHistoryByTicker: {QQQI: [{date: '2026-11-09', close: 100}]},
+        intradayRows: () => [],
+    });
+    await page.route('**/vendor/chart/chart.umd.min.js?*', async (route) => {
+        await chart.promise;
+        await route.continue();
+    });
+    await page.route('**/api/investment/transactions*', async (route) => {
+        await transactions.promise;
+        await route.fallback();
+    });
+
+    const skeleton = page.locator('#investment_startup_state');
+    const overlay = page.locator('#workspace_modal_overlay');
+    try {
+        await page.goto(holdingsDeepLink, {waitUntil: 'commit'});
+        await expect(skeleton).toBeVisible();
+        await expect(overlay).toBeHidden();
+        expect(await page.evaluate(() => window.Chart)).toBeUndefined();
+
+        chart.resolve();
+        await expect(overlay).toBeVisible();
+        await expectDeterminate(page.locator('#workspace_modal_overlay_icon'), 0);
+        await expect(skeleton).toBeVisible();
+
+        transactions.resolve();
+        await expect(overlay).toBeHidden();
+        await expect(skeleton).toBeHidden();
+        await expect(page.locator('#investment_holdings_panel [data-table-scroll] [data-table-body] tr[data-investment-holdings-ticker="QQQI"]')).toBeVisible();
+        await expect(page.locator('#investment_holdings_panel tr[data-investment-holding-detail="QQQI"] #stock_panel')).toBeVisible();
+        await expect(page.locator('#investment_stock_details_range_3m')).toBeChecked();
+    } finally {
+        chart.resolve();
+        transactions.resolve();
+    }
+});
+
+test('a blocked Investment module shows a retry link for the same deep link', async ({page}) => {
+    await mockInvestmentReadApis(page);
+    let blockEntry = true;
+    await page.route('**/assets/js/investment.js?*', (route) => blockEntry ? route.abort() : route.continue());
+    await page.goto(holdingsDeepLink);
+    await expect(page.locator('#investment_startup_state')).toBeHidden();
+    await expect(page.getByRole('alert')).toHaveText('Investment could not start.');
+    const retry = page.getByRole('link', {name: 'Retry'});
+    await expect(retry).toHaveAttribute('href', holdingsDeepLink);
+
+    blockEntry = false;
+    await retry.click();
+    await expect(page.locator('#investment_startup')).toBeHidden();
+    await expect(page.locator('#investment_holdings_panel')).toBeVisible();
+});
+
+test('a Holdings deep link opened in the background starts once when shown', async ({page}) => {
+    await page.addInitScript(() => {
+        window.holdingsTabVisibility = 'hidden';
+        Object.defineProperty(document, 'visibilityState', {
+            get: () => window.holdingsTabVisibility,
+        });
+    });
+    await mockInvestmentReadApis(page);
+    const transactions = deferred();
+    let transactionRequests = 0;
+    await page.route('**/api/investment/transactions*', async (route) => {
+        transactionRequests += 1;
+        await transactions.promise;
+        await route.fallback();
+    });
+    const overlay = page.locator('#workspace_modal_overlay');
+    try {
+        await page.goto(holdingsDeepLink);
+        await expect(page.locator('#investment_startup_state')).toBeVisible();
+        await expect(overlay).toBeHidden();
+        expect(transactionRequests).toBe(0);
+
+        await page.evaluate(() => {
+            window.holdingsTabVisibility = 'visible';
+            document.dispatchEvent(new Event('visibilitychange'));
+        });
+        await expect(overlay).toBeVisible();
+        await expect.poll(() => transactionRequests).toBe(1);
+        await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow')));
+        await expect(overlay).toBeVisible();
+        await page.evaluate(() => {
+            window.dispatchEvent(new PageTransitionEvent('pagehide', {persisted: true}));
+            window.dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true}));
+            document.dispatchEvent(new Event('visibilitychange'));
+        });
+        await expect(overlay).toBeVisible();
+        await expectDeterminate(page.locator('#workspace_modal_overlay_icon'), 0);
+
+        transactions.resolve();
+        await expect(overlay).toBeHidden();
+        await expect(page.locator('#investment_startup')).toBeHidden();
+        await expect(page.locator('#investment_holdings_panel')).toBeVisible();
+        expect(transactionRequests).toBe(1);
+    } finally {
+        transactions.resolve();
+    }
+});
+
 for (const viewport of holdingsCases) {
     test(`Holdings progress waits for completed work at ${viewport.width}x${viewport.height} ${viewport.theme}`, async ({browser}, testInfo) => {
         const context = await browser.newContext({
@@ -351,6 +522,9 @@ test('failed Holdings reads never complete and a subsequent load starts again at
         const overlay = page.locator('#workspace_modal_overlay');
         const indicator = page.locator('#workspace_modal_overlay_icon');
         await expectDeterminate(indicator, 0);
+        await page.evaluate(() => {
+            Object.defineProperty(document, 'visibilityState', {get: () => 'hidden'});
+        });
         gate.resolve();
         await expect(overlay).toBeHidden();
         expect(await readCompletedSteps(page)).toEqual([0]);
@@ -359,9 +533,9 @@ test('failed Holdings reads never complete and a subsequent load starts again at
 
         shouldFail = false;
         gate = deferred();
-        await page.reload();
+        await page.getByRole('link', {name: 'Retry'}).click();
         await expect(overlay).toBeVisible();
-        // The loading task can start before pageshow fires on a fast reload.
+        // The loading task can start before pageshow fires when a retry loads quickly.
         for (const persisted of [false, true]) {
             await page.evaluate((restored) => {
                 window.dispatchEvent(new PageTransitionEvent('pageshow', {persisted: restored}));

@@ -1,8 +1,9 @@
 /**
  * Investment transaction and valuation helpers.
  *
- * Code version: v1.129.0
+ * Code version: v1.130.1
  * - Changed: Allow verified Yahoo quotes across all active US sessions.
+ * - Added: Historical charts can reuse the scoped position replay.
  * - Fixed: Keep current valuations and account-level realized FX consistent.
  * - Added: Pass explicit lot assignments into portfolio sell attribution.
  * - Added: Independent portfolio sell attribution for Stock details.
@@ -254,22 +255,22 @@
 
 import {
     createInvestmentCoreCashUtils,
-} from './data-utils/core-cash.js?v=investment-data-utils-core-cash-v1.6.0';
+} from './data-utils/core-cash.js?v=investment-data-utils-core-cash-v1.6.1';
 import {
     createInvestmentInterestAccrualUtils,
 } from './data-utils/interest-accruals.js?v=investment-data-utils-interest-accruals-v1.0.0';
 import {
     createInvestmentPositionValuationUtils,
-} from './data-utils/position-valuation.js?v=investment-data-utils-position-valuation-v1.3.8';
+} from './data-utils/position-valuation.js?v=investment-data-utils-position-valuation-v1.3.9';
 import {
     createInvestmentReconciliationUtils,
-} from './data-utils/reconciliation.js?v=investment-data-utils-reconciliation-v1.8.1';
+} from './data-utils/reconciliation.js?v=investment-data-utils-reconciliation-v1.9.0';
 import {
     buildInvestmentPortfolioSellAttribution,
 } from './data-utils/portfolio-attribution.js?v=investment-data-utils-portfolio-attribution-v1.1.0';
 import {
     createInvestmentSummaryUtils,
-} from './data-utils/summaries.js?v=investment-data-utils-summaries-v1.5.0';
+} from './data-utils/summaries.js?v=investment-data-utils-summaries-v1.7.0';
 import {
     createInvestmentTransactionPresentationUtils,
 } from './data-utils/transaction-presentation.js?v=investment-data-utils-transaction-presentation-v1.5.1';
@@ -647,6 +648,7 @@ export function createInvestmentDataUtils({
         getLongbridgeHkCashEquivalentSyntheticTicker,
         isUsmartHkFractionalSharesTransaction,
         getNormalizedTransactionType,
+        isSchwabMarginInterest,
         getHsbcDebitCardCashbackCategory,
         getTransactionAmount,
         getInvestmentInternalTransferAggregateBridgeAmount,
@@ -800,6 +802,7 @@ export function createInvestmentDataUtils({
         getLongbridgeHkCashEquivalentSyntheticTicker,
         isUsmartHkFractionalSharesTransaction,
         getNormalizedTransactionType,
+        isSchwabMarginInterest,
         getHsbcDebitCardCashbackCategory,
         getTransactionAmount,
         getInvestmentInternalTransferAggregateBridgeAmount,
@@ -839,7 +842,7 @@ export function createInvestmentDataUtils({
     };
 }
 
-export const INVESTMENT_DATA_UTILS_MODULE_VERSION = 'v1.129.0';
+export const INVESTMENT_DATA_UTILS_MODULE_VERSION = 'v1.130.1';
 
 export function isInvestmentRealizedPnlUnavailable(summary) {
     if (typeof summary?.realizedPnlUnavailable === 'boolean') {

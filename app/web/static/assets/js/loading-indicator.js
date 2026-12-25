@@ -1,8 +1,8 @@
-/* Code version: v1.0.0 */
+/* Code version: v1.0.1 */
 (function (globalScope) {
     "use strict";
 
-    if (globalScope.WORTHWARD_LOADING_INDICATOR?.version === "v1.0.0") return;
+    if (globalScope.WORTHWARD_LOADING_INDICATOR?.version === "v1.0.1") return;
 
     const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
     const CENTER = 12;
@@ -12,6 +12,7 @@
     const REFERENCE_PROGRESS = 75;
     const REFERENCE_ARC_LENGTH = 39;
     const CAP_LENGTH = 2 * RADIUS * Math.asin(STROKE_WIDTH / (2 * RADIUS));
+    const MINIMUM_REMAINING_GAP = 1;
     const ACCESSIBLE_ATTRIBUTES = [
         "role", "aria-hidden", "aria-label", "aria-valuemin", "aria-valuemax",
         "aria-valuenow", "aria-valuetext",
@@ -74,15 +75,15 @@
 
     function arcLength(progress) {
         // Round caps have a visible angular footprint. Interpolate from that
-        // exact dot footprint, through the original 39-unit arc at 75%, to the
-        // point where the caps meet. At 100% an undashed circle removes the seam.
+        // exact dot footprint through the original 39-unit arc at 75%. Leave a
+        // visible gap until true completion switches to an undashed circle.
         // This calibration preserves the approved SVG instead of claiming that
         // its rounded 39-unit centerline is exactly 75% of the circumference.
         if (progress <= REFERENCE_PROGRESS) {
             return REFERENCE_ARC_LENGTH * progress / REFERENCE_PROGRESS;
         }
         return REFERENCE_ARC_LENGTH
-            + (CIRCUMFERENCE - CAP_LENGTH - REFERENCE_ARC_LENGTH)
+            + (CIRCUMFERENCE - CAP_LENGTH - MINIMUM_REMAINING_GAP - REFERENCE_ARC_LENGTH)
                 * (progress - REFERENCE_PROGRESS) / (100 - REFERENCE_PROGRESS);
     }
 
@@ -140,7 +141,7 @@
     }
 
     globalScope.WORTHWARD_LOADING_INDICATOR = Object.freeze({
-        version: "v1.0.0",
+        version: "v1.0.1",
         setProgress,
     });
 })(typeof window === "undefined" ? globalThis : window);

@@ -1,13 +1,13 @@
 /**
  * Share-card capture and linked-hover interactions.
  *
- * Code version: v1.2.1
+ * Code version: v1.2.3
  * - Fixed: Reveal linked history rows below the fixed column filters.
  * - Changed: Share the portfolio chart from the expanded Holdings summary.
  * - Added: Extracted from the Investment workspace composition root.
  */
 
-import {getInvestmentTableViewport} from '../layout.js?v=investment-layout-v1.8.1';
+import {getInvestmentTableViewport} from '../layout.js?v=investment-layout-v1.8.2';
 
 export function createInvestmentShareLinkedHoverRuntime(runtime) {
 function getInvestmentShareViewTitle(view = runtime.state.activeInvestmentView) {

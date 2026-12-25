@@ -1,6 +1,9 @@
-"""Factories for test market data and results. Code version: v1.5.0."""
+"""Factories for test market data and results. Code version: v1.6.0."""
 
 from __future__ import annotations
+
+from pathlib import Path
+import tempfile
 
 import numpy as np
 import pandas as pd
@@ -14,6 +17,14 @@ _TICKER_BASE_PRICES: dict[str, float] = {
     "NVDA": 300.0,
     "DRAM": 25.0,
 }
+
+
+def write_intraday_stores(frames_by_ticker: dict[str, pd.DataFrame]) -> tempfile.TemporaryDirectory[str]:
+    tempdir = tempfile.TemporaryDirectory()
+    root = Path(tempdir.name)
+    for ticker, frame in frames_by_ticker.items():
+        frame.to_parquet(root / f"{ticker}.parquet", index=False)
+    return tempdir
 
 
 class FakeStrategy:

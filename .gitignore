@@ -82,3 +82,26 @@ test-results/
 
 # Interrupted patch-operation backups.
 .*.agent-backup-*.tmp
+
+# Protect local paths even when a directory is replaced by a compatibility link.
+/.worthward-data-root
+/.worthward-backup-root
+/.worthward-backup-root.*.tmp
+/.worthward-data-root.*.tmp
+/settings_store
+/.lb-home
+/outputs
+/private
+/.env
+/.env.*
+!/.env.example
+
+# Runtime databases, sidecars, and portable ledger copies outside their usual stores.
+*.sqlite3
+*.sqlite3-*
+*.sqlite3.bak
+*.sqlite3.*.bak
+*.parquet
+*.parquet.bak
+*.parquet.*.bak
+investment_evidence/

@@ -1,33 +1,17 @@
 """
 Shared application configuration.
 
-Code version: v0.8.0
+Code version: v0.9.0
 """
 
 from pathlib import Path
 
 import pandas as pd
 
-from app.core.branding import read_compatible_environment
+from app.core.store_paths import resolve_store_directory as resolve_store_directory, resolve_store_paths
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
-
-
-def resolve_store_directory(environment_name: str, fallback: Path) -> Path:
-    """Resolve an explicit process-local store override without changing normal launches."""
-    legacy_name = environment_name.replace("WORTHWARD_", "ANTIGRAVITY_", 1)
-    configured = read_compatible_environment(environment_name, legacy_name)
-    return Path(configured).expanduser().resolve() if configured else fallback
-
-
-MARKET_STORE_DIR = resolve_store_directory(
-    "WORTHWARD_MARKET_STORE_DIR",
-    BASE_DIR / "market_store",
-)
-SETTINGS_STORE_DIR = resolve_store_directory(
-    "WORTHWARD_SETTINGS_STORE_DIR",
-    BASE_DIR / "settings_store",
-)
+SETTINGS_STORE_DIR, MARKET_STORE_DIR = resolve_store_paths(BASE_DIR)
 DEFAULT_TICKERS = ("QQQ", "JEPQ")
 DEFAULT_PERIOD = "1y"
 DEFAULT_INTERVAL = "1d"

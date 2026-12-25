@@ -1,4 +1,4 @@
-"""Train one saved neural Price Field configuration. Code version: v1.2.0."""
+"""Train one saved neural Price Field configuration. Code version: v1.2.1."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from app.core.object_sqlite import read_structured_object, write_structured_object  # noqa: E402
+from app.infrastructure.compute_jobs import summarize_training_progress  # noqa: E402
 
 
 def run(request_path: Path, run_token: str) -> dict:
@@ -62,9 +63,10 @@ def run(request_path: Path, run_token: str) -> dict:
         check_cancel()
         status.update({"phase": phase, "updated_at": datetime.now(timezone.utc).isoformat(),
                        "elapsed_seconds": time.monotonic() - started})
-        if completed is not None and total and 0 <= completed <= total:
-            status["progress"] = {"completed": completed, "total": total, "unit": "origins",
-                                  "percent": round(completed / total * 100, 1)}
+        if completed is not None and total is not None:
+            measured = summarize_training_progress({"completed": completed, "total": total})
+            if measured["percent"] is not None:
+                status["progress"] = measured
         write_json(state / "status.sqlite3", status)
 
     try:
@@ -103,7 +105,8 @@ def run(request_path: Path, run_token: str) -> dict:
                              "evaluation_kind": "exact-configuration-causal-walk-forward", "presentation": presentation})
         write_json(state / "result.sqlite3", payload)
         status.update({"status": "completed", "phase": "completed", "completed_at": completed,
-                       "updated_at": completed, "progress": {"percent": 100.0}})
+                       "updated_at": completed,
+                       "progress": summarize_training_progress(status["progress"], finished=True)})
         write_json(state / "status.sqlite3", status)
         return payload
     except Exception as exc:

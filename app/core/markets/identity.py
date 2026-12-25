@@ -1,9 +1,11 @@
 """Dependency-neutral ticker market identity helpers.
 
-Code version: v1.3.0
+Code version: v1.4.0
 """
 
 from __future__ import annotations
+
+from dataclasses import dataclass
 
 
 MARKET_SUFFIXES: tuple[tuple[str, tuple[str, ...]], ...] = (
@@ -103,6 +105,36 @@ def market_timezone_for_ticker(ticker: object) -> str:
 
 
 PRICE_QUOTE_CURRENCY_ATTR = "price_quote_currency"
+_MINOR_QUOTE_CURRENCIES = {
+    "EUC": "EUR",
+    "GBX": "GBP",
+    "USC": "USD",
+    "ZAC": "ZAR",
+}
+
+# HSBC's security listings and depositary ratio are published in its Investor FAQs.
+# Its Schedule TO uses pence for the London ordinary-share price.
+_HSBC_QUOTE_UNITS = {
+    "HSBA.L": ("GBX", 1),
+    "5.HK": ("HKD", 1),
+    "HSBC": ("USD", 5),
+}
+
+
+@dataclass(frozen=True)
+class QuoteUnit:
+    """The price's native unit and its relationship to currency and ordinary shares."""
+
+    currency: str | None
+    ordinary_shares_per_unit: int | None
+
+    @property
+    def major_currency(self) -> str | None:
+        return _MINOR_QUOTE_CURRENCIES.get(self.currency, self.currency)
+
+    @property
+    def major_units_per_quote_unit(self) -> float:
+        return 0.01 if self.currency in _MINOR_QUOTE_CURRENCIES else 1.0
 
 
 def normalize_quote_currency(value: object) -> str | None:
@@ -113,3 +145,16 @@ def normalize_quote_currency(value: object) -> str | None:
     if len(code) == 3 and code.isascii() and code.isalpha():
         return code.upper()
     return None
+
+
+def resolve_quote_unit(ticker: object, *, provider_currency: object = None) -> QuoteUnit:
+    """Use quote evidence first, with verified listing metadata for legacy data."""
+    normalized = str(ticker or "").strip().upper().removesuffix(".US")
+    symbol, separator, market = normalized.rpartition(".")
+    if separator and market == "HK" and symbol.isdigit():
+        normalized = f"{int(symbol)}.HK"
+    known_currency, ordinary_shares = _HSBC_QUOTE_UNITS.get(normalized, (None, None))
+    return QuoteUnit(
+        normalize_quote_currency(provider_currency) or known_currency,
+        ordinary_shares,
+    )

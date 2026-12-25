@@ -1,6 +1,6 @@
 # Worthward
 
-Documentation version: `v3.49.0`
+Documentation version: `v3.51.0`
 
 `Worthward` is a local-first Flask web app for comparing supported-market stock tickers and historical market caps, building weighted portfolios, simulating dollar-cost averaging, running single- and multi-ticker strategy backtests, and inspecting locally imported investment records from a server-rendered workspace backed by on-disk caches. Optional Longbridge connectivity powers protected live-trading workflows, while IBKR remains file-import-only.
 
@@ -80,6 +80,12 @@ WORTHWARD_PYTHON=/absolute/path/to/python3 ./scripts/setup_python.sh
 For a PEP 668 externally managed host Python, including Homebrew Python, the
 setup script installs upgraded packages into that interpreter's user package
 site while leaving the package-manager-owned base environment unchanged.
+
+To keep personal data outside the checkout, prepare the two local stores
+before the first launch. Set `WORTHWARD_DATA_ROOT` or create an ignored
+`.worthward-data-root` file containing the absolute directory path.
+Follow [Private store placement](docs/LOCAL_SQLITE.md#private-store-placement)
+for a new installation, a verified transfer, or recovery.
 
 Run the app from the project root with the selected interpreter:
 
@@ -443,12 +449,22 @@ Holdings, Overview, Stock details, and the current one-day Prices view use
 active sessions, including eligible overnight, pre-market, regular, and
 post-market hours. Slow requests can skip a tick. A poll does not guarantee
 a new trade. Overlapping requests share results per ticker within the server
-process. The cache expires after 12 seconds or at a session, trading-date, or
-exchange overnight phase change.
+process. The ordinary cache expires after 12 seconds or at a session,
+trading-date, or exchange overnight phase change.
+
+Opening the page, returning to it, or reconnecting requests a fresh check.
+These requests can share a result for two seconds. Holdings refreshes open
+positions first and updates Total equity before requesting closed rows.
+Hover over Total equity to see the source, status, and observation time of
+each US price. Hidden Investment tabs check held symbols about once a minute
+during active sessions. Browsers can suspend background work until you return.
 
 Longbridge is the preferred US source when configured. Regular-session CLI
 responses without a timestamp require a separate timed trade or a Yahoo
-fallback. Missing and delayed symbols can use `yfinance` and then Yahoo Chart.
+fallback. Longbridge can timestamp the previous close at the overnight open
+before any shares have traded. An explicit zero-volume reset cannot replace
+a verified post-market price. Missing and delayed symbols can use `yfinance`
+and then Yahoo Chart.
 An explicit rate limit pauses `yfinance` for 5 to 30 minutes. Chart has a
 separate cooldown and checks up to four unresolved symbols per batch in
 rotation. Quotes carry their provider, observation time, fetch time, session,

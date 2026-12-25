@@ -1,7 +1,7 @@
 """
 Direct Yahoo Chart API transport for daily and intraday market history fallback.
 
-Code version: v0.4.0
+Code version: v0.4.1
 """
 
 from __future__ import annotations

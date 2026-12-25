@@ -1,6 +1,6 @@
 """Build the investment market live web-runtime context.
 
-Code version: v0.5.0
+Code version: v0.6.0
 """
 
 from __future__ import annotations
@@ -389,7 +389,9 @@ def build_investment_market_live_context(
 
         quotes: list[dict[str, object]] = []
         try:
-            quotes, fetched_at = load_investment_realtime_quote_snapshot(requested_tickers)
+            quotes, fetched_at = load_investment_realtime_quote_snapshot(
+                requested_tickers, refresh=request.args.get("refresh") == "1"
+            )
         except Exception:  # noqa: BLE001
             fetched_at = pd.Timestamp.now(tz="UTC")
             LOGGER.exception("Unable to load realtime investment quotes")

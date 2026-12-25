@@ -1,6 +1,6 @@
 """Build the pages settings web-runtime context.
 
-Code version: v0.5.1
+Code version: v0.6.0
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ from openpyxl import load_workbook
 from openpyxl.utils.exceptions import InvalidFileException
 
 from app.infrastructure.longbridge_cli import validate_longbridge_cli_home
+from app.web.request_security import protect_storage_request
 
 
 _LANGUAGE_XLSX_MAX_BYTES = 4 * 1024 * 1024
@@ -785,13 +786,7 @@ def build_pages_settings_context(context: dict[str, object]) -> dict[str, object
             if target_view == "market-caps":
                 return build_market_cap_compare_redirect()
             if target_view == "settings":
-                return redirect(
-                    build_settings_state_url(
-                        resolve_settings_section(),
-                        tab=resolve_settings_tab(),
-                        page=settings_page_value(),
-                    )
-                )
+                return settings_root()
             target_path = build_view_path(target_view)
             query_string = urlencode(build_modern_query_pairs(target_view), doseq=True)
             return redirect(
@@ -897,16 +892,14 @@ def build_pages_settings_context(context: dict[str, object]) -> dict[str, object
         return redirect(build_trade_path(normalize_trade_section(section_name)))
 
     def settings_root():
-        return redirect(
-            build_settings_state_url(
-                resolve_settings_section(),
-                tab=resolve_settings_tab(),
-                page=settings_page_value(),
-            )
-        )
+        return settings_page(resolve_settings_section())
 
     def settings_page(section_name: str):
         normalized_section = normalize_settings_section(section_name)
+        if normalized_section == "storage":
+            rejection = protect_storage_request(navigation=True)
+            if rejection is not None:
+                return rejection
         canonical_url = build_settings_state_url(
             normalized_section,
             tab=resolve_settings_tab(),
@@ -927,7 +920,8 @@ def build_pages_settings_context(context: dict[str, object]) -> dict[str, object
                 "query_string": request.query_string.decode(),
             },
         )
-        return render_workspace_page("settings", normalized_section)
+        response = render_workspace_page("settings", normalized_section)
+        return apply_no_store_headers(response) if normalized_section == "storage" else response
 
     def _language_rows_from_request_form() -> list[dict[str, str]]:
         return [

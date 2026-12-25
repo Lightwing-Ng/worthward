@@ -1,4 +1,4 @@
-/* Code version: v0.15.0 */
+/* Code version: v0.15.1 */
 (() => {
     const state = window.WORTHWARD_APP || {};
     const POLL_INTERVAL_MS = 5000;
@@ -232,6 +232,7 @@
         completed: "Completed",
         interrupted: "Interrupted",
         time_budget_reached: "Time budget reached",
+        failed: "Failed",
         failed_closed: "Failed closed",
         stale: "Stale",
         unknown: "Unavailable",
@@ -263,11 +264,17 @@
     const buildProgress = (run) => {
         const container = document.createElement("div");
         container.className = "lstm-training-progress";
-        const value = run.progress?.percent;
-        const known = typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 100;
-        appendText(container, "lstm-training-progress-label", known
-            ? `${statusLabel(run.status)} · ${formatNumber(value, 1)}%`
-            : `${statusLabel(run.status)} · Progress unavailable`);
+        const {completed, total, percent} = run.progress || {};
+        const hasCounts = completed !== undefined || total !== undefined;
+        const counted = Number.isSafeInteger(completed) && Number.isSafeInteger(total)
+            && total > 0 && completed >= 0 && completed <= total;
+        const measured = counted ? completed / total * 100 : percent;
+        const finished = run.status === "completed" && !run.active && (!hasCounts || (counted && completed === total));
+        const known = finished || (typeof measured === "number" && measured >= 0 && measured <= 100);
+        const value = finished ? 100 : Math.min(99.9, Math.round(measured * 10) / 10);
+        const percentLabel = known ? `${formatNumber(value, 1)}%` : "Progress unavailable";
+        const status = run.status === "completed" && !finished ? "Incomplete" : statusLabel(run.status);
+        appendText(container, "lstm-training-progress-label", `${status} · ${percentLabel}`);
         const track = document.createElement("div");
         track.className = "lstm-training-progress-track";
         track.setAttribute("role", "progressbar");
@@ -275,10 +282,10 @@
         track.setAttribute("aria-valuemin", "0");
         track.setAttribute("aria-valuemax", "100");
         if (known) track.setAttribute("aria-valuenow", String(value));
-        else track.setAttribute("aria-valuetext", "Progress unavailable");
+        track.setAttribute("aria-valuetext", known ? `${status} · ${percentLabel}` : percentLabel);
         const fill = document.createElement("span");
         fill.className = "lstm-training-progress-fill";
-        if (known) fill.style.width = `${value}%`;
+        if (known) fill.style.width = finished ? "100%" : `min(${value}%, calc(100% - 1px))`;
         else track.classList.add(run.active ? "is-indeterminate" : "is-unavailable");
         track.appendChild(fill);
         container.appendChild(track);

@@ -1,15 +1,26 @@
-{# Code version: v1.90.24
+{# Code version: v1.92.7
+   Changed: Load the synchronized Holdings charts.
+   Fixed: Load the daily P&L subtotal and its clock indicator.
+   Changed: Use the same compact collapse button for both Holdings disclosures.
+   Fixed: Refresh the Holdings daily change calculation.
+   Fixed: Load the Investment quote refresh lifecycle on restored pages.
    Optimized: Reuse Holdings replay and price indexes on refresh.
    Changed: Load the compact Holdings cash summary.
-   Fixed: Load account-level Forex attribution.
    Fixed: Loads daily hover valuation and settlement reconciliation.
+   Refactored: Loads the extracted equity chart render-state builder.
+   Fixed: Loads the reconciled Overview realized P&L timeline.
+   Fixed: Render the Investment loading shell before scripts and local data are ready.
    Fixed: Loads ticker row visibility during expansion.
    Changed: Loads the Holdings detail toolbar collapse action.
-   Changed: Align the HSBC sync preview status with the import steps.
+   Fixed: Loads the HSBC dividend description without a duplicate ticker prefix.
    Added: Pass locally saved portfolio lot assignments to Stock details.
+   Fixed: Loads the Stock details P&L display preference.
+   Fixed: Loads portfolio sell attribution for Stock details.
+   Fixed: Loads bullet lists for HSBC preview holding changes.
+   Fixed: Loads aligned HSBC paste preview status and outcome icons.
    Fixed: Loads stable first-frame geometry for the Overview range control.
-   Fixed: Loads the HSBC credit-card completion notice.
    Fixed: Loads the extended-hours chart endpoint updates.
+   Fixed: Loads the HSBC credit-card completion notice.
    Changed: Loads the HSBC paste preview requirement for Sync now.
    Added: Shows a frosted progress notice while parsing HSBC credit-card text.
    Fixed: Loads the HSBC clipboard fallback for local HTTP pages.
@@ -95,6 +106,20 @@
                     {{ render_investment_share_actions(shell_id='investment_share_actions', show_mask=true, show_standard_xlsx=true) }}
                 </div>
                 <div class="investment-view-surface-body" id="investment_view_surface_body">
+                    <div id="investment_startup">
+                        <div id="investment_startup_state" class="navigation-skeleton-card navigation-skeleton-investment" role="status">
+                            <p>{{ translate_ui('Loading investment data') }}</p>
+                            <div class="navigation-skeleton-copy" aria-hidden="true">
+                                {% for width in ['32%', '100%', '92%', '100%', '84%'] %}
+                                    <span class="navigation-skeleton-line" style="--navigation-skeleton-width: {{ width }}"></span>
+                                {% endfor %}
+                            </div>
+                        </div>
+                        <div id="investment_startup_error" hidden>
+                            <p id="investment_startup_error_message" role="alert">{{ translate_ui('Investment could not start.') }}</p>
+                            <a href="{{ request.full_path.rstrip('?') }}">{{ translate_ui('Retry') }}</a>
+                        </div>
+                    </div>
                     <div id="investment_chart_panel" hidden>
                         <div class="trade-chart-stack investment-chart-stack">
                             <div id="investment_equity_chart" class="investment-equity-chart"></div>
@@ -828,6 +853,14 @@
 
 {% block page_scripts %}
     <script id="investment_portfolio_lot_assignments" type="application/json">{{ investment_portfolio_lot_assignments|default({})|tojson }}</script>
-    <script src="{{ url_for('static', filename='assets/js/chart.js', v=version ~ '-chart-v0.14.1') }}"></script>
-    <script type="module" src="{{ url_for('static', filename='assets/js/investment.js', v=version ~ '-investment-v2.186.2') }}"></script>
+    <script>
+        window.addEventListener('DOMContentLoaded', () => {
+            // The event reaches window after the Investment module's document listener.
+            if (document.getElementById('investment_startup').dataset.hydrated === 'true') return;
+            document.getElementById('investment_startup_state').hidden = true;
+            document.getElementById('investment_startup_error').hidden = false;
+        }, {once: true});
+    </script>
+    <script defer src="{{ url_for('static', filename='assets/js/chart.js', v=version ~ '-chart-v0.14.1') }}"></script>
+    <script type="module" src="{{ url_for('static', filename='assets/js/investment.js', v=version ~ '-investment-v2.188.1') }}"></script>
 {% endblock %}

@@ -1,4 +1,4 @@
-/* Code version: v1.34.1 */
+/* Code version: v1.35.4 */
 /* Align modal titles with dismiss controls and body copy with topic icons. */
 /* Match the approved waiting notification's heading and supporting-copy hierarchy. */
 /* Reuse the canonical Frosted glass material for modal banner surfaces. */
@@ -768,14 +768,60 @@
 }
 
 .price-compare-range-row {
+    display: flex;
     flex: 0 0 auto;
+    flex-wrap: wrap;
+    justify-content: space-between;
     align-items: flex-start;
+    column-gap: 8px;
     min-height: 15px;
     margin-bottom: 6px;
 }
 
 .price-compare-range-row .price-compare-range {
     display: block;
+}
+
+.price-us-session-schedule {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 16px;
+    padding: 0;
+    margin-block-end: 8px;
+    list-style: none;
+}
+
+.price-us-session-schedule li {
+    display: flex;
+    align-items: baseline;
+    gap: 4px;
+}
+
+.price-us-session-schedule li::before {
+    width: 8px;
+    height: 8px;
+    background: color-mix(in srgb, var(--muted) 25%, transparent);
+    border: 1px solid var(--muted);
+    content: "";
+}
+
+.price-us-session-schedule [data-price-us-window="pre_open"]::before {
+    border-style: dashed;
+}
+
+.price-us-session-schedule [data-price-us-window="exchange_overnight"]::before {
+    background: color-mix(in srgb, var(--accent) 18%, transparent);
+    border-color: var(--accent);
+}
+
+.price-us-session-schedule small {
+    font-size: inherit;
+    white-space: nowrap;
+}
+
+.price-us-session-schedule[hidden],
+.price-us-session-schedule [hidden] {
+    display: none;
 }
 
 .report-info {

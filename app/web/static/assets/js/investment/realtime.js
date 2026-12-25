@@ -1,10 +1,12 @@
 /**
  * Investment realtime value transition helpers.
  *
- * Code version: v1.6.0
+ * Code version: v1.7.0
+ * - Added: Revalidate on wake and let held symbols update before other rows.
  * - Changed: Keep a 15-second active cadence and preserve closed-session prices.
+ * - Changed: Load the shared daily replay utilities.
  * - Changed: Load the shared account FX and valuation utilities.
- * - Fixed: Start with a closed-session valuation refresh and discard stopped poll results.
+ * - Fixed: A stopped poll cannot apply late quote results.
  * - Added: Holdings P&L uses interruptible, formatter-preserving spring digits.
  * - Fixed: Uses the current Investment data-utils cache version.
  * - Fixed: Unknown live values remove numeric metadata without becoming zero.
@@ -21,18 +23,20 @@
  * - Changed: Live digit transitions share the application Motion Core scheduler instead of creating one rAF loop per digit.
  */
 
-import {parseInvestmentOptionalNumber} from './data-utils.js?v=investment-data-utils-v1.129.0';
+import {parseInvestmentOptionalNumber} from './data-utils.js?v=investment-data-utils-v1.130.1';
 import {getNumericDisplayParts, parseNumericDisplayValue} from '../numeric-display.js?v=numeric-display-v1.3.1';
 import {createAnimatedNumber} from '../animated-number.js?v=animated-number-v1.1.0';
 
-export const INVESTMENT_REALTIME_MODULE_VERSION = 'v1.6.0';
+export const INVESTMENT_REALTIME_MODULE_VERSION = 'v1.7.0';
 
 export function createInvestmentRealtimeQuotePoller({
     pollDelayMs = 15_000,
     idleDelayMs = 60_000,
     isDisposed = () => false,
+    isHidden = () => false,
     hasData = () => true,
     getTickers = () => [],
+    getPriorityTickers = () => [],
     shouldRun = () => false,
     nextSessionBoundary = () => '',
     requestQuotes = async () => [],
@@ -47,7 +51,8 @@ export function createInvestmentRealtimeQuotePoller({
 } = {}) {
     let timer = 0;
     let abortController = null;
-    let inflight = false;
+    let secondaryController = null;
+    let requestStartedAt = 0;
     let lastActive = false;
 
     function stop() {
@@ -57,7 +62,8 @@ export function createInvestmentRealtimeQuotePoller({
         }
         abortController?.abort();
         abortController = null;
-        inflight = false;
+        secondaryController?.abort();
+        secondaryController = null;
     }
 
     function schedule(startedAt = Date.now()) {
@@ -66,52 +72,87 @@ export function createInvestmentRealtimeQuotePoller({
         if (!Array.isArray(tickers) || !tickers.length) return;
         if (timer) clearTimeoutFn(timer);
         // Skip missed ticks after a slow response without overlapping requests.
-        const elapsed = Math.max(0, Date.now() - startedAt);
-        const cadence = shouldRun() ? pollDelayMs - (elapsed % pollDelayMs) : idleDelayMs;
-        const untilBoundary = Date.parse(nextSessionBoundary()) - Date.now();
-        const delayMs = untilBoundary > 0 ? Math.min(cadence, untilBoundary) : cadence;
+        const now = Date.now();
+        const elapsed = Math.max(0, now - startedAt);
+        const cadence = !isHidden() && shouldRun() ? pollDelayMs - (elapsed % pollDelayMs) : idleDelayMs;
+        const boundary = Date.parse(nextSessionBoundary());
+        // If this request straddled a boundary, recheck once immediately. A
+        // stale calendar from before request start must not cause a busy loop.
+        const delayMs = boundary > startedAt ? Math.max(0, Math.min(cadence, boundary - now)) : cadence;
         timer = setTimeoutFn(() => {
             timer = 0;
             void poll();
         }, delayMs);
     }
 
+    async function refreshOtherRows(tickers) {
+        const request = new AbortControllerClass();
+        secondaryController = request;
+        try {
+            const quotes = await requestQuotes(tickers, {signal: request.signal});
+            if (!isDisposed() && !request.signal.aborted) {
+                applyQuotes(quotes, {tickers, secondary: true});
+            }
+        } catch (error) {
+            if (!isDisposed() && !request.signal.aborted && !isLifecycleInterrupted(error)) onError(error);
+        } finally {
+            if (secondaryController === request) secondaryController = null;
+        }
+    }
+
     async function poll({allowInactive = false} = {}) {
-        if (isDisposed() || inflight) return;
-        inflight = true;
-        const startedAt = Date.now();
+        if (isDisposed() || (abortController && !allowInactive)) return;
+        // A slow fallback for closed positions must never delay the next valuation.
+        stop();
+        requestStartedAt = Date.now();
         const activeAbortController = new AbortControllerClass();
         abortController = activeAbortController;
+        const {signal} = activeAbortController;
+        let primary;
         try {
-            await Promise.resolve(refreshSession()).catch(() => null);
-            if (isDisposed() || activeAbortController.signal.aborted) return;
+            await Promise.resolve(refreshSession({signal})).catch(() => null);
+            if (isDisposed() || signal.aborted) return;
             const tickers = getTickers();
             if (!Array.isArray(tickers) || !tickers.length) return;
             // Fetch once on close and retain that observation during idle session checks.
             const active = shouldRun();
             if (!allowInactive && !active && !lastActive) return;
             lastActive = active;
-            const quotes = await requestQuotes(tickers, {signal: activeAbortController.signal});
-            if (isDisposed() || activeAbortController.signal.aborted) return;
-            if (quotes.length) applyQuotes(quotes);
-            else resetState();
+            const priority = new Set(getPriorityTickers());
+            const held = tickers.filter(ticker => priority.has(ticker));
+            if (isHidden() && !held.length) return;
+            primary = held.length ? held : tickers;
+            const quotes = await requestQuotes(primary, {signal, refresh: allowInactive});
+            if (isDisposed() || signal.aborted) return;
+            if (quotes.length) applyQuotes(quotes, {tickers: primary});
+            else resetState({tickers: primary});
+            if (!isHidden() && primary.length < tickers.length) {
+                void refreshOtherRows(tickers.filter(ticker => !priority.has(ticker)));
+            }
         } catch (error) {
-            if (!isDisposed() && !activeAbortController.signal.aborted && !isLifecycleInterrupted(error)) {
-                resetState();
+            if (!isDisposed() && !signal.aborted && !isLifecycleInterrupted(error)) {
+                resetState({tickers: primary});
                 onError(error);
             }
         } finally {
             if (abortController === activeAbortController) {
-                inflight = false;
                 abortController = null;
-                schedule(startedAt);
+                schedule(requestStartedAt);
             }
         }
     }
 
     function restart() {
-        stop();
         return poll({allowInactive: true});
+    }
+
+    function wake() {
+        if (isDisposed() || isHidden() || !hasData()) return;
+        // Focus, visibility and page restoration can all fire for one return.
+        // A request suspended across sleep or a session boundary is obsolete.
+        if (abortController && Date.now() - requestStartedAt < 2_000
+            && !(Date.parse(nextSessionBoundary()) <= Date.now())) return;
+        return restart();
     }
 
     return {
@@ -119,6 +160,7 @@ export function createInvestmentRealtimeQuotePoller({
         restart,
         schedule,
         stop,
+        wake,
     };
 }
 

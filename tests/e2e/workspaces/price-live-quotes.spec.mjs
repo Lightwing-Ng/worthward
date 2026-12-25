@@ -1,4 +1,4 @@
-/* Code version: v1.0.0 */
+/* Code version: v1.1.0 */
 import {expect, test} from '@playwright/test';
 
 test('Prices updates timed US quotes every 15 seconds without waiting for minute history', async ({page}) => {
@@ -85,15 +85,23 @@ test('Prices updates timed US quotes every 15 seconds without waiting for minute
         expect(quoteRequests).toHaveLength(2);
         expect(barRequests).toBe(1);
         expect(await page.evaluate(() => window.WORTHWARD_APP.chart.series[0].prices[2])).toBeNull();
+        await page.evaluate(() => {
+            window.dispatchEvent(new PageTransitionEvent('pagehide', {persisted: true}));
+            window.dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true}));
+            window.dispatchEvent(new Event('focus'));
+        });
+        await page.clock.runFor(50);
+        await expect.poll(displayed).toBe(203);
+        expect(quoteRequests).toHaveLength(3);
         active = false;
         await page.clock.runFor(15_000);
-        await expect.poll(displayed).toBe(203);
+        await expect.poll(displayed).toBe(204);
         await expect(subplot('AAPL').locator('canvas')).toHaveAttribute('data-x-axis-range-end', tradingDate + ' 16:14');
         await expect(subplot('NVDA').locator('canvas')).toHaveAttribute('data-x-axis-range-end', tradingDate + ' 16:14');
         await expect(subplot('AAPL').locator('[data-price-market-session-marker]')).toBeHidden();
         await expect(subplot('AAPL').locator('[data-price-subplot-market-status]')).toContainText('Last available');
         await page.clock.runFor(30_000);
-        expect(quoteRequests).toHaveLength(3);
+        expect(quoteRequests).toHaveLength(4);
     } finally {
         releaseBars();
     }

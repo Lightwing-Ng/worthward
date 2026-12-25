@@ -1,6 +1,6 @@
 """Build the foundation web-runtime context.
 
-Code version: v0.7.1
+Code version: v0.8.1
 - Changed: Parse ISO ledger dates directly and fingerprint eligible price and FX stores.
 """
 
@@ -1216,12 +1216,14 @@ def build_foundation_context(context: dict[str, object]) -> dict[str, object]:
 
     def load_investment_realtime_quote_snapshot(
         open_tickers: list[str] | set[str] | tuple[str, ...],
+        *,
+        refresh: bool = False,
     ) -> tuple[list[dict[str, object]], datetime]:
         requested = list(dict.fromkeys(
             str(ticker).strip().upper()
             for ticker in open_tickers or [] if str(ticker or "").strip()
         ))
-        return quote_snapshots.load(exclude_configured_money_market_tickers(requested))
+        return quote_snapshots.load(exclude_configured_money_market_tickers(requested), refresh=refresh)
 
     def load_investment_realtime_quotes(
         open_tickers: list[str] | set[str] | tuple[str, ...],

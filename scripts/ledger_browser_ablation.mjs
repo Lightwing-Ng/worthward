@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /* Replay real scenario payloads through the final browser accounting and charts.
- * Code version: v1.1.0
+ * Code version: v1.1.1
  */
 
 import assert from 'node:assert/strict';
@@ -213,7 +213,7 @@ const OBSERVER = `
 
 export function instrumentEntry(source) {
     const runtimeNeedle = 'const runtime = {state: {}};';
-    const bootstrapNeedle = '    // Load and render transactions';
+    const bootstrapNeedle = '    const startInvestmentBootstrap = async () => {';
     assert.equal(source.split(runtimeNeedle).length, 2, 'The real page runtime hook is ambiguous.');
     assert.equal(source.split(bootstrapNeedle).length, 2, 'The real page bootstrap hook is ambiguous.');
     return source.replace(runtimeNeedle, `${runtimeNeedle}\n    window.__LEDGER_BROWSER_RUNTIME = runtime;`)

@@ -1,11 +1,18 @@
 /**
  * Holdings live values and Stock-details panel rendering.
  *
- * Code version: v1.11.0
+ * Code version: v1.14.0
+ * - Refactored: Isolate daily badge aggregation from live row rendering.
+ * - Fixed: Use the clock for daily subtotals and describe missing quotes separately from delays.
+ * - Fixed: Use the quote's regular reference close when daily history lags the US session.
+ * - Changed: Describe US valuation inputs on Total equity and isolate closed-position price updates.
  * - Changed: Show the source, timing, and status of US prices.
  * - Changed: Index each loaded close history once and accept a quote batch's valuation.
  * - Changed: Keep the pending settlement marker on Holdings cash during quote updates.
- * - Fixed: Share the current valuation with Metrics and preserve unavailable cash.
+ * - Fixed: Share the current valuation with Metrics and scope session sale conversions.
+ * - Fixed: Identify the chart point valued from current Holdings independently of live quotes.
+ * - Fixed: A disposal that closes a position retains its session's realized P&L.
+ * - Changed: All brokers daily realized badges use Stock details Portfolio sell attribution.
  * - Added: Unrealized P&L and daily changes opt into shared spring digits.
  * - Added: Rewards category details refresh without closing their disclosure.
  * - Changed: Stock details shows compact total-equity allocation and personal chips.
@@ -25,9 +32,14 @@
  * - Added: Extracted from the Investment workspace composition root.
  */
 
+import {summarizeHoldingsDailyPnl} from './holdings-daily-summary.js?v=investment-holdings-daily-summary-v1.0.0';
+
 export function createInvestmentHoldingsLiveRuntime(runtime) {
     // Each dashboard load replaces the close history. Live prices are stored separately.
     const closeIndexes = new WeakMap();
+    let portfolioRealizedTransactions = null;
+    const portfolioRealizedBySession = new Map();
+
 function normalizeShareHoldingsMoneyText(value) {
         return String(value || '').replace(/([+-]?)\$\s*/g, '$1').trim();
     }
@@ -121,7 +133,29 @@ function formatInvestmentHoldingsCash(value) {
         return hasPending ? `*${amount}` : amount;
     }
 
+function getInvestmentEquityQuoteTitle() {
+        return (runtime.getInvestmentRealtimeOpenTickers?.() || []).map(ticker => {
+            const quote = runtime.getInvestmentQuotePresentation(ticker);
+            return quote ? `${ticker} · ${quote.title}` : '';
+        }).filter(Boolean).join('\n');
+    }
+
+function syncInvestmentEquityQuoteTitle(node) {
+        if (!node) return;
+        const title = getInvestmentEquityQuoteTitle();
+        if (title) {
+            node.title = title;
+            node.setAttribute('aria-description', title);
+        }
+    }
+
 function renderInvestmentQuoteAttributes(field, ticker) {
+        if (field === 'summary_total_equity') {
+            const title = getInvestmentEquityQuoteTitle();
+            if (!title) return '';
+            const escaped = runtime.escapeHtml(title);
+            return ` title="${escaped}" aria-description="${escaped}"`;
+        }
         if (field !== 'last' && field !== 'stock_last_price') return '';
         const presentation = runtime.getInvestmentQuotePresentation?.(ticker);
         if (!presentation) return '';
@@ -221,6 +255,7 @@ function renderInvestmentHoldingsDailyPnlBadge(
             hideZeroValue = false,
             eligible = true,
             delayedTitle = '',
+            coverageTitle = '',
             ariaLabel = '',
         } = {},
     ) {
@@ -234,15 +269,17 @@ function renderInvestmentHoldingsDailyPnlBadge(
             ? getInvestmentHoldingsDailyPnlBadgeToneClass(numericValue)
             : '';
         const accessibleLabel = String(ariaLabel || '').trim();
-        const delayed = delayedTitle ? runtime.escapeHtml(delayedTitle) : '';
-        const quoteAttributes = delayed
-            ? ` data-quote-status="delayed" title="${delayed}" aria-description="${delayed}"`
+        const description = runtime.escapeHtml([coverageTitle, delayedTitle].filter(Boolean).join('\n'));
+        const quoteAttributes = delayedTitle ? ' data-quote-status="delayed"' : '';
+        const coverageMarker = coverageTitle ? ' data-quote-coverage="incomplete"' : '';
+        const coverageAttributes = description
+            ? ` title="${description}" aria-description="${description}"`
             : '';
         const accessibilityAttributes = accessibleLabel
-            ? ` aria-label="${runtime.escapeHtml(accessibleLabel)}" title="${runtime.escapeHtml(accessibleLabel)}"`
+            ? ` aria-label="${runtime.escapeHtml(accessibleLabel)}"${description ? '' : ` title="${runtime.escapeHtml(accessibleLabel)}"`}`
             : '';
         return `
-            <span class="investment-holdings-daily-pnl-badge${toneClass}"${isVisible ? '' : ' hidden'}${accessibilityAttributes}${quoteAttributes}>
+            <span class="investment-holdings-daily-pnl-badge${toneClass}"${isVisible ? '' : ' hidden'}${accessibilityAttributes}${quoteAttributes}${coverageMarker}${coverageAttributes}>
                 <span class="trade-metric-value investment-stock-details-metric-value investment-holdings-daily-pnl-badge-value"
                       ${field === 'daily_unrealized_pnl' ? 'data-animated-number' : ''}
                       data-investment-live-field="${runtime.escapeHtml(field)}"
@@ -262,6 +299,7 @@ function updateInvestmentHoldingsDailyPnlBadge(
             hideZeroValue = false,
             eligible = true,
             delayedTitle = '',
+            coverageTitle = '',
         } = {},
     ) {
         if (!(node instanceof HTMLElement)) return;
@@ -280,29 +318,41 @@ function updateInvestmentHoldingsDailyPnlBadge(
         }
         const badge = node.closest('.investment-holdings-daily-pnl-badge');
         if (!(badge instanceof HTMLElement)) return;
-        syncInvestmentDailyBadge(badge, isVisible, delayedTitle);
+        syncInvestmentDailyBadge(badge, isVisible, delayedTitle, coverageTitle);
         badge.classList.toggle(
             'investment-holdings-daily-pnl-badge-neutral',
             isVisible && Math.abs(numericValue) < runtime.INVESTMENT_DAILY_PNL_DISPLAY_EPSILON,
         );
-        badge.classList.toggle('investment-holdings-daily-pnl-badge-positive', isVisible && numericValue > 0);
-        badge.classList.toggle('investment-holdings-daily-pnl-badge-negative', isVisible && numericValue < 0);
+        badge.classList.toggle('investment-holdings-daily-pnl-badge-positive', isVisible && numericValue >= runtime.INVESTMENT_DAILY_PNL_DISPLAY_EPSILON);
+        badge.classList.toggle('investment-holdings-daily-pnl-badge-negative', isVisible && numericValue <= -runtime.INVESTMENT_DAILY_PNL_DISPLAY_EPSILON);
     }
 
-function syncInvestmentDailyBadge(badge, visible, delayedTitle) {
+function syncInvestmentDailyBadge(badge, visible, delayedTitle, coverageTitle = '') {
         badge.hidden = !visible;
         if (delayedTitle) {
             badge.dataset.quoteStatus = 'delayed';
-            badge.title = delayedTitle;
-            badge.setAttribute('aria-description', delayedTitle);
         } else if (badge.dataset.quoteStatus === 'delayed') {
             delete badge.dataset.quoteStatus;
+        }
+        if (coverageTitle) {
+            badge.dataset.quoteCoverage = 'incomplete';
+        } else {
+            delete badge.dataset.quoteCoverage;
+        }
+        const description = [coverageTitle, delayedTitle].filter(Boolean).join('\n');
+        if (description) {
+            badge.title = description;
+            badge.setAttribute('aria-description', description);
+        } else if (badge.hasAttribute('aria-description')) {
             badge.removeAttribute('title');
             badge.removeAttribute('aria-description');
         }
     }
 
 function syncInvestmentHoldingsLiveBadgeVisibility() {
+        syncInvestmentEquityQuoteTitle(document.querySelector(
+            '#investment_holdings_panel [data-investment-live-field="summary_total_equity"]',
+        ));
         const holdingRows = Array.from(document.querySelectorAll(
             '#investment_holdings_panel tr[data-investment-holdings-ticker]'
         ));
@@ -331,14 +381,9 @@ function syncInvestmentHoldingsLiveBadgeVisibility() {
             '#investment_holdings_panel [data-investment-live-field="summary_daily_unrealized_pnl"]'
         );
         if (summaryUnrealizedNode instanceof HTMLElement) {
-            const numericValue = runtime.parseInvestmentOptionalNumber(
-                summaryUnrealizedNode.dataset.investmentLiveNumber,
-            );
-            const badge = summaryUnrealizedNode.closest('.investment-holdings-daily-pnl-badge');
-            if (badge instanceof HTMLElement) {
-                const {eligible, delayedTitle} = runtime.getInvestmentSummaryDailyBadge();
-                syncInvestmentDailyBadge(badge, eligible && numericValue !== null, delayedTitle);
-            }
+            // A freshness-only update can also change which positions contribute.
+            const daily = readInvestmentSummaryDailyBadge(summaryUnrealizedNode);
+            updateInvestmentHoldingsDailyPnlBadge(summaryUnrealizedNode, daily.unrealized, daily);
         }
     }
 
@@ -454,6 +499,7 @@ function buildInvestmentCurrentEquityChartPoints(
         const latestPoint = sourcePoints[latestIndex];
         const currentPoint = {
             ...latestPoint,
+            is_current_holdings_valuation: true,
             aggregate_display_cash: safeCash,
             aggregate_current_display_cash: safeCash,
             market_value: currentMarketValue,
@@ -537,17 +583,71 @@ function resolveInvestmentTickerPreviousClose(ticker, sessionDate) {
         const normalizedTicker = runtime.normalizeInvestmentTicker(ticker);
         const normalizedSessionDate = runtime.normalizeLedgerDate(sessionDate);
         if (!normalizedTicker || !normalizedSessionDate) return null;
-        const tickerPriceIndex = getHoldingsClosePriceIndex();
-        const priceRecord = tickerPriceIndex[normalizedTicker];
+        const quote = runtime.getInvestmentRealtimeQuoteForTicker(normalizedTicker);
+        const isUs = runtime.getInvestmentQuoteMarket(quote, normalizedTicker) === 'US';
+        if (isUs && quote?.session_date === normalizedSessionDate
+            && Number.isFinite(quote.previous_close) && quote.previous_close > 0) {
+            return quote.previous_close;
+        }
+        const priceRecord = getHoldingsClosePriceIndex()[normalizedTicker];
         if (!priceRecord) return null;
-        const priorDates = priceRecord.dates.filter((date) => date < normalizedSessionDate);
-        if (!priorDates.length) return null;
-        const previousClose = Number(priceRecord.closes[priorDates[priorDates.length - 1]]);
+        // A missing trading day must not turn a daily change into a multi-day one.
+        const calendar = runtime.state.investmentMarketSessionState;
+        const dates = isUs && calendar?.session_date === normalizedSessionDate && calendar.trading_days?.length
+            ? calendar.trading_days : priceRecord.dates;
+        const priorDate = dates.findLast((date) => date < normalizedSessionDate);
+        if (!priorDate) return null;
+        const previousClose = Number(priceRecord.closes[priorDate]);
         return Number.isFinite(previousClose) && previousClose > 0 ? previousClose : null;
     }
 
-function resolveInvestmentHoldingDailyPnl(summary) {
-        if (!summary?.hasOpenPosition) {
+function resolveInvestmentHoldingPortfolioRealizedPnl(ticker, sessionDate) {
+        const transactions = runtime.state.investmentProcessedTransactionsCache;
+        if (!sessionDate || !transactions?.length
+            || runtime.getInvestmentCostBasisMethod() !== 'lowest_cost_first') return null;
+
+        if (transactions !== portfolioRealizedTransactions) {
+            portfolioRealizedTransactions = transactions;
+            portfolioRealizedBySession.clear();
+        }
+        const key = `${ticker}|${sessionDate}`;
+        if (portfolioRealizedBySession.has(key)) return portfolioRealizedBySession.get(key);
+
+        const isInSession = (transaction) => runtime.normalizeLedgerDate(transaction.date) === sessionDate;
+        let realized = null;
+        if (transactions.some((transaction) => (
+            runtime.getNormalizedTransactionType(transaction) === 'sell'
+            && isInSession(transaction)
+            && runtime.getInvestmentCanonicalTicker(transaction.ticker) === ticker
+        ))) {
+            const aggregateTransactions = runtime.getInvestmentAggregateOnlyTransactions(transactions);
+            const rows = runtime.buildInvestmentStockDetailRows(aggregateTransactions, ticker).filter(isInSession);
+            if (rows.some((row) => Number.isFinite(row.rowPortfolioRealizedPnl))) {
+                const baseCurrency = runtime.getInvestmentBaseCurrency();
+                const fxTimeline = runtime.buildInvestmentFxRateTimeline(aggregateTransactions, baseCurrency);
+                const amounts = rows.flatMap((row) => {
+                    const amount = row.rowPortfolioRealizedPnl ?? row.rowRealizedPnl;
+                    if (!Number.isFinite(amount)) {
+                        return runtime.getNormalizedTransactionType(row) === 'sell' ? [null] : [];
+                    }
+                    return [runtime.convertAmountToBaseCurrencyAtLatestRate(
+                        amount, runtime.getTransactionLotScope(row).currency, fxTimeline, baseCurrency, row,
+                    )];
+                });
+                // Sum the session's activity as shown in Stock details. The
+                // reconciled daily map can also include a broker snapshot baseline.
+                if (amounts.every(Number.isFinite)) {
+                    realized = amounts.reduce((total, amount) => total + amount, 0);
+                }
+            }
+        }
+
+        portfolioRealizedBySession.set(key, realized);
+        return realized;
+    }
+
+function resolveInvestmentHoldingDailyPnl(summary, summaryScope = 'all') {
+        if (!summary) {
             return { realized: 0, unrealized: 0 };
         }
         const sessionDate = getInvestmentHoldingSessionDate(summary.ticker);
@@ -556,8 +656,13 @@ function resolveInvestmentHoldingDailyPnl(summary) {
             reconciliation
             && Object.prototype.hasOwnProperty.call(reconciliation, 'realizedPnlByDate')
         ) ? reconciliation.realizedPnlByDate : summary.realizedPnlByDate;
-        const realized = runtime.isInvestmentRealizedPnlUnavailable(summary)
-            ? null : Number(realizedPnlByDate?.[sessionDate]) || 0;
+        let realized = null;
+        if (!runtime.isInvestmentRealizedPnlUnavailable(summary)) {
+            const portfolioRealized = summaryScope === 'all'
+                ? resolveInvestmentHoldingPortfolioRealizedPnl(summary.ticker, sessionDate) : null;
+            realized = portfolioRealized ?? (Number(realizedPnlByDate?.[sessionDate]) || 0);
+        }
+        if (!summary.hasOpenPosition) return {realized, unrealized: 0};
         if (runtime.isInvestmentUnrealizedPnlUnavailable(summary)) {
             return {realized, unrealized: null};
         }
@@ -587,6 +692,25 @@ function resolveInvestmentHoldingDailyPnl(summary) {
             realized,
             unrealized: Number.isFinite(unrealized) ? unrealized : null,
         };
+    }
+
+function getInvestmentSummaryDailyBadge(summaries = runtime.state.investmentTickerSummariesCache, summaryScope = 'all') {
+        return summarizeHoldingsDailyPnl(summaries, {
+            funds: runtime.getMoneyMarketTickerSet(),
+            getDailyPnl: summary => resolveInvestmentHoldingDailyPnl(summary, summaryScope),
+            getBadge: ticker => runtime.getInvestmentHoldingDailyBadge(ticker),
+            closed: runtime.state.investmentMarketSessionState?.session === 'off',
+        });
+    }
+
+function readInvestmentSummaryDailyBadge(node) {
+        const row = node?.closest('[data-summary-scope]');
+        const scope = row?.dataset.summaryScope || 'all';
+        if (scope === 'all') return getInvestmentSummaryDailyBadge();
+        const tickers = new Set(JSON.parse(row.dataset.summaryTickers || '[]'));
+        return getInvestmentSummaryDailyBadge(
+            runtime.state.investmentTickerSummariesCache.filter(({ticker}) => tickers.has(ticker)), scope,
+        );
     }
 
 function resolveInvestmentHoldingDailyPriceChange(summary) {
@@ -684,6 +808,31 @@ function getInvestmentHoldingsRealtimeState() {
         };
     }
 
+function syncInvestmentLastPrice(row, summary) {
+        const last = row.querySelector('[data-investment-live-field="last"]');
+        syncInvestmentQuoteAttributes(last, summary.ticker);
+        const previousPrice = Number(last?.dataset.investmentLiveNumber);
+        runtime.updateInvestmentLiveValueNode(
+            last, formatHoldingsLocalMoney(summary.lastPrice, summary.quoteCurrency), summary.lastPrice,
+        );
+        runtime.syncInvestmentLiveDirectionTone([last, last?.closest('td')], previousPrice, summary.lastPrice);
+    }
+
+function syncInvestmentClosedPrices(requested) {
+        // Closed rows have no market value. A late response must not replay
+        // the ledger or recalculate an already displayed portfolio total.
+        const prices = runtime.state.investmentLatestPricesCache;
+        runtime.state.investmentTickerSummariesCache = (runtime.state.investmentTickerSummariesCache || []).map(summary => {
+            if (summary.hasOpenPosition || !requested.has(summary.ticker)) return summary;
+            const updated = {...summary, lastPrice: prices[summary.ticker] ?? null};
+            document.querySelectorAll(
+                `#investment_holdings_panel tr[data-investment-holdings-ticker="${CSS.escape(summary.ticker)}"]`,
+            ).forEach(row => syncInvestmentLastPrice(row, updated));
+            return updated;
+        });
+        if (requested.has(runtime.state.selectedInvestmentStockTicker)) syncInvestmentStockDetailsRealtimeMetrics();
+    }
+
 function syncInvestmentHoldingsRealtimeValues(realtimeState = getInvestmentHoldingsRealtimeState()) {
         if (!realtimeState) return;
         const {
@@ -700,23 +849,14 @@ function syncInvestmentHoldingsRealtimeValues(realtimeState = getInvestmentHoldi
             );
             rows.forEach((row) => {
                 if (!(row instanceof HTMLTableRowElement)) return;
-                const lastNode = row.querySelector('[data-investment-live-field="last"]');
+                syncInvestmentLastPrice(row, summary);
                 const marketValueNode = row.querySelector('[data-investment-live-field="market_value"]');
                 const unrealizedNode = row.querySelector('[data-investment-live-field="unrealized_pnl"]');
                 const dailyLastPriceNode = row.querySelector('[data-investment-live-field="daily_last_price"]');
                 const dailyRealizedNode = row.querySelector('[data-investment-live-field="daily_realized_pnl"]');
                 const dailyUnrealizedNode = row.querySelector('[data-investment-live-field="daily_unrealized_pnl"]');
                 const weightNode = row.querySelector('[data-investment-live-field="position_weight"]');
-                syncInvestmentQuoteAttributes(lastNode, summary.ticker);
-                const lastCell = lastNode?.closest('td');
                 const unrealizedCell = unrealizedNode?.closest('td');
-                const previousLastPrice = Number(lastNode?.dataset.investmentLiveNumber);
-
-                runtime.updateInvestmentLiveValueNode(
-                    lastNode,
-                    formatHoldingsLocalMoney(summary.lastPrice, summary.quoteCurrency),
-                    summary.lastPrice,
-                );
                 runtime.updateInvestmentLiveValueNode(
                     marketValueNode,
                     summary.hasOpenPosition ? runtime.formatHoldingsMoney(summary.marketValue) : '-',
@@ -757,7 +897,6 @@ function syncInvestmentHoldingsRealtimeValues(realtimeState = getInvestmentHoldi
                     summary.hasOpenPosition ? runtime.formatHoldingsPercent(summary.positionWeight) : '-',
                     summary.hasOpenPosition ? summary.positionWeight : null,
                 );
-                runtime.syncInvestmentLiveDirectionTone([lastNode, lastCell], previousLastPrice, summary.lastPrice);
                 runtime.syncInvestmentLiveTone([unrealizedNode, unrealizedCell], summary.unrealizedPnl, {
                     enableSignedTone: !unrealizedPnlUnavailable && summary.unrealizedPnl !== null,
                     enableNeutralTone: true,
@@ -800,20 +939,6 @@ function syncInvestmentHoldingsRealtimeValues(realtimeState = getInvestmentHoldi
         const totalRealizedPnl = hasRealizedPnlUnavailable ? null : realizedAttribution.totalRealizedPnl;
         const totalUnrealizedPnl = hasUnrealizedPnlUnavailable ? null
             : summaries.reduce((sum, summary) => sum + (Number(summary.unrealizedPnl) || 0), 0);
-        const totalDailyPnl = summaries.reduce((totals, summary) => {
-            const dailyPnl = resolveInvestmentHoldingDailyPnl(summary);
-            if (runtime.isInvestmentRealizedPnlUnavailable(summary)) {
-                totals.realized = null;
-            } else if (totals.realized !== null) {
-                totals.realized += Number(dailyPnl.realized) || 0;
-            }
-            if (dailyPnl.unrealized === null || dailyPnl.unrealized === undefined) {
-                totals.unrealized = null;
-            } else if (totals.unrealized !== null) {
-                totals.unrealized += Number(dailyPnl.unrealized) || 0;
-            }
-            return totals;
-        }, {realized: 0, unrealized: 0});
         const cumulativePnl = hasPnlUnavailable ? null : totalRealizedPnl + totalUnrealizedPnl;
         runtime.setInvestmentCurrentChartPnlMetrics(totalRealizedPnl, totalUnrealizedPnl);
         const pnlCoverage = runtime.getInvestmentAggregatePnlCoverage(summaries);
@@ -848,6 +973,7 @@ function syncInvestmentHoldingsRealtimeValues(realtimeState = getInvestmentHoldi
         const cashEquivalentsNode = document.querySelector('#investment_holdings_panel [data-investment-live-field="summary_cash_equivalents"]');
         const summaryMarketValueNode = document.querySelector('#investment_holdings_panel [data-investment-live-field="summary_market_value"]');
         const totalEquityNode = document.querySelector('#investment_holdings_panel [data-investment-live-field="summary_total_equity"]');
+        syncInvestmentEquityQuoteTitle(totalEquityNode);
         const cashAllocationNode = document.querySelector('#investment_holdings_panel [data-investment-live-field="summary_cash_allocation"]');
         const cashEquivalentsAllocationNode = document.querySelector('#investment_holdings_panel [data-investment-live-field="summary_cash_equivalents_allocation"]');
         const cumulativeNode = document.querySelector('#investment_holdings_panel [data-investment-live-field="summary_cumulative_pnl"]');
@@ -855,6 +981,7 @@ function syncInvestmentHoldingsRealtimeValues(realtimeState = getInvestmentHoldi
         const summaryUnrealizedNode = document.querySelector('#investment_holdings_panel [data-investment-live-field="summary_unrealized_pnl"]');
         const summaryDailyRealizedNode = document.querySelector('#investment_holdings_panel [data-investment-live-field="summary_daily_realized_pnl"]');
         const summaryDailyUnrealizedNode = document.querySelector('#investment_holdings_panel [data-investment-live-field="summary_daily_unrealized_pnl"]');
+        const totalDailyPnl = readInvestmentSummaryDailyBadge(summaryDailyUnrealizedNode);
         const summaryWeightNode = document.querySelector('#investment_holdings_panel [data-investment-live-field="summary_position_weight"]');
         const summaryUnrealizedCell = summaryUnrealizedNode?.closest('td');
 
@@ -955,8 +1082,8 @@ function syncInvestmentHoldingsRealtimeValues(realtimeState = getInvestmentHoldi
         );
         updateInvestmentHoldingsDailyPnlBadge(
             summaryDailyUnrealizedNode,
-            hasUnrealizedPnlUnavailable ? null : totalDailyPnl.unrealized,
-            runtime.getInvestmentSummaryDailyBadge(summaries),
+            totalDailyPnl.unrealized,
+            totalDailyPnl,
         );
         runtime.updateInvestmentLiveValueNode(summaryWeightNode, runtime.formatHoldingsPercent(totalWeight), totalWeight);
         if (runtime.getInvestmentBrokerSummarySelectedCode() === 'all') {
@@ -1655,9 +1782,11 @@ function applyInvestmentUrlStateFromLocation({render = false} = {}) {
         getInvestmentHoldingSessionDate,
         resolveInvestmentTickerPreviousClose,
         resolveInvestmentHoldingDailyPnl,
+        getInvestmentSummaryDailyBadge,
         resolveInvestmentHoldingDailyPriceChange,
         resolveInvestmentLastPriceToneClass,
         getInvestmentHoldingsRealtimeState,
+        syncInvestmentClosedPrices,
         syncInvestmentHoldingsRealtimeValues,
         syncInvestmentStockDetailsLivePulse,
         syncInvestmentStockDetailsRealtimeMetrics,

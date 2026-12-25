@@ -1,4 +1,4 @@
-/** Code version: v1.0.0 */
+/** Code version: v1.0.1 */
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {getIbkrRealizedForexPnl} from '../../../app/web/static/assets/js/investment/data-utils/ibkr-realized-forex.js';

@@ -1,7 +1,7 @@
 /**
  * Shared chart axis helpers used by workspace and trade charts.
  *
- * Code version: v1.10.1
+ * Code version: v1.10.2
  * - Added: One pixel-space date-axis layout owner keeps edge labels flush,
  *   centers interior labels, maximizes even spacing without collisions, and
  *   can retain optional special dates.
@@ -296,6 +296,8 @@
         return Number.isFinite(parsed) ? parsed : fallbackValue;
     };
 
+    let cachedBadgeBodyFontFamily = "";
+
     /**
      * Draw a filled value badge over a chart's y-axis labels. Decimal values
      * share the rendered tick column so hover values do not visually shift.
@@ -339,9 +341,14 @@
             || visibleAxisLabelItems[0];
         const axisLabelOptions = visibleAxisLabelItem?.options || {};
         const axisTickCopy = String(visibleAxisLabelItem?.label ?? "");
+        const fallbackFontFamily = cachedBadgeBodyFontFamily || (
+            cachedBadgeBodyFontFamily = (typeof getComputedStyle === "function" && globalScope.document?.body)
+                ? getComputedStyle(globalScope.document.body).fontFamily
+                : ""
+        );
         ctx.font = String(
             visibleAxisLabelItem?.font?.string
-            || `400 12px ${getComputedStyle(document.body).fontFamily}`
+            || `400 12px ${fallbackFontFamily}`
         );
         ctx.textBaseline = "middle";
         const axisLabelTranslationX = Number(axisLabelOptions?.translation?.[0]);
@@ -378,14 +385,19 @@
         );
         const badgeRight = decimalAnchor + fractionWidth + horizontalPadding;
         const badgeHeight = 20;
-        const allocationBadgeRadius = Number.parseFloat(
-            typeof getComputedStyle === "function"
-                ? getComputedStyle(chartInstance.canvas)
-                    .getPropertyValue("--investment-holdings-allocation-badge-radius")
-                : "",
-        );
+        let allocationBadgeRadius = chartInstance._cachedYAxisBadgeRadius;
+        if (!Number.isFinite(allocationBadgeRadius)) {
+            const parsedRadius = Number.parseFloat(
+                typeof getComputedStyle === "function" && chartInstance?.canvas
+                    ? getComputedStyle(chartInstance.canvas)
+                        .getPropertyValue("--investment-holdings-allocation-badge-radius")
+                    : "",
+            );
+            allocationBadgeRadius = Number.isFinite(parsedRadius) ? parsedRadius : 0;
+            chartInstance._cachedYAxisBadgeRadius = allocationBadgeRadius;
+        }
         const badgeRadius = Math.min(
-            Number.isFinite(allocationBadgeRadius) ? allocationBadgeRadius : 0,
+            allocationBadgeRadius,
             (badgeRight - badgeLeft) / 2,
             badgeHeight / 2,
         );
@@ -496,8 +508,8 @@
     const updateHoverDateLabel = (element, {lines, x, top, width, offsetX = 0} = {}) => {
         if (!element) return;
         if (!lines || !Number.isFinite(x) || !Number.isFinite(top)) {
-            element.hidden = true;
-            element.classList.remove("is-visible");
+            if (!element.hidden) element.hidden = true;
+            element.classList?.remove?.("is-visible");
             return;
         }
         const wasHidden = Boolean(element.hidden);
@@ -532,12 +544,17 @@
         const clampedX = width > 0
             ? Math.max(halfWidth, Math.min(width - halfWidth, x))
             : x;
-        for (const [property, value] of [["left", `${clampedX + offsetX}px`], ["top", `${top}px`]]) {
-            if (element.style.getPropertyValue(property) !== value) {
-                element.style.setProperty(property, value);
-            }
+        const nextLeft = `${clampedX + offsetX}px`;
+        const nextTop = `${top}px`;
+        if (element.style.getPropertyValue("left") !== nextLeft) {
+            element.style.setProperty("left", nextLeft);
         }
-        element.classList.add("is-visible");
+        if (element.style.getPropertyValue("top") !== nextTop) {
+            element.style.setProperty("top", nextTop);
+        }
+        if (wasHidden || !element.classList?.contains?.("is-visible")) {
+            element.classList?.add?.("is-visible");
+        }
     };
 
 
@@ -681,7 +698,7 @@
         syncChartFontDefaults,
         installChartFontDefaults,
         DEFAULT_MARKET_TIME_CONFIG,
-        CHART_AXIS_UTILS_VERSION: "v1.10.1",
+        CHART_AXIS_UTILS_VERSION: "v1.10.2",
     });
 
     globalScope.WORTHWARD_CHART_AXIS = api;

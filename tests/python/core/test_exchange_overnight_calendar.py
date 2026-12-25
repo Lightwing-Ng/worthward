@@ -1,17 +1,19 @@
 """Exchange overnight schedule boundaries and legacy provider compatibility.
 
-Code version: v1.1.0
+Code version: v1.2.0
 """
 
 from __future__ import annotations
 
 from datetime import date
 
+import pandas as pd
 import pytest
 
 from app.core.markets.calendar import (
     is_nyse_early_close,
     latest_completed_nyse_trading_day,
+    nyse_exchange_overnight_windows,
     nyse_market_session_state,
     nyse_session_at_local_minute,
 )
@@ -146,3 +148,38 @@ def test_status_transition_tracks_scheduled_phase_and_session_boundaries(
 ) -> None:
     state = nyse_market_session_state(reference, include_overnight=True)
     assert state["next_status_change_at"] == next_change
+
+
+@pytest.mark.parametrize(
+    ("ref", "pause_kind", "winter_or_summer_start"),
+    (
+        ("2026-12-07T09:45:00+08:00", "pre_open", "2026-12-07T10:00:00+08:00"),
+        ("2026-12-08T09:45:00+08:00", "maintenance", "2026-12-08T10:00:00+08:00"),
+        ("2027-03-16T08:45:00+08:00", "maintenance", "2027-03-16T09:00:00+08:00"),
+        ("2027-01-19T09:45:00+08:00", "pre_open", "2027-01-19T10:00:00+08:00"),
+    ),
+)
+def test_exchange_window_distinguishes_maintenance_from_the_first_open(
+        ref: str,
+        pause_kind: str,
+        winter_or_summer_start: str,
+) -> None:
+    state = nyse_market_session_state(ref, include_overnight=True)
+    assert state["exchange_pause_kind"] == pause_kind
+    assert state["exchange_overnight_venues"] == []
+    pause, overnight = state["exchange_overnight_windows"]
+    assert pause["kind"] == pause_kind
+    assert overnight["kind"] == "exchange_overnight"
+    start = pd.Timestamp(overnight["start"], tz="America/New_York")
+    end = pd.Timestamp(overnight["end"], tz="America/New_York")
+    assert pause["end"] == overnight["start"]
+    assert start - pd.Timestamp(pause["start"], tz="America/New_York") == pd.Timedelta(hours=1)
+    assert start.tz_convert("Asia/Shanghai").isoformat() == winter_or_summer_start
+    assert end - start == pd.Timedelta(hours=7)
+    assert overnight["venue_closes"]["NASDAQ"].endswith(" 03:55")
+    assert all(overnight["venue_closes"][venue] == overnight["end"] for venue in VENUES_AFTER_NASDAQ_CLOSE)
+
+
+@pytest.mark.parametrize("trading_date", ("2026-12-04", "2026-12-12", "2026-12-25"))
+def test_no_exchange_window_before_launch_on_weekends_or_holidays(trading_date: str) -> None:
+    assert nyse_exchange_overnight_windows(date.fromisoformat(trading_date)) == []

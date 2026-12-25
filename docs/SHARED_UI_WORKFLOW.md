@@ -1,6 +1,6 @@
 # Shared UI workflow
 
-Documentation version: `v1.4.2`
+Documentation version: `v1.5.4`
 
 This is the public entrypoint for shared visual and interaction work. A private
 sibling synchronization ledger may exist in a maintainer checkout, but it is not
@@ -53,10 +53,10 @@ required to build, run, test, or contribute to Worthward.
 
 ## Live frosted surfaces
 
-Follow the [public material checks](../SHARED_UI_LAYOUT_CONTRACT.md#live-frosted-surfaces)
-and, in a maintainer checkout, the central
-[Live frosted surfaces](../../shared_docs/SHARED_UI_LAYOUT_CONTRACT.md#live-frosted-surfaces)
-section. Use the pixel comparison helpers in `tests/e2e/support/frosted-glass.mjs`
+Follow the [public material checks](../SHARED_UI_LAYOUT_CONTRACT.md#live-frosted-surfaces).
+In a maintainer checkout, also read the *Live frosted surfaces* section of the
+central layout contract listed above.
+Use the pixel comparison helpers in `tests/e2e/support/frosted-glass.mjs`
 to test the outer panel and its open menu independently. In the
 [Period menu regression](../tests/e2e/shared/shared-select-parity.spec.mjs),
 the panel transmits broad colors while softening stripes. The menu must also
@@ -148,6 +148,20 @@ for the moved panel. At the first or last slot, only the handle's decorative
 pseudo-element stretches; cancellation leaves the order unchanged and clears
 the transient. The focused browser check lives in
 [the Price subplot motion spec](../tests/e2e/workspaces/price-subplot-motion.spec.mjs).
+
+## Measured task completion
+
+Run the [task progress boundary regressions](TESTING.md#composable-verification)
+whenever adding or modifying task progress. In a maintainer checkout, also read
+the *Task progress and completion* section of the central layout contract.
+
+Determine completion from exact work counts before rounding the percentage.
+Training also requires a durable verified result, so its displayed progress stays
+below 100% while result publication is pending. The training bar and Holdings
+loading ring keep a visible gap until completion, and their accessibility values
+match the incomplete state. Waiting indicators for work with an unknown total
+remain indeterminate. Measurement scales such as portfolio allocation use their
+own value semantics.
 
 ## Verification evidence
 

@@ -1,8 +1,9 @@
 /**
  * Metrics rendering and import request lifecycle.
  *
- * Code version: v1.8.1
+ * Code version: v1.8.2
  * - Optimized: Defer the initial history rows until the URL view is applied.
+ * - Fixed: Release daily valuations when clearing the dashboard.
  * - Fixed: Compute equity from the same current positions and cash as the cards.
  * - Fixed: Realized and unrealized cards use their own availability and coverage.
  * - Fixed: Unavailable current broker equity cannot become a numeric zero.

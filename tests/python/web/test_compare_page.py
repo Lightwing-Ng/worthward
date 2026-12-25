@@ -1,7 +1,7 @@
 """
 Tests for compare page ticker control rendering.
 
-Code version: v0.17.1
+Code version: v0.17.2
 """
 
 from __future__ import annotations
@@ -28,15 +28,8 @@ from tests.factories.market import (
     close_frame_for_ticker,
     ohlc_frame_for_dates,
     quote_profile_stub,
+    write_intraday_stores,
 )
-
-
-def _write_intraday_stores(frames_by_ticker: dict[str, pd.DataFrame]) -> tempfile.TemporaryDirectory[str]:
-    tempdir = tempfile.TemporaryDirectory()
-    root = Path(tempdir.name)
-    for ticker, frame in frames_by_ticker.items():
-        frame.to_parquet(root / f"{ticker}.parquet", index=False)
-    return tempdir
 
 
 class ComparePageTests(unittest.TestCase):
@@ -246,7 +239,7 @@ class ComparePageTests(unittest.TestCase):
                 return intraday_frames[ticker]
             return close_frame_for_ticker(ticker, dates=["2026-08-28", "2026-08-31"])
 
-        with _write_intraday_stores(intraday_frames) as tempdir:
+        with write_intraday_stores(intraday_frames) as tempdir:
             temp_root = Path(tempdir)
 
             with (
@@ -313,7 +306,7 @@ class ComparePageTests(unittest.TestCase):
                 return intraday_frames[ticker]
             return close_frame_for_ticker(ticker, dates=["2026-08-28", "2026-08-31"])
 
-        with _write_intraday_stores(intraday_frames) as tempdir:
+        with write_intraday_stores(intraday_frames) as tempdir:
             with (
                 patch.object(
                     pd.Timestamp,
@@ -809,7 +802,7 @@ class ComparePageTests(unittest.TestCase):
                 return intraday_frames[ticker]
             return close_frame_for_ticker(ticker)
 
-        with _write_intraday_stores(intraday_frames) as tempdir:
+        with write_intraday_stores(intraday_frames) as tempdir:
             with (
                 patch(
                     "app.web.runtime.intraday_history_store_path_for",
@@ -872,7 +865,7 @@ class ComparePageTests(unittest.TestCase):
                 return intraday_frames[ticker]
             return close_frame_for_ticker(ticker)
 
-        with _write_intraday_stores(intraday_frames) as tempdir:
+        with write_intraday_stores(intraday_frames) as tempdir:
             with (
                 patch(
                     "app.web.runtime.intraday_history_store_path_for",
@@ -924,7 +917,7 @@ class ComparePageTests(unittest.TestCase):
                 ["2026-08-25", "2026-08-26", "2026-08-27"], [101, 103, 105], dividends=[5, 10.3, 0],
             )
 
-        with _write_intraday_stores(intraday_frames) as temp_dir:
+        with write_intraday_stores(intraday_frames) as temp_dir:
             with (
                 patch.object(
                     pd.Timestamp,
@@ -994,7 +987,7 @@ class ComparePageTests(unittest.TestCase):
                 ignore_index=True,
             ),
         }
-        with _write_intraday_stores(local_frames) as tempdir:
+        with write_intraday_stores(local_frames) as tempdir:
             with (
                 patch(
                     "app.web.runtime.intraday_history_store_path_for",
@@ -1053,7 +1046,7 @@ class ComparePageTests(unittest.TestCase):
         def _fetch_history(ticker: str, *_args: object, **_kwargs: object) -> pd.DataFrame:
             return local_frames[ticker]
 
-        with _write_intraday_stores(local_frames) as tempdir:
+        with write_intraday_stores(local_frames) as tempdir:
             with (
                 patch(
                     "app.web.runtime.intraday_history_store_path_for",
@@ -1096,6 +1089,7 @@ class ComparePageTests(unittest.TestCase):
         # Yesterday's US trades must not be relabeled as today's prices while
         # the Korean market is open and the US market has yet to open.
         korean, us = payload["series"]
+        self.assertEqual(payload["axisDate"], "2026-08-27")
         self.assertEqual(korean["raw_dates"], us["raw_dates"])
         self.assertTrue(any(value is not None for value in korean["prices"]))
         self.assertTrue(all(value is None for value in us["prices"]))
@@ -1229,7 +1223,7 @@ class ComparePageTests(unittest.TestCase):
                 "Close": [100.5, 101.5],
             }
         )
-        with _write_intraday_stores({"QQQ": established}) as tempdir:
+        with write_intraday_stores({"QQQ": established}) as tempdir:
             with (
                 patch(
                     "app.web.runtime.intraday_history_store_path_for",
@@ -1544,7 +1538,7 @@ class ComparePageTests(unittest.TestCase):
                 }
             )
 
-        with _write_intraday_stores({"QQQ": _intraday_frame("QQQ"), "TQQQ": _intraday_frame("TQQQ")}) as tempdir:
+        with write_intraday_stores({"QQQ": _intraday_frame("QQQ"), "TQQQ": _intraday_frame("TQQQ")}) as tempdir:
             with (
                 patch("app.web.runtime.intraday_history_store_path_for", side_effect=lambda ticker, interval="1m": Path(tempdir) / f"{ticker}.parquet"),
                 patch("app.web.runtime.fetch_compare_one_day_extended_history", side_effect=AssertionError("Relative 1d should use local 1m store.")),
@@ -1585,7 +1579,7 @@ class ComparePageTests(unittest.TestCase):
                 }
             )
 
-        with _write_intraday_stores({"QQQ": _intraday_frame("QQQ"), "TQQQ": _intraday_frame("TQQQ")}) as tempdir:
+        with write_intraday_stores({"QQQ": _intraday_frame("QQQ"), "TQQQ": _intraday_frame("TQQQ")}) as tempdir:
             with (
                 patch("app.web.runtime.intraday_history_store_path_for", side_effect=lambda ticker, interval="1m": Path(tempdir) / f"{ticker}.parquet"),
                 patch("app.web.runtime.fetch_compare_one_day_extended_history", side_effect=AssertionError("Relative 1d should use local 1m store.")),
@@ -1624,7 +1618,7 @@ class ComparePageTests(unittest.TestCase):
                 }
             )
 
-        with _write_intraday_stores({"QQQ": _intraday_frame("QQQ"), "TQQQ": _intraday_frame("TQQQ")}) as tempdir:
+        with write_intraday_stores({"QQQ": _intraday_frame("QQQ"), "TQQQ": _intraday_frame("TQQQ")}) as tempdir:
             with (
                 patch("app.web.runtime.intraday_history_store_path_for", side_effect=lambda ticker, interval="1m": Path(tempdir) / f"{ticker}.parquet"),
                 patch("app.web.runtime.fetch_compare_one_day_extended_history", side_effect=AssertionError("Relative 1d should use local 1m store.")),
@@ -1659,7 +1653,7 @@ class ComparePageTests(unittest.TestCase):
                 }
             )
 
-        with _write_intraday_stores({"QQQ": _intraday_frame("QQQ")}) as tempdir:
+        with write_intraday_stores({"QQQ": _intraday_frame("QQQ")}) as tempdir:
             temp_root = Path(tempdir)
 
             def _store_path(ticker: str, interval: str = "1m") -> Path:
@@ -1714,7 +1708,7 @@ class ComparePageTests(unittest.TestCase):
                 "now",
                 return_value=pd.Timestamp("2026-07-25 12:00", tz="Asia/Shanghai"),
             ),
-            _write_intraday_stores(frames) as tempdir,
+            write_intraday_stores(frames) as tempdir,
         ):
             temp_root = Path(tempdir)
 
@@ -1777,7 +1771,7 @@ class ComparePageTests(unittest.TestCase):
             del ticker, include_dividends, interval
             return close_frame_for_ticker("DRAM", dates=["2026-07-22", "2026-07-23"])
 
-        with _write_intraday_stores({"000660.KS": stale_kr_frame}) as tempdir:
+        with write_intraday_stores({"000660.KS": stale_kr_frame}) as tempdir:
             temp_root = Path(tempdir)
 
             def _store_path(ticker: str, interval: str = "1m") -> Path:
@@ -1863,7 +1857,7 @@ class ComparePageTests(unittest.TestCase):
             self.assertEqual(str(trading_date), "2026-07-15")
             return stale_date_us_frames[ticker]
 
-        with _write_intraday_stores({"000660.KS": stale_kr_frame}) as tempdir:
+        with write_intraday_stores({"000660.KS": stale_kr_frame}) as tempdir:
             temp_root = Path(tempdir)
 
             def _store_path(ticker: str, interval: str = "1m") -> Path:
@@ -1905,6 +1899,12 @@ class ComparePageTests(unittest.TestCase):
         self.assertIn("Loaded on-demand 1-minute data for SKHY, DRAM", html)
         refresh_mock.assert_called_once_with("000660.KS")
         self.assertEqual(str(exact_day_fetch_mock.call_args.args[1]), "2026-07-23")
+        match = re.search(
+            r'<script id="worthward_state" type="application/json">(.*?)</script>', html, re.DOTALL
+        )
+        self.assertIsNotNone(match)
+        state = json.loads(unescape(match.group(1)))
+        self.assertEqual(state["chart"]["tradingDate"], "2026-07-15")
 
     def test_cross_market_three_day_refreshes_only_open_market_data(self) -> None:
         intraday_frames = {
@@ -1945,7 +1945,7 @@ class ComparePageTests(unittest.TestCase):
                 return intraday_frames[ticker]
             return close_frame_for_ticker(ticker, dates=["2026-07-21", "2026-07-22", "2026-07-23"])
 
-        with _write_intraday_stores(intraday_frames) as tempdir:
+        with write_intraday_stores(intraday_frames) as tempdir:
             with (
                 patch(
                     "app.web.runtime.intraday_history_store_path_for",

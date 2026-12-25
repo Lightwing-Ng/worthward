@@ -1,4 +1,4 @@
-"""Keep offline research output away from the production stores. Code version: v1.0.0.
+"""Keep offline research output away from the production stores. Code version: v1.1.0.
 
 The research CLIs write only to a new output directory. A directory inside the
 configured market or settings store, or inside the repository's own stores when
@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 
 from app.core import config
+from app.core.store_paths import protected_store_paths
 
 
 def is_within(path: Path, root: Path) -> bool:
@@ -39,8 +40,7 @@ def protected_store_roots() -> tuple[Path, ...]:
     return (
         config.MARKET_STORE_DIR,
         config.SETTINGS_STORE_DIR,
-        config.BASE_DIR / "market_store",
-        config.BASE_DIR / "settings_store",
+        *protected_store_paths(config.BASE_DIR),
     )
 
 

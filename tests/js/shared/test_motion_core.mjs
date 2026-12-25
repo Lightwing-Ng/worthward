@@ -1,4 +1,4 @@
-/* Motion Core scheduler contract tests. Code version: v1.1.0 */
+/* Motion Core scheduler contract tests. Code version: v1.1.1 */
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -103,6 +103,11 @@ test('Motion Core exposes shared spring parameters with stable endpoints', () =>
     assert.ok(Number.isFinite(spring(0.5)));
     const cssCurve = tokenSource.match(/--motion-spring-080:\s*(linear\([^;]+\));/)?.[1];
     assert.equal(harness.motion.easingTokens.spring, cssCurve);
+    const parseStops = (curve) => curve.slice('linear('.length, -1).split(',').map(Number);
+    assert.deepEqual(
+        parseStops(harness.motion.easingTokens.springClampedToEnd),
+        parseStops(cssCurve).map((stop) => Math.min(1, stop)),
+    );
     for (const preset of Object.values(harness.motion.springPresets)) {
         const ratio = preset.damping / (2 * Math.sqrt(preset.stiffness * preset.mass));
         assert.ok(Math.abs(ratio - 0.8) < 1e-12);

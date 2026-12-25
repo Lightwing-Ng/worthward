@@ -1,7 +1,7 @@
 /**
  * Standard scrollable table alignment controller.
  *
- * Code version: v1.0.5
+ * Code version: v1.0.6
  */
 (function bootstrapStandardTableController(globalScope) {
     "use strict";
@@ -261,7 +261,23 @@
         };
         reconcile();
         if (typeof MutationObserver === "function") {
-            mutationObserver = new MutationObserver(reconcile);
+            const shellSelector = ".scrollable-data-table-shell";
+            const affectsTableShell = (record) => {
+                for (const list of [record.addedNodes, record.removedNodes]) {
+                    for (const node of list) {
+                        if (
+                            node instanceof Element
+                            && (node.matches(shellSelector) || node.querySelector(shellSelector) !== null)
+                        ) {
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            };
+            mutationObserver = new MutationObserver((records) => {
+                if (records.some(affectsTableShell)) reconcile();
+            });
             mutationObserver.observe(root, { childList: true, subtree: true });
         }
         return () => {

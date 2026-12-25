@@ -1,10 +1,11 @@
 """
 Market data retrieval services.
 
-Code version: v0.30.1
+Code version: v0.32.1
 
 - Fixed: Keep valid daily quotes through partial adjustment coverage and mixed-provider refreshes.
-- Added: Timestamped US quotes, session-aware comparisons, and bounded history repairs.
+- Added: Carry the previous trading day's regular close with verified Longbridge quotes.
+- Fixed: Ignore empty Longbridge session resets and retain the timed post-market fallback overnight.
 - Added: Bounded US session quote recovery through the read-only Yahoo Chart transport.
 - Fixed: Longbridge selects the session at receipt, validates timed quotes, and follows early closes.
 - Fixed: Overnight Longbridge quotes must carry a timestamp in the active trading session.
@@ -40,8 +41,10 @@ from app.core.preferences.broker import (
 )
 from app.core.markets.calendar import nyse_session_at_local_minute
 from app.core.markets.identity import (
+    PRICE_QUOTE_CURRENCY_ATTR,
     infer_ticker_market,
     market_timezone_for_ticker,
+    resolve_quote_unit,
 )
 from app.infrastructure.connectivity import has_remote_market_access, is_remote_market_access_disabled
 from app.infrastructure.runtime_network import (
@@ -994,7 +997,17 @@ def _longbridge_realtime_quote_field(row: object, *names: str) -> object | None:
     return None
 
 
-def _longbridge_realtime_quote_value(row: object, session: str) -> tuple[object, object] | None:
+def _longbridge_positive_price(value: object) -> float | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        price = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return price if math.isfinite(price) and price > 0 else None
+
+
+def _longbridge_realtime_quote_value(row: object, session: str) -> tuple[float, object, float | None] | None:
     if session == "pre":
         candidate = _longbridge_realtime_quote_field(row, "pre_market", "pre_market_quote")
     elif session == "post":
@@ -1005,13 +1018,29 @@ def _longbridge_realtime_quote_value(row: object, session: str) -> tuple[object,
         candidate = row
     if candidate is None:
         return None
-    return (
-        _longbridge_realtime_quote_field(candidate, "last", "last_done"),
-        _longbridge_realtime_quote_field(candidate, "timestamp", "time"),
-    )
+    if session in {"overnight", "post"}:
+        # Longbridge can stamp the previous close at the session open before
+        # the first trade. Older SDK responses may omit cumulative volume.
+        volume = _longbridge_realtime_quote_field(candidate, "volume")
+        if volume is not None:
+            try:
+                quantity = float(volume)
+            except (ValueError, TypeError, OverflowError):
+                return None
+            if not math.isfinite(quantity) or quantity <= 0:
+                return None
+    price = _longbridge_positive_price(_longbridge_realtime_quote_field(candidate, "last", "last_done"))
+    if price is None:
+        return None
+    # Overnight and pre-market belong to the next trading day. The outer
+    # reference still belongs to the prior regular session. Post-market
+    # keeps the regular day's change, not just the move since its close.
+    reference = candidate if session in {"overnight", "pre"} else row
+    previous_close = _longbridge_positive_price(_longbridge_realtime_quote_field(reference, "prev_close"))
+    return price, _longbridge_realtime_quote_field(candidate, "timestamp", "time"), previous_close
 
 
-_LONGBRIDGE_QUOTE_TIMESTAMP = re.compile(
+_LONG_BRIDGE_QUOTE_TIMESTAMP = re.compile(
     r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})"
 )
 
@@ -1019,7 +1048,7 @@ _LONGBRIDGE_QUOTE_TIMESTAMP = re.compile(
 def _parse_longbridge_timed_quote(value: object) -> pd.Timestamp | None:
     """Read an RFC 3339 timestamp from the CLI or an aware datetime from the SDK."""
     if isinstance(value, str):
-        if not _LONGBRIDGE_QUOTE_TIMESTAMP.fullmatch(value):
+        if not _LONG_BRIDGE_QUOTE_TIMESTAMP.fullmatch(value):
             return None
     elif not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
         return None
@@ -1111,13 +1140,16 @@ def fetch_longbridge_realtime_quotes(tickers: list[str]) -> list[dict[str, objec
         return []
 
     if requested_session == "intraday" and uses_longbridge_cli_oauth(settings):
-        untimed = []
+        untimed = {}
         for item in payload:
             symbol = str(_longbridge_realtime_quote_field(item, "symbol") or "").upper()
             if symbol in symbols_by_ticker.values() and not _longbridge_realtime_quote_field(item, "timestamp", "time"):
-                untimed.append(symbol)
+                untimed[symbol] = _longbridge_realtime_quote_field(item, "prev_close")
         if untimed:
-            payload = [*payload, *_recover_longbridge_regular_trades(settings, untimed)]
+            trades = _recover_longbridge_regular_trades(settings, list(untimed))
+            for trade in trades:
+                trade["prev_close"] = untimed[trade["symbol"]]
+            payload = [*payload, *trades]
 
     received_at = pd.Timestamp.now(tz="UTC")
     session_state = nyse_market_session_state(received_at, include_overnight=True)
@@ -1133,40 +1165,44 @@ def fetch_longbridge_realtime_quotes(tickers: list[str]) -> list[dict[str, objec
         session_date = latest_completed_nyse_trading_day(closed_reference).strftime("%Y-%m-%d")
         session = "post"
 
+    candidates = [(session, session_date)]
+    if session == "overnight":
+        # Keep the original time and trading day so the snapshot labels this
+        # last_available and can still look for a newer provider observation.
+        candidates.append(("post", latest_completed_nyse_trading_day(received_at).date().isoformat()))
     ticker_by_symbol = {symbol.upper(): ticker for ticker, symbol in symbols_by_ticker.items()}
     results: list[dict[str, object]] = []
     for row in payload:
         ticker = ticker_by_symbol.get(
             str(_longbridge_realtime_quote_field(row, "symbol") or "").strip().upper()
         )
-        value = _longbridge_realtime_quote_value(row, session)
-        if not ticker or value is None:
+        if not ticker:
             continue
-        raw_price, raw_timestamp = value
-        try:
-            price = float(raw_price)
-        except (TypeError, ValueError, OverflowError):
-            continue
-        if not math.isfinite(price) or price <= 0:
-            continue
-        timestamp = _parse_longbridge_timed_quote(raw_timestamp)
-        if timestamp is None or timestamp > received_at:
-            continue
-        local_timestamp = timestamp.tz_convert(NEW_YORK_TIMEZONE)
-        if classify_us_equity_session(local_timestamp) != session:
-            continue
-        if _us_equity_trading_date(local_timestamp).isoformat() != session_date:
-            continue
-        results.append({
-            "ticker": ticker,
-            "price": price,
-            "timestamp": local_timestamp.strftime("%Y-%m-%d %H:%M"),
-            "observed_at": local_timestamp.isoformat(),
-            "session": session,
-            "session_date": session_date,
-            "market": "US",
-            "source": "longbridge",
-        })
+        for candidate_session, trading_day in candidates:
+            value = _longbridge_realtime_quote_value(row, candidate_session)
+            if value is None:
+                continue
+            price, raw_timestamp, previous_close = value
+            timestamp = _parse_longbridge_timed_quote(raw_timestamp)
+            if timestamp is None or timestamp > received_at:
+                continue
+            local_timestamp = timestamp.tz_convert(NEW_YORK_TIMEZONE)
+            if classify_us_equity_session(local_timestamp) != candidate_session:
+                continue
+            if _us_equity_trading_date(local_timestamp).isoformat() != trading_day:
+                continue
+            results.append({
+                "ticker": ticker,
+                "price": price,
+                **({"previous_close": previous_close} if previous_close is not None else {}),
+                "timestamp": local_timestamp.strftime("%Y-%m-%d %H:%M"),
+                "observed_at": local_timestamp.isoformat(),
+                "session": candidate_session,
+                "session_date": trading_day,
+                "market": "US",
+                "source": "longbridge",
+            })
+            break
     return results
 
 
@@ -1483,6 +1519,20 @@ def _download_daily_history_with_fallback(
         period: str | None = None,
 ) -> pd.DataFrame:
     candidate_periods = _daily_history_period_candidates(start=start, period=period)
+    lookup_ticker = yfinance_lookup_symbol(ticker)
+    yahoo_chart_errors: list[tuple[str | None, Exception]] = []
+    chart_periods = candidate_periods
+    if infer_ticker_market(ticker) == "UK" and not is_remote_market_access_disabled():
+        # London has multiple quote currencies and units. Yahoo Chart returns
+        # the unit alongside the observations, including the case-sensitive GBp.
+        first_period, *chart_periods = candidate_periods
+        try:
+            return download_yahoo_chart_daily_history(
+                lookup_ticker, start=start, period=first_period,
+            )
+        except (ImportError, OSError, ValueError, KeyError, TypeError) as exc:
+            yahoo_chart_errors.append((first_period, exc))
+
     yfinance_errors: list[tuple[str | None, Exception]] = []
     for candidate_period in candidate_periods:
         try:
@@ -1501,9 +1551,7 @@ def _download_daily_history_with_fallback(
     if is_remote_market_access_disabled():
         raise YfinanceDownloadError("Remote market access is disabled for this process.")
 
-    yahoo_chart_errors: list[tuple[str | None, Exception]] = []
-    lookup_ticker = yfinance_lookup_symbol(ticker)
-    for candidate_period in candidate_periods:
+    for candidate_period in chart_periods:
         try:
             return download_yahoo_chart_daily_history(
                 lookup_ticker,
@@ -1799,6 +1847,32 @@ def load_local_one_minute_history(ticker: str) -> pd.DataFrame:
     )
 
 
+def _daily_quote_observations_match(cached: pd.DataFrame, provider: pd.DataFrame) -> bool:
+    observations = cached[["Date", "Close"]].merge(
+        provider[["Date", "Close"]], on="Date", suffixes=("_cached", "_provider"),
+    )
+    positive = observations.loc[observations["Close_provider"] > 0]
+    ratios = positive["Close_cached"] / positive["Close_provider"]
+    return bool(ratios.between(0.99, 1.01).any())
+
+
+@lru_cache(maxsize=128)
+def _london_quote_reference(
+        ticker: str, latest_day: pd.Timestamp, _cache_hour: int,
+) -> pd.DataFrame | None:
+    """Read quote metadata and overlapping daily bars without touching stored history."""
+    try:
+        return download_yahoo_chart_history(
+            yfinance_lookup_symbol(ticker),
+            start=latest_day - pd.Timedelta(days=10),
+            end=latest_day + pd.Timedelta(days=1),
+            interval="1d",
+        ).reset_index()
+    except (HTTPException, ImportError, OSError, ValueError, KeyError, TypeError) as exc:
+        LOGGER.info("Unable to verify the cached London quote unit for %s: %s", ticker, exc)
+        return None
+
+
 @lru_cache(maxsize=128)
 def _daily_adjustment_reference(
         ticker: str, first: pd.Timestamp, last: pd.Timestamp, _cache_window: int,
@@ -1821,6 +1895,20 @@ def _supplement_daily_history(ticker: str, history: pd.DataFrame) -> pd.DataFram
     if is_remote_market_access_disabled() or history.empty:
         return history
     missing = missing_daily_dates(history) if "Adj Close" in history else history["Date"]
+    if infer_ticker_market(ticker) == "UK" and resolve_quote_unit(
+        ticker, provider_currency=history.attrs.get(PRICE_QUOTE_CURRENCY_ATTR),
+    ).currency is None:
+        latest_day = pd.Timestamp(history["Date"].max()).normalize()
+        reference = _london_quote_reference(ticker, latest_day, int(monotonic() // 3600))
+        if reference is None or not _daily_quote_observations_match(history, reference):
+            return history
+        quote_currency = reference.attrs.get(PRICE_QUOTE_CURRENCY_ATTR)
+        if not quote_currency:
+            return history
+        history = history.copy()
+        history.attrs[PRICE_QUOTE_CURRENCY_ATTR] = quote_currency
+        if not missing.empty and missing.min() >= latest_day - pd.Timedelta(days=10):
+            return fill_daily_fields(ticker, history, reference)
     if missing.empty:
         return history
     last = missing.max()
@@ -1829,7 +1917,7 @@ def _supplement_daily_history(ticker: str, history: pd.DataFrame) -> pd.DataFram
     reference = _daily_adjustment_reference(ticker, first, last, cache_window)
     if reference is None:
         return history
-    return fill_daily_fields(history, reference)
+    return fill_daily_fields(ticker, history, reference)
 
 
 def fetch_history(
@@ -1958,6 +2046,28 @@ def refresh_history_store(ticker: str, *, force_full: bool = False) -> Path:
                         )
 
                         existing_normalized = latest_existing.reset_index(drop=True)
+                        existing_quote_currency = resolve_quote_unit(
+                            normalized_ticker,
+                            provider_currency=existing_normalized.attrs.get(PRICE_QUOTE_CURRENCY_ATTR),
+                        ).currency
+                        new_quote_currency = new_df.attrs.get(PRICE_QUOTE_CURRENCY_ATTR)
+                        if (
+                            new_quote_currency
+                            and existing_quote_currency
+                            and existing_quote_currency != new_quote_currency
+                        ):
+                            raise ValueError("The cached price quote unit must be refreshed.")
+                        if (
+                            new_quote_currency
+                            and existing_quote_currency is None
+                            and infer_ticker_market(normalized_ticker) == "UK"
+                            and not _daily_quote_observations_match(existing_normalized, new_df)
+                        ):
+                            return path
+                        quote_currency_added = (
+                            bool(new_quote_currency)
+                            and PRICE_QUOTE_CURRENCY_ATTR not in existing_normalized.attrs
+                        )
                         existing_max_date = pd.to_datetime(existing_normalized["Date"].max(), errors="coerce")
                         new_max_date = pd.to_datetime(new_df["Date"].max(), errors="coerce")
                         if repair_days:
@@ -1975,7 +2085,9 @@ def refresh_history_store(ticker: str, *, force_full: bool = False) -> Path:
                             normalized_ticker, existing_normalized, new_df,
                             replace_overlap=not repair_days and gaps_in_fields.empty and new_max_date > existing_max_date,
                         )
-                        if not combined.reset_index(drop=True).equals(existing_normalized):
+                        if new_quote_currency or PRICE_QUOTE_CURRENCY_ATTR in existing_normalized.attrs:
+                            combined.attrs[PRICE_QUOTE_CURRENCY_ATTR] = new_quote_currency or existing_quote_currency
+                        if quote_currency_added or not combined.reset_index(drop=True).equals(existing_normalized):
                             write_market_frame_atomic(path, combined, index=False)
                     return path
         except Exception as exc:

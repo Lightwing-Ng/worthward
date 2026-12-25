@@ -1,15 +1,15 @@
 /**
  * Funding and broker-benefit metric calculations.
  *
- * Code version: v1.9.2
+ * Code version: v1.10.2
  * - Changed: Load the updated quote eligibility helper.
  * - Changed: Reuse the dashboard's aggregate summaries for the same valuation.
- * - Added: Count IBKR Forex reports and eligible details once per account.
  * - Added: Index daily cash, fees, and rewards once per historical chart replay.
  * - Fixed: Realized cash events use their own account's FX evidence in every broker view.
  * - Fixed: Current broker metrics use one valuation for market value and equity.
- * - Fixed: Overview aligns date-only realized rewards with intraday valuation.
+ * - Changed: Memoize transaction-slice FX and standalone cash/reward totals for historical chart P&L.
  * - Added: Overview can request transaction-level realized amounts with Holdings metrics.
+ * - Fixed: Include broker-reported realized Forex P&L in account attribution and history.
  * - Fixed: Uses the current Investment data-utils cache version.
  * - Fixed: Realized and unrealized coverage gate their own totals and disclosures.
  * - Added: Structured reward categories retain dated conversions and signed native totals.
@@ -30,8 +30,8 @@
 import {
     isInvestmentRealizedPnlUnavailable,
     isInvestmentUnrealizedPnlUnavailable,
-} from '../data-utils.js?v=investment-data-utils-v1.129.0';
-import {getIbkrRealizedForexPnl} from '../data-utils/ibkr-realized-forex.js?v=investment-ibkr-realized-forex-v1.0.0';
+} from '../data-utils.js?v=investment-data-utils-v1.130.1';
+import {getIbkrRealizedForexPnl} from '../data-utils/ibkr-realized-forex.js?v=investment-ibkr-realized-forex-v1.0.2';
 
 const BROKER_REWARD_LABELS = {
     coupons: 'Coupons',
@@ -188,6 +188,8 @@ function getAccountRealizedForexPnl(
         });
     }
 
+const historicalRealizedSliceCache = new WeakMap();
+
 function accumulateHistoricalCash(totals, txn, fxTimeline, baseCurrency, pnlUnavailableTickers) {
         const benefitType = classifyBrokerBenefitTransaction(txn);
         if (benefitType) {
@@ -315,22 +317,50 @@ function getInvestmentHistoricalRealizedPnl(
     ) {
         const safeTransactions = Array.isArray(transactions) ? transactions : [];
         const safeTickerSummaries = Array.isArray(tickerSummaries) ? tickerSummaries : [];
-        // Historical hover is an as-of replay. Current broker position/performance
-        // snapshots have no historical as-of guarantee and must never overwrite
-        // the point-in-time transaction replay assembled for the hovered date.
-        const pnlUnavailableTickers = new Set(
-            safeTickerSummaries
-                .filter(isInvestmentRealizedPnlUnavailable)
-                .map((summary) => runtime.getInvestmentCanonicalTicker(summary?.ticker))
-                .filter(Boolean),
-        );
         const baseCurrency = runtime.getInvestmentBaseCurrency();
-        const fxTimeline = runtime.buildInvestmentFxRateTimeline(safeTransactions, baseCurrency);
-        const totals = {rewards: 0, standalone: 0};
+        const canCacheSlice = Array.isArray(transactions) && safeTickerSummaries.length === 0;
+        const marketHistory = globalThis.window?.WORTHWARD_INVESTMENT_DATA?.fx_rate_history_by_currency;
+        let cachedSlice = canCacheSlice ? historicalRealizedSliceCache.get(transactions) : null;
+        if (cachedSlice && (cachedSlice.baseCurrency !== baseCurrency || cachedSlice.marketHistory !== marketHistory)) {
+            cachedSlice = null;
+        }
+        let fxTimeline;
+        let totals = {rewards: 0, standalone: 0};
+        let forexTransactions = safeTransactions;
+        if (cachedSlice) {
+            fxTimeline = cachedSlice.fxTimeline;
+            totals = cachedSlice.totals;
+            forexTransactions = cachedSlice.forexTransactions;
+        } else {
+            // Historical hover is an as-of replay. Current broker position/performance
+            // snapshots have no historical as-of guarantee and must never overwrite
+            // the point-in-time transaction replay assembled for the hovered date.
+            const pnlUnavailableTickers = new Set(
+                safeTickerSummaries
+                    .filter(isInvestmentRealizedPnlUnavailable)
+                    .map((summary) => runtime.getInvestmentCanonicalTicker(summary?.ticker))
+                    .filter(Boolean),
+            );
+            fxTimeline = runtime.buildInvestmentFxRateTimeline(safeTransactions, baseCurrency);
+            const collectedForexTransactions = canCacheSlice ? [] : null;
 
-        safeTransactions.forEach((txn) => {
-            accumulateHistoricalCash(totals, txn, fxTimeline, baseCurrency, pnlUnavailableTickers);
-        });
+            safeTransactions.forEach((txn) => {
+                if (collectedForexTransactions && txn?.type === 'forex_trade_component') {
+                    collectedForexTransactions.push(txn);
+                }
+                accumulateHistoricalCash(totals, txn, fxTimeline, baseCurrency, pnlUnavailableTickers);
+            });
+            if (canCacheSlice) {
+                forexTransactions = collectedForexTransactions;
+                historicalRealizedSliceCache.set(transactions, {
+                    baseCurrency,
+                    marketHistory,
+                    fxTimeline,
+                    totals,
+                    forexTransactions,
+                });
+            }
+        }
 
         if (safeTickerSummaries.some(isInvestmentRealizedPnlUnavailable)) return Number.NaN;
         const holdingsRealizedPnl = safeTickerSummaries.reduce(
@@ -345,7 +375,7 @@ function getInvestmentHistoricalRealizedPnl(
             ? getMetricsRewardDisclosureMetrics({}, safeTransactions, {brokerCode, asOfDate: rewardAsOfDate}).creditCardRewardIncome
             : 0;
         const forexPnl = getAccountRealizedForexPnl(
-            safeTransactions, brokerCode, asOfDate, fxTimeline, baseCurrency, includeDateOnlyThroughAsOf,
+            forexTransactions, brokerCode, asOfDate, fxTimeline, baseCurrency, includeDateOnlyThroughAsOf,
         );
         return holdingsRealizedPnl + totals.rewards + totals.standalone + creditCardRewardIncome + forexPnl;
     }
@@ -1528,8 +1558,9 @@ function getUsdFundingMetrics(transactions) {
             }
 
             if (normalizedType === 'debit_interest') {
-                const chargedInterest = Math.abs(runtime.getTransactionAmount(txn));
-                if (chargedInterest > 1e-9) {
+                const amount = runtime.getTransactionAmount(txn);
+                const chargedInterest = runtime.isSchwabMarginInterest(txn) ? -amount : Math.abs(amount);
+                if (Math.abs(chargedInterest) > 1e-9) {
                     interestCharged += getInvestmentMetricBaseAmount(
                         chargedInterest,
                         txn,

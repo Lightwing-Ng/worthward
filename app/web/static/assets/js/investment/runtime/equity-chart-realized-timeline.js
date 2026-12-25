@@ -1,12 +1,12 @@
 /**
  * Realized P&L attribution for daily and intraday equity chart points.
  *
- * Code version: v1.0.3
+ * Code version: v1.1.0
  * - Changed: Load the updated quote eligibility helper.
  * - Fixed: Undated account balances enter the latest day after credited income.
  */
 
-import {isInvestmentRealizedPnlUnavailable} from '../data-utils.js?v=investment-data-utils-v1.129.0';
+import {isInvestmentRealizedPnlUnavailable} from '../data-utils.js?v=investment-data-utils-v1.130.1';
 
 export function getInvestmentChartAccountKey(ticker, account) {
     return JSON.stringify([ticker, account.broker, account.accountToken, account.currency]);
@@ -106,7 +106,7 @@ export function createInvestmentEquityChartRealizedTimeline(runtime) {
                 // Keep the residual outside the ticker-level disposal fallback.
                 const residual = basePnl - datedPnl;
                 if (latestOnly && Math.abs(residual) > 1e-9) {
-                    events.push({date: '', amount: residual});
+                    events.push({date: '', amount: residual, undatedRemainder: true});
                 }
                 attributedPnl += basePnl;
             }
@@ -118,17 +118,46 @@ export function createInvestmentEquityChartRealizedTimeline(runtime) {
         return events.sort((left, right) => left.date.localeCompare(right.date));
     }
 
-    function getInvestmentChartTimelineRealizedPnl(pointDate, {minuteKey = '', pointRealizedByAccount = null} = {}) {
-        const timeline = runtime.state.investmentChartRealizedPnlTimeline;
-        if (!Array.isArray(timeline) || !pointDate) return null;
-        // An undated remainder can enter the latest daily point only.
+    function isLatestInvestmentChartPnlDate(pointDate) {
         const latestPointDate = runtime.normalizeLedgerDate(
             runtime.state.investmentChartPointsCache?.at?.(-1)?.date,
         );
-        const includeUndated = !minuteKey && latestPointDate && pointDate >= latestPointDate;
+        return Boolean(latestPointDate) && pointDate >= latestPointDate;
+    }
+
+    function getInvestmentChartRealizedBalance(
+        pointDate,
+        {
+            minuteKey = '',
+            intraday = Boolean(minuteKey),
+            pointRealizedByAccount = null,
+            includeUndated = !intraday && isLatestInvestmentChartPnlDate(pointDate),
+        } = {},
+    ) {
+        const timeline = runtime.state.investmentChartRealizedPnlTimeline;
+        if (!Array.isArray(timeline) || !pointDate) return null;
         let total = 0;
+        let usesLedgerReplay = false;
         for (const event of timeline) {
-            if (event.date === pointDate && minuteKey) {
+            if (!event.date) {
+                // A separately identified account remainder belongs only to
+                // the latest daily balance. Independently dated income remains
+                // available. An unbounded adjustment still makes the total unknown.
+                if (!includeUndated && event.undatedRemainder) continue;
+                if (!includeUndated) return null;
+            } else if (event.date > pointDate) {
+                if (event.uncertainFrom !== undefined && event.uncertainFrom <= pointDate) {
+                    if (!event.hasLedgerReplay) return null;
+                    usesLedgerReplay = true;
+                }
+                continue;
+            } else if (intraday && event.date === pointDate) {
+                if (event.uncertainFrom !== undefined) {
+                    // A broker adjustment has no execution minute. A verified
+                    // ledger can still supply the transaction-level balance.
+                    if (!event.hasLedgerReplay) return null;
+                    usesLedgerReplay = true;
+                }
                 let minuteAmountLocal = 0;
                 for (const entry of event.transactions || []) {
                     const effectiveMinute = runtime.getInvestmentOverviewSnapshotEffectiveMinuteKey(
@@ -146,12 +175,20 @@ export function createInvestmentEquityChartRealizedTimeline(runtime) {
                 if (minuteAmountLocal !== 0 && replayMatches) {
                     total += minuteAmountLocal * event.exchangeRate;
                 }
-            } else if (event.date ? event.date <= pointDate : includeUndated) {
-                total += event.amount;
+                continue;
             }
+            total += event.amount;
         }
-        return total;
+        return {total, usesLedgerReplay};
     }
 
-    return {buildInvestmentChartRealizedPnlTimeline, getInvestmentChartTimelineRealizedPnl};
+    function getInvestmentChartTimelineRealizedPnl(pointDate, options) {
+        return getInvestmentChartRealizedBalance(pointDate, options)?.total ?? null;
+    }
+
+    return {
+        buildInvestmentChartRealizedPnlTimeline,
+        getInvestmentChartRealizedBalance,
+        getInvestmentChartTimelineRealizedPnl,
+    };
 }

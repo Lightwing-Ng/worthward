@@ -1,7 +1,8 @@
 /**
  * User-confirmed HSBC dividend identities in Transaction history.
  *
- * Code version: v1.0.0
+ * Code version: v1.0.1
+ * - Fixed: Display the imported description above the ticker selector.
  */
 
 export function createInvestmentDividendAttributionRuntime(runtime) {
@@ -16,7 +17,7 @@ export function createInvestmentDividendAttributionRuntime(runtime) {
                 ? txn.dividend_attribution_candidates : []),
             ticker,
         ].map((value) => String(value || '').trim()).filter(Boolean)));
-        const description = runtime.escapeHtml(runtime.formatTransactionDescription(txn));
+        const description = runtime.escapeHtml(String(txn.description ?? '').trim() || '--');
         return `
             <div class="investment-transfer-link-shell${ticker ? ' is-resolved' : ' is-unresolved'}">
                 <span class="investment-transfer-link-current">${description}</span>

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Measure ledger input dependence in cold, source-preserving isolated copies.
 
-Code version: v1.2.0
+Code version: v1.3.0
 """
 
 from __future__ import annotations
@@ -31,6 +31,8 @@ import zlib
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
+
+from app.core.store_paths import protected_store_paths, resolve_store_paths  # noqa: E402
 
 VOLATILE_TOP_LEVEL = {"investment_cache", "investment_store_version", "realtime_quotes"}
 ECONOMIC_FIELDS = (
@@ -375,7 +377,7 @@ def validate_worker_case(case: Path, protected_roots: list[Path]) -> None:
     case = case.resolve()
     protected = {
         root.resolve() for root in [
-            *protected_roots, PROJECT_ROOT / "settings_store", PROJECT_ROOT / "market_store",
+            *protected_roots, *protected_store_paths(PROJECT_ROOT),
         ]
     }
     for root in protected:
@@ -549,7 +551,7 @@ def run_worker(case: Path, scenario: str, protected_roots: list[Path], *, emit_b
     validate_worker_case(case, protected_roots)
     protected_roots = list({
         path.resolve() for path in [
-            *protected_roots, PROJECT_ROOT / "settings_store", PROJECT_ROOT / "market_store",
+            *protected_roots, *protected_store_paths(PROJECT_ROOT),
         ]
     })
     os.environ.update(
@@ -769,8 +771,9 @@ def finalize_api_results(result: dict, before: dict, sources: list[Path]) -> Non
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--settings-root", type=Path, default=PROJECT_ROOT / "settings_store")
-    parser.add_argument("--market-root", type=Path, default=PROJECT_ROOT / "market_store")
+    stores = resolve_store_paths(PROJECT_ROOT)
+    parser.add_argument("--settings-root", type=Path, default=stores.settings)
+    parser.add_argument("--market-root", type=Path, default=stores.market)
     parser.add_argument("--report", type=Path)
     parser.add_argument("--worker", type=Path)
     parser.add_argument("--scenario")
@@ -782,14 +785,17 @@ def main() -> int:
                         help="A new private artifact directory retained for browser checkpoint retry.")
     args = parser.parse_args()
     sources = [args.settings_root.resolve(), args.market_root.resolve()]
-    protected_sources = [*sources, *(path.resolve() for path in args.protected_root)]
+    protected_sources = [
+        *sources, *(path.resolve() for path in args.protected_root),
+        *sorted(protected_store_paths(PROJECT_ROOT)),
+    ]
     if args.worker:
         print(json.dumps(run_worker(args.worker.resolve(), args.scenario, protected_sources, emit_browser_payload=args.emit_browser_payload)))
         return 0
     if args.report is None:
         parser.error("Specify an explicit local --report path outside the source stores.")
     report_path = args.report.resolve()
-    protected_outputs = [*protected_sources, PROJECT_ROOT / "settings_store", PROJECT_ROOT / "market_store"]
+    protected_outputs = protected_sources
     if report_path.exists() or any(path_is_within(report_path, root) for root in protected_outputs):
         parser.error("Use a new report path outside the protected source stores.")
     browser_report = args.browser_report.resolve() if args.browser_report else None
@@ -845,9 +851,10 @@ def main() -> int:
         result["workspace_retained"] = browser_workspace is not None
         write_json_checkpoint(workspace / "source-inventory.json", before)
         baseline = workspace / "baseline"
-        for source in sources:
-            copy_audit_source(source, baseline / source.name, before[str(source)])
-        historical = next(iter(sorted((baseline / sources[0].name).glob("investment.parquet.before-*.bak"))), None)
+        source_names = ("settings_store", "market_store")
+        for source, name in zip(sources, source_names, strict=True):
+            copy_audit_source(source, baseline / name, before[str(source)])
+        historical = next(iter(sorted((baseline / "settings_store").glob("investment.parquet.before-*.bak"))), None)
         browser_scenarios = []
         transport = workspace / "browser-inputs.sqlite3"
         progress_path = workspace / "api-progress.json"
@@ -856,8 +863,8 @@ def main() -> int:
         for scenario in scenarios:
             require_free_space(workspace, 64 * MIB)
             case = workspace / scenario
-            for source in sources:
-                copy_audit_source(baseline / source.name, case / source.name, before[str(source)])
+            for source, name in zip(sources, source_names, strict=True):
+                copy_audit_source(baseline / name, case / name, before[str(source)])
             if historical:
                 destination = case / "historical-ledger-source"
                 if not _clone_file(historical, destination):

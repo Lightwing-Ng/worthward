@@ -1,10 +1,10 @@
 """
 Broker-backed market data services.
 
-Code version: v0.21.0
+Code version: v0.22.0
 - Fixed: Compare live US sessions with one-minute bars and retain bounded
   historical coverage outside the recent-bar limit.
-- Added: US history status checks completed sessions and reports missing bars.
+- Fixed: Active US overnight comparisons use recent one-minute CLI bars.
 - Added: Legacy SDK quote contexts explicitly request US overnight data.
 - Fixed: Daily candles now resolve their trading dates in each ticker's native
   market timezone instead of applying New York dates to every market.

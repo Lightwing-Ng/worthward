@@ -1,14 +1,19 @@
 """Schwab cash, reinvestment, and displayed-price evidence regressions.
 
-Code version: v0.1.0
+Code version: v0.1.1
 """
 
+from copy import deepcopy
 from decimal import Decimal
 
 import pytest
 
 from app.services.investment.importing.brokers.schwab import (
     _build_schwab_transaction_record,
+)
+from app.services.investment_import import (
+    merge_investment_payloads,
+    normalize_investment_payload_tickers,
 )
 
 
@@ -70,6 +75,36 @@ def test_reinvest_shares_retains_acquired_shares_and_cash_cost():
 
 def test_bank_interest_is_income():
     assert _record("Bank Interest", "1.25")["type"] == "credit_interest"
+
+
+@pytest.mark.parametrize("amount", ["-3.50", "1.25"])
+def test_margin_interest_preserves_signed_cash_and_reimports_legacy_once(amount):
+    transaction = _build_schwab_transaction_record(
+        {"Date": "08/20/2026", "Action": "Margin Interest", "Amount": amount},
+        2,
+        None,
+        [],
+        set(),
+    )
+    assert transaction["type"] == "debit_interest"
+    assert Decimal(transaction["normalized"]["net_amount"]) == Decimal(amount)
+    current = {
+        "schema_version": 3,
+        "broker": "schwab",
+        "account": "Individual ...900",
+        "transactions": [transaction],
+    }
+    legacy = deepcopy(current)
+    legacy["transactions"][0]["type"] = "margin_interest"
+    projected = normalize_investment_payload_tickers(deepcopy(legacy))
+    row = projected["transactions"][0]
+    assert row["type"] == "debit_interest"
+    assert row["source"]["action_raw"] == "Margin Interest"
+    assert row["source"]["legacy_type_raw"] == "margin_interest"
+    merged = merge_investment_payloads(legacy, current)
+    assert len(merged["transactions"]) == 1
+    assert merged["summary"]["incremental_import"]["added_record_count"] == 0
+    assert merged["summary"]["incremental_import"]["duplicate_record_count"] == 1
 
 
 @pytest.mark.parametrize(

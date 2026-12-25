@@ -1,6 +1,6 @@
 """Canonical workspace, trade, and settings navigation helpers.
 
-Code version: v1.6.0
+Code version: v1.7.0
 """
 
 from __future__ import annotations
@@ -36,6 +36,7 @@ SUPPORTED_SETTINGS_SECTIONS = {
     "color-tokens",
     "material-tokens",
     "network",
+    "storage",
     "strategies",
     "email-smtp",
     "broker-access",

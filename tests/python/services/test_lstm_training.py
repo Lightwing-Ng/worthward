@@ -1,4 +1,4 @@
-"""Tests for the durable web-managed LSTM training runs. Code version: v0.11.0."""
+"""Tests for the durable web-managed LSTM training runs. Code version: v0.11.1."""
 
 from __future__ import annotations
 
@@ -611,6 +611,7 @@ def test_selected_configuration_reaches_evaluation_unchanged(tmp_path, monkeypat
         observed.append(candidate["params"])
         progress(25, 100)
         assert read_structured_object(paths.status)["progress"] == {"completed": 25, "total": 100, "unit": "origins"}
+        progress(100, 100)
         return {**candidate, "status": "ok"}
     monkeypatch.setattr(ga_runner, "_evaluate_signal_result", evaluate)
     monkeypatch.setattr(ga_runner, "_build_snapshot", lambda *_args: (context, {}))
@@ -710,6 +711,9 @@ def test_selected_configuration_records_terminal_state(tmp_path, monkeypatch, ou
 
 @pytest.mark.parametrize("progress, expected", [
     ({"completed": 25, "total": 100}, 25.0),
+    ({"completed": 99_999_999, "total": 100_000_000, "percent": 100}, 99.9),
+    ({"completed": 100, "total": 100}, 99.9),
+    ({"percent": 100}, 99.9),
     (None, None),
     ({"completed": 0, "total": 0}, None),
     ({"completed": -1, "total": 100}, None),
@@ -722,6 +726,19 @@ def test_progress_uses_actual_work_not_elapsed_budget(progress, expected):
         "progress": progress, "elapsed_seconds": 18_000, "duration_seconds": 36_000,
     }, "running")
     assert result["percent"] == expected
+
+
+def test_completed_history_does_not_overrule_measured_pending_origins(tmp_path):
+    manager = lstm_training.LstmTrainingManager(tmp_path)
+    paths, spec = _run_paths(manager, tmp_path)
+    _write_json(paths.request, spec)
+    _write_json(paths.result, {"status": "completed"})
+    _write_json(paths.status, {"status": "completed", "progress": {"completed": 999, "total": 1000}})
+    result = manager.list_runs()[0]
+    assert result["status"] == "failed_closed"
+    assert result["phase"] == "failed_closed"
+    assert result["progress"]["percent"] == 99.9
+    assert result["progress"]["completed"] == 999
 
 
 def test_training_files_exclude_unknown_files_and_symlinks(tmp_path):

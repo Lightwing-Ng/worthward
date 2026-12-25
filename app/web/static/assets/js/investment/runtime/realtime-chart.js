@@ -1,7 +1,9 @@
 /**
  * Realtime session, quote, and chart synchronization.
  *
- * Code version: v1.5.1
+ * Code version: v1.6.2
+ * - Changed: Holdings owns daily quote coverage and the corresponding subtotal together.
+ * - Changed: Scope refreshes to requested rows and keep the latest verified overnight valuation on retry.
  * - Changed: Verify provider observations before showing live prices and chart markers.
  * - Fixed: Poll open positions first and avoid concurrent broker quote batches.
  * - Changed: Value the table and chart from the same quote batch.
@@ -55,6 +57,7 @@ function translateQuoteLabel(text) {
 export function createInvestmentRealtimeChartRuntime(runtime) {
 const overnightPriceTickers = new Set();
 let quoteExpiryTimer = 0;
+let sessionRequestSerial = 0;
 
 function normalizeInvestmentView(value) {
         const normalized = String(value || '').trim().toLowerCase();
@@ -89,28 +92,38 @@ function getInvestmentOverviewIntradayDayCount(range = runtime.state.selectedInv
         return runtime.INVESTMENT_OVERVIEW_INTRADAY_DAY_COUNTS[normalizedRange] || 0;
     }
 
+function hasFreshInvestmentSession() {
+        const now = Date.now();
+        const boundary = Date.parse(getSafeInvestmentMarketSessionState()?.next_status_change_at);
+        return now - runtime.state.investmentMarketSessionStateLoadedAt <= runtime.INVESTMENT_MARKET_SESSION_TTL_MS
+            && !(boundary <= now);
+    }
+
 function refreshInvestmentMarketSessionState({
         force = false,
+        signal,
         dayCount = runtime.INVESTMENT_OVERVIEW_INTRADAY_DAY_COUNTS['1w'],
     } = {}) {
-        const now = Date.now();
         const requestedDayCount = Math.max(1, Math.min(365, Number(dayCount) || runtime.INVESTMENT_OVERVIEW_INTRADAY_DAY_COUNTS['1w']));
-        const isFresh = now - runtime.state.investmentMarketSessionStateLoadedAt <= runtime.INVESTMENT_MARKET_SESSION_TTL_MS;
-        if (!force && isFresh && runtime.state.investmentMarketSessionStateRequest === null && runtime.state.investmentMarketSessionStateDayCount >= requestedDayCount) {
+        if (!force && hasFreshInvestmentSession() && runtime.state.investmentMarketSessionStateRequest === null && runtime.state.investmentMarketSessionStateDayCount >= requestedDayCount) {
             return Promise.resolve(runtime.state.investmentMarketSessionState);
         }
-        if (runtime.state.investmentMarketSessionStateRequest && runtime.state.investmentMarketSessionStateRequestDayCount === requestedDayCount) {
+        if (!signal && runtime.state.investmentMarketSessionStateRequest && runtime.state.investmentMarketSessionStateRequestDayCount === requestedDayCount) {
             return runtime.state.investmentMarketSessionStateRequest;
         }
         const sessionEndpoint = getInvestmentMarketSessionEndpoint();
         const resolvedEndpoint = `${sessionEndpoint}?day_count=${encodeURIComponent(String(requestedDayCount))}`;
+        const serial = ++sessionRequestSerial;
+        const obsolete = () => signal?.aborted || serial !== sessionRequestSerial;
 
         runtime.state.investmentMarketSessionStateRequest = (async () => {
             try {
+                const timeout = AbortSignal.timeout?.(10_000);
                 const response = await fetch(resolvedEndpoint, runtime.buildInvestmentRequestOptions({
-                    signal: AbortSignal.timeout?.(10_000),
+                    signal: signal && timeout && AbortSignal.any ? AbortSignal.any([signal, timeout]) : timeout || signal,
                 }));
                 const payload = await response.json().catch(() => ({}));
+                if (obsolete()) return getSafeInvestmentMarketSessionState();
                 if (!response.ok || !payload?.success) {
                     throw new Error(payload?.error || 'Unable to read US equity market session state.');
                 }
@@ -139,7 +152,8 @@ function refreshInvestmentMarketSessionState({
                 runtime.state.investmentMarketSessionStateDayCount = requestedDayCount;
                 runtime.state.investmentMarketSessionStateLoadedAt = Date.now();
             } catch (error) {
-                if (!isFresh || !runtime.state.investmentMarketSessionState) {
+                if (obsolete()) return getSafeInvestmentMarketSessionState();
+                if (!hasFreshInvestmentSession() || !runtime.state.investmentMarketSessionState) {
                     runtime.state.investmentMarketSessionState = {
                         market: 'us_equity',
                         session: 'unavailable',
@@ -151,13 +165,14 @@ function refreshInvestmentMarketSessionState({
                         trading_days: [],
                     };
                     runtime.state.investmentMarketSessionStateLoadedAt = Date.now();
-                }
-                if (isFresh) {
+                } else {
                     console.warn('Unable to refresh US equity session state', error);
                 }
             } finally {
-                runtime.state.investmentMarketSessionStateRequest = null;
-                runtime.state.investmentMarketSessionStateRequestDayCount = 0;
+                if (serial === sessionRequestSerial) {
+                    runtime.state.investmentMarketSessionStateRequest = null;
+                    runtime.state.investmentMarketSessionStateRequestDayCount = 0;
+                }
             }
             runtime.syncInvestmentHoldingsLiveBadgeVisibility();
             return runtime.state.investmentMarketSessionState;
@@ -167,9 +182,7 @@ function refreshInvestmentMarketSessionState({
     }
 
 function getCachedInvestmentMarketSessionState() {
-        const now = Date.now();
-        const isFresh = now - runtime.state.investmentMarketSessionStateLoadedAt <= runtime.INVESTMENT_MARKET_SESSION_TTL_MS;
-        if (!isFresh) {
+        if (!hasFreshInvestmentSession()) {
             void refreshInvestmentMarketSessionState();
         }
         return getSafeInvestmentMarketSessionState();
@@ -387,25 +400,6 @@ function getInvestmentHoldingDailyBadge(ticker) {
         return {eligible: true, delayedTitle: getInvestmentQuotePresentation(ticker).title};
     }
 
-function getInvestmentSummaryDailyBadge(summaries = runtime.state.investmentTickerSummariesCache) {
-        const usActive = getSafeInvestmentMarketSessionState()?.is_realtime_allowed;
-        const delayed = [];
-        let eligible = false;
-        for (const summary of Array.isArray(summaries) ? summaries : []) {
-            if (!summary?.hasOpenPosition) continue;
-            const {ticker} = summary;
-            const badge = getInvestmentHoldingDailyBadge(ticker);
-            if (badge.eligible) {
-                eligible = true;
-                if (badge.delayedTitle) delayed.push(`${ticker} · ${badge.delayedTitle}`);
-            } else if (usActive && !isInvestmentHongKongTicker(ticker)
-                && !runtime.getMoneyMarketTickerSet().has(ticker)) {
-                return {eligible: false};
-            }
-        }
-        return {eligible, delayedTitle: delayed.join('\n')};
-    }
-
 function shiftInvestmentCalendarDateKey(dateKey, dayDelta = 0) {
         const normalizedDateKey = runtime.normalizeLedgerDate(dateKey);
         if (!normalizedDateKey || !Number.isFinite(Number(dayDelta))) return '';
@@ -514,13 +508,13 @@ function shouldApplyInvestmentRealtimePriceForHoldings(quote) {
         if (quote.status === 'unavailable') return false;
         const observation = getInvestmentUsObservation(quote);
         const session = getSafeInvestmentMarketSessionState();
+        if (!observation && (quote.status || quote.observed_at || quote.session === 'overnight')) return false;
         if (observation && (observation.age < 0 || observation.tradingDate !== getInvestmentRealtimeQuoteDateKey(quote))) {
             return false;
         }
         if (quote.status === 'market_closed' || quote.status === 'last_available') return true;
         if (session?.session === 'off' && ['intraday', 'post'].includes(quote.session)) return true;
         if (session?.session === 'overnight' && quote.session === 'post') return true;
-        if (quote.session === 'overnight' && !observation) return false;
         return quote.session === session?.session && getInvestmentRealtimeQuoteDateKey(quote) === session?.session_date;
     }
 
@@ -583,7 +577,7 @@ function getInvestmentRealtimeTickersFromSnapshot(snapshot) {
         ));
     }
 
-async function requestInvestmentRealtimeQuotes(tickers = [], { signal } = {}) {
+async function requestInvestmentRealtimeQuotes(tickers = [], {signal, refresh = false} = {}) {
         const normalizedTickers = Array.from(new Set(
             (Array.isArray(tickers) ? tickers : [])
                 .map((ticker) => runtime.normalizeInvestmentTicker(ticker))
@@ -599,10 +593,11 @@ async function requestInvestmentRealtimeQuotes(tickers = [], { signal } = {}) {
             for (const ticker of normalizedTickers.slice(i, i + BATCH_SIZE)) {
                 params.append('ticker', ticker);
             }
+            if (refresh) params.set('refresh', '1');
             try {
                 const timeout = AbortSignal.timeout?.(30_000);
                 const batchSignal = signal && timeout && AbortSignal.any
-                    ? AbortSignal.any([signal, timeout]) : signal || timeout;
+                    ? AbortSignal.any([signal, timeout]) : timeout || signal;
                 const response = await fetch(
                     `${getInvestmentRealtimeQuoteEndpoint()}?${params.toString()}`,
                     runtime.buildInvestmentRequestOptions({signal: batchSignal}),
@@ -619,10 +614,13 @@ async function requestInvestmentRealtimeQuotes(tickers = [], { signal } = {}) {
         return quotes;
     }
 
-function restoreInvestmentOvernightPrices(latestPrices = runtime.state.investmentLatestPricesCache) {
+function restoreInvestmentOvernightPrices(latestPrices, requested) {
         const livePrices = runtime.state.investmentLatestPricesCache;
         const basePrices = runtime.state.investmentBaseLatestPricesCache;
+        let restored = false;
         for (const ticker of overnightPriceTickers) {
+            if (requested && !requested.has(ticker)) continue;
+            if (runtime.investmentRealtimeQuotesByTicker.get(ticker)?.missing) continue;
             if (Object.hasOwn(basePrices, ticker)) {
                 livePrices[ticker] = basePrices[ticker];
                 latestPrices[ticker] = basePrices[ticker];
@@ -630,15 +628,15 @@ function restoreInvestmentOvernightPrices(latestPrices = runtime.state.investmen
                 delete livePrices[ticker];
                 delete latestPrices[ticker];
             }
+            overnightPriceTickers.delete(ticker);
+            restored = true;
         }
-        const restored = overnightPriceTickers.size > 0;
-        overnightPriceTickers.clear();
         return restored;
     }
 
-function applyInvestmentSessionRealtimePrices(latestPrices, quotes = []) {
+function applyInvestmentSessionRealtimePrices(latestPrices, quotes = [], requested) {
         const safeLatestPrices = latestPrices && typeof latestPrices === 'object' ? latestPrices : {};
-        restoreInvestmentOvernightPrices(safeLatestPrices);
+        restoreInvestmentOvernightPrices(safeLatestPrices, requested);
         (Array.isArray(quotes) ? quotes : [])
             .filter((quote) => isInvestmentHoldingsRealtimeQuote(quote) && shouldApplyInvestmentRealtimePriceForHoldings(quote))
             .forEach((quote) => {
@@ -686,11 +684,25 @@ function clearInvestmentOverviewLiveEndpoint() {
         }
     }
 
-function markMissingInvestmentQuotes() {
+function canRetainOvernightQuote(quote, session) {
+        if (!quote.observed_at) return false;
+        if (session?.session === 'overnight') return session.session_date === quote.session_date;
+        // A calendar outage cannot make a quote live. The local clock can
+        // still bound retention of an already verified overnight valuation.
+        if (session?.session !== 'unavailable' || getInvestmentRealtimeClockSession() !== 'overnight') return false;
+        const clock = getInvestmentNewYorkClockParts();
+        const tradingDate = clock.hour >= 20 ? shiftInvestmentCalendarDateKey(clock.dateKey, 1) : clock.dateKey;
+        return tradingDate === quote.session_date;
+    }
+
+function markMissingInvestmentQuotes(requested) {
         if (quoteExpiryTimer) window.clearTimeout(quoteExpiryTimer);
         quoteExpiryTimer = 0;
+        const session = getSafeInvestmentMarketSessionState();
         for (const [ticker, quote] of runtime.investmentRealtimeQuotesByTicker) {
-            if (isInvestmentUsOvernightQuote(quote) || getInvestmentQuoteMarket(quote) !== 'US') {
+            if (requested && !requested.has(ticker)) continue;
+            if (getInvestmentQuoteMarket(quote) !== 'US'
+                || (isInvestmentUsOvernightQuote(quote) && !canRetainOvernightQuote(quote, session))) {
                 runtime.investmentRealtimeQuotesByTicker.delete(ticker);
             } else {
                 // A retained valuation keeps its original provenance, even after a failed request.
@@ -699,9 +711,13 @@ function markMissingInvestmentQuotes() {
         }
     }
 
-function resetInvestmentRealtimeChartState() {
-        markMissingInvestmentQuotes();
-        if (restoreInvestmentOvernightPrices()) runtime.syncInvestmentHoldingsRealtimeValues();
+function resetInvestmentRealtimeChartState({tickers} = {}) {
+        const requested = tickers && new Set(tickers);
+        markMissingInvestmentQuotes(requested);
+        if (restoreInvestmentOvernightPrices(runtime.state.investmentLatestPricesCache, requested)) {
+            runtime.syncInvestmentHoldingsRealtimeValues();
+        }
+        scheduleInvestmentQuoteExpiry();
         runtime.syncInvestmentHoldingsLiveBadgeVisibility();
         runtime.syncInvestmentStockDetailsLivePulse();
         clearInvestmentLiveChartPoint();
@@ -759,31 +775,21 @@ function resetInvestmentRealtimeState() {
     }
 
 function getInvestmentRealtimeOpenTickers() {
-        const latestSnapshot = Array.isArray(runtime.state.investmentProcessedTransactionsCache) && runtime.state.investmentProcessedTransactionsCache.length
-            ? runtime.state.investmentProcessedTransactionsCache[runtime.state.investmentProcessedTransactionsCache.length - 1]
-            : null;
-        const holdings = latestSnapshot?.aggregate_holdings || latestSnapshot?.holdings || {};
-        const moneyMarketTickers = runtime.getMoneyMarketTickerSet();
-        return Object.entries(holdings)
-            .filter(([ticker, quantity]) => {
-                const normalizedTicker = runtime.normalizeInvestmentTicker(ticker);
-                const numericQuantity = Number(quantity);
-                return (
-                    normalizedTicker
-                    && !runtime.isForexPairTicker(normalizedTicker)
-                    && !moneyMarketTickers.has(normalizedTicker)
-                    && Number.isFinite(numericQuantity)
-                    && Math.abs(numericQuantity) > 1e-9
-                );
-            })
-            .map(([ticker]) => runtime.normalizeInvestmentTicker(ticker));
+        const snapshot = runtime.state.investmentProcessedTransactionsCache?.at(-1);
+        const held = new Set(getInvestmentRealtimeTickersFromSnapshot(snapshot));
+        const funds = runtime.getMoneyMarketTickerSet();
+        for (const summary of runtime.state.investmentTickerSummariesCache || []) {
+            if (!summary.hasOpenPosition) continue;
+            const ticker = runtime.normalizeInvestmentTicker(summary.ticker);
+            if (ticker && !funds.has(ticker) && !runtime.isForexPairTicker(ticker)) held.add(ticker);
+        }
+        return [...held];
     }
 
 function getInvestmentRealtimeHoldingsTickers() {
         const moneyMarketTickers = runtime.getMoneyMarketTickerSet();
         const available = new Set(runtime.getAvailableInvestmentStockTickers());
-        const snapshot = runtime.state.investmentProcessedTransactionsCache?.at(-1);
-        const open = getInvestmentRealtimeTickersFromSnapshot(snapshot).filter(ticker => available.has(ticker));
+        const open = getInvestmentRealtimeOpenTickers().filter(ticker => available.has(ticker));
         return Array.from(new Set([...open, ...available]))
             .filter((ticker) => ticker && !runtime.isForexPairTicker(ticker) && !moneyMarketTickers.has(ticker));
     }
@@ -817,7 +823,7 @@ function refreshInvestmentQuoteFreshness() {
         if (runtime.state.investmentPageDisposed || !runtime.investmentRealtimeQuotesByTicker.size) return;
         runtime.syncInvestmentHoldingsLiveBadgeVisibility();
         runtime.syncInvestmentStockDetailsLivePulse();
-        const open = getInvestmentRealtimeTickersFromSnapshot(runtime.state.investmentProcessedTransactionsCache?.at(-1));
+        const open = getInvestmentRealtimeOpenTickers();
         if (getSafeInvestmentMarketSessionState()?.is_realtime_allowed
             && open.some((ticker) => !isInvestmentHongKongTicker(ticker) && !shouldShowInvestmentHoldingLiveBadge(ticker))) {
             clearInvestmentLiveChartPoint();
@@ -1041,18 +1047,28 @@ function buildInvestmentRealtimeChartPoints(quotes = [], batchState) {
         return dedupeInvestmentChartPointsByLedgerDate([...baseChartPoints, realtimePoint]);
     }
 
-function applyInvestmentRealtimeQuotes(quotes = []) {
-        const holdingsQuotes = (Array.isArray(quotes) ? quotes : [])
-            .filter((quote) => isInvestmentHoldingsRealtimeQuote(quote));
-        const liveSessionQuotes = holdingsQuotes.filter((quote) => shouldApplyInvestmentRealtimePriceForHoldings(quote));
-        if (!liveSessionQuotes.length) {
-            resetInvestmentRealtimeChartState();
+function applyInvestmentRealtimeQuotes(quotes = [], {tickers, secondary = false} = {}) {
+        const requested = tickers && new Set(tickers);
+        const liveSessionQuotes = (Array.isArray(quotes) ? quotes : []).filter(quote => {
+            if (!isInvestmentHoldingsRealtimeQuote(quote)) return false;
+            const ticker = runtime.normalizeInvestmentTicker(quote.ticker);
+            if (requested && !requested.has(ticker)) return false;
+            if (!shouldApplyInvestmentRealtimePriceForHoldings(quote)) return false;
+            const previous = runtime.investmentRealtimeQuotesByTicker.get(ticker);
+            return !(Date.parse(previous?.observed_at) > Date.parse(quote.observed_at));
+        });
+        if (!liveSessionQuotes.length && !secondary) {
+            resetInvestmentRealtimeChartState({tickers});
             return;
         }
-        markMissingInvestmentQuotes();
+        markMissingInvestmentQuotes(requested);
         rememberInvestmentRealtimeQuotes(liveSessionQuotes);
         runtime.syncInvestmentStockDetailsLivePulse();
-        applyInvestmentSessionRealtimePrices(runtime.state.investmentLatestPricesCache, liveSessionQuotes);
+        applyInvestmentSessionRealtimePrices(runtime.state.investmentLatestPricesCache, liveSessionQuotes, requested);
+        if (secondary) {
+            runtime.syncInvestmentClosedPrices(requested);
+            return;
+        }
         const batchState = runtime.getInvestmentHoldingsRealtimeState();
         runtime.syncInvestmentHoldingsRealtimeValues(batchState);
         const liveChartPoints = buildInvestmentRealtimeChartPoints(liveSessionQuotes, batchState);
@@ -1573,7 +1589,6 @@ function applyInvestmentAggregatePnlAvailability(tickerSummaries = []) {
         refreshInvestmentQuoteFreshness,
         shouldShowInvestmentHoldingLiveBadge,
         getInvestmentHoldingDailyBadge,
-        getInvestmentSummaryDailyBadge,
         shiftInvestmentCalendarDateKey,
         getInvestmentQuotePresentation,
         shouldUseInvestmentUsRealtimeQuote,

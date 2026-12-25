@@ -1,4 +1,4 @@
-/* Code version: v1.0.0 */
+/* Code version: v1.1.0 */
 
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
@@ -76,6 +76,19 @@ test("a slow quote request completes once and never modifies candle history", as
     series[0].prices[2] = 205;
     series[0].candlestick_prices[2] = {v: 100, c: 205};
     assert.equal(poller.project(series, false)[0], series[0]);
+});
+
+test("a restored Prices page replaces a suspended quote request and ignores its late result", async () => {
+    const {poller, requests, series} = setup();
+    const suspended = poller.refresh(session);
+    const wake = poller.refresh(session, true);
+    assert.ok(requests[0].signal.aborted);
+    assert.equal(requests[1].url, "/quotes?ticker=AAPL&refresh=1");
+    requests[1].finish([quote]);
+    await wake;
+    requests[0].finish([{...quote, price: 192}]);
+    await suspended;
+    assert.equal(poller.project(series, false)[0].latestQuote.price, quote.price);
 });
 
 test("an incomplete batch or an older quote cannot leave a live marker or move prices back", async () => {
