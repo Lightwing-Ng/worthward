@@ -1,4 +1,4 @@
-/* Code version: v1.3.1 */
+/* Code version: v1.3.2 */
 import {
     expect,
     test,
@@ -1034,7 +1034,7 @@ test('keeps Investment price and money groups equal with elastic identity column
             const historyAmountCell = historyRow.cells.item(6);
             const holdingsAllocationBodyRect = holdingsRow.cells.item(8).getBoundingClientRect();
             const historyEquityBodyRect = historyRow.cells.item(10).getBoundingClientRect();
-            const holdingsSummaryRow = holdingsHeader.closest('table')?.tHead?.rows.item(1);
+            const holdingsSummaryRow = holdingsHeader.closest('table')?.tHead?.querySelector('.investment-holdings-summary-row');
             const holdingsMarketValueStyle = getComputedStyle(holdingsMarketValueCell);
             const historyAmountStyle = getComputedStyle(historyAmountCell);
             const holdingsShell = holdingsHeader.closest('.investment-holdings-table-shell');

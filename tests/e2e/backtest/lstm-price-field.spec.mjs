@@ -1,4 +1,4 @@
-/* Shared LSTM / Bayesian Price Field E2E. Code version: v1.22.15 */
+/* Shared LSTM / Bayesian Price Field E2E. Code version: v1.22.17 */
 import {readFileSync} from 'node:fs';
 import {expect, test} from '@playwright/test';
 import {openBacktestParameterOverlay} from '../support/backtest-parameter-overlay-helper.mjs';
@@ -430,7 +430,7 @@ test('LSTM private training actions stay in the private strategy parameters coll
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
 });
 
-test('LSTM training toggles one button and displays real progress and artifact metadata', {tag: '@ml'}, async ({page}) => {
+test('LSTM training toggles one button and displays real progress and artifact metadata', {tag: ['@ml', '@task-progress']}, async ({page}) => {
     test.setTimeout(60_000);
     let runs = [];
     let historyFails = false;
@@ -490,6 +490,14 @@ test('LSTM training toggles one button and displays real progress and artifact m
         return context.fillStyle === expected;
     })).toBe(true);
 
+    runs = [{...run, progress: {completed: 99_999_999, total: 100_000_000, percent: 100}}];
+    const nearComplete = menu.getByRole('progressbar');
+    await expect(nearComplete).toHaveAttribute('aria-valuenow', '99.9', {timeout: 10_000});
+    await expect(nearComplete).toHaveAttribute('aria-valuetext', 'Running · 99.9%');
+    await expect(menu.locator('.lstm-training-progress-label')).toHaveText('Running · 99.9%');
+    expect(await nearComplete.evaluate((track) => track.clientWidth
+        - track.querySelector('.lstm-training-progress-fill').getBoundingClientRect().width)).toBeGreaterThanOrEqual(0.9);
+
     await button.click();
     await expect(button).toHaveText('Stopping training…');
     await expect(button).toBeDisabled();
@@ -508,16 +516,24 @@ test('LSTM training toggles one button and displays real progress and artifact m
     await expect(menu.getByRole('progressbar')).not.toHaveAttribute('aria-valuenow');
     await expect(menu.locator('.lstm-training-progress-track')).toHaveClass(/is-indeterminate/);
 
+    const completedRun = {
+        ...run, status: 'completed', active: false, completed_at: '2026-09-04T04:00:00Z',
+        progress: {completed: 100_000_000, total: 100_000_000, percent: 100},
+    };
     runs = [
-        {...run, id: 'lstm-ga-bbbbbbbbbbbbbbbbbbbbbbbb', started_at: '2026-09-04T02:00:00Z', status: 'completed', active: false},
-        {...run, status: 'completed', active: false},
+        {...completedRun, id: 'lstm-ga-bbbbbbbbbbbbbbbbbbbbbbbb', started_at: '2026-09-04T02:00:00Z'},
+        completedRun,
     ];
     await expect(menu.locator('.lstm-training-history-item')).toHaveCount(2, {timeout: 10_000});
     await expect(menu.locator('.lstm-training-history-select[aria-expanded="true"]')).toHaveCount(0);
     await expect(menu.getByRole('progressbar')).toHaveCount(0);
+    await expect(menu.locator('.lstm-training-progress-label')).toHaveCount(0);
+    await expect(menu.locator('.lstm-training-progress-fill')).toHaveCount(0);
+    await expect(menu.getByRole('button', {name: 'Start training', exact: true})).toBeEnabled();
     await expect(menu.locator('.lstm-training-history-select')).toHaveText(['DRAM260904(02)', 'DRAM260904(01)']);
     await expect(menu.locator('.lstm-training-history-identifier').first()).toHaveCSS('text-align', 'right');
     await menu.locator('.lstm-training-history-select').first().click();
+    await expect(menu.locator('.lstm-training-history-details').first().getByText(/^Completed /)).toBeVisible();
     await expect(menu.locator('.lstm-training-files').first()).toBeVisible();
     await expect(menu.locator('.lstm-training-files').first().locator('.lstm-training-file-name'))
         .toHaveText(['request.sqlite3', 'status.sqlite3']);

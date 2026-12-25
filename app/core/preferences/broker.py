@@ -1,7 +1,7 @@
 """
 Broker connection preferences for local integrations.
 
-Code version: v0.11.1
+Code version: v0.11.2
 """
 
 from __future__ import annotations
@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import os
 
-from app.core.config import BASE_DIR
+from app.core.config import SETTINGS_STORE_DIR as SETTINGS_STORE_DIR
 from app.core.preferences.store import (
     LEGACY_SECTION_PATHS,
     ensure_settings_store_dir,
@@ -17,7 +17,6 @@ from app.core.preferences.store import (
     save_settings_section,
 )
 
-SETTINGS_STORE_DIR = BASE_DIR / "settings_store"
 BROKER_SETTINGS_PATH = LEGACY_SECTION_PATHS["brokers"]
 # Longbridge CLI owns OAuth tokens in the signed-in user's CLI profile. Keeping
 # this outside the application workspace lets an existing terminal session work

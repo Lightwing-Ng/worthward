@@ -1,4 +1,4 @@
-/* Code version: v1.3.1 */
+/* Code version: v1.4.0 */
 (() => {
     const create = (context) => {
         const {
@@ -59,6 +59,7 @@
             "local-market-store": {title: translateUi("Local market store"), layout: "table"},
             "material-tokens": {title: translateUi("Material tokens"), layout: "tokens"},
             network: {title: translateUi("Network self-check"), layout: "actions"},
+            storage: {title: translateUi("Storage"), layout: "form"},
             strategies: {title: translateUi("Strategies"), layout: "actions"},
             "style-tokens": {title: translateUi("Style tokens"), layout: "tokens"},
         });

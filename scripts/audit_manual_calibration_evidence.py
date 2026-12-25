@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Audit manual performance scopes against immutable-source linkage, read-only.
 
-Code version: v1.1.0
+Code version: v1.2.0
 """
 
 from __future__ import annotations
@@ -22,6 +22,8 @@ from zipfile import ZipFile
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
+
+from app.core.store_paths import protected_store_paths  # noqa: E402
 
 MANUAL_SOURCE = "user_confirmed_broker_performance_calibration"
 PRIVATE_KEYS = {
@@ -638,7 +640,7 @@ def main() -> int:
     source_paths.extend(supporting.values())
     report_path = args.report.resolve()
     protected = [
-        PROJECT_ROOT / "settings_store", PROJECT_ROOT / "market_store",
+        *protected_store_paths(PROJECT_ROOT),
         *(path.parent for path in source_paths[:2]),
     ]
     if args.broker_root:

@@ -1,4 +1,4 @@
-{# Code version: v0.13.0 #}
+{# Code version: v0.13.1 #}
 {% extends "base.html" %}
 {% from "_macros.html" import render_chart_surface with context %}
 {% set sidebar_title = "Workspaces" %}
@@ -72,8 +72,23 @@
                     {% if display_range %}
                     <div class="chart-heading-row price-compare-range-row">
                         <span class="price-compare-range workspace-result-date-range" data-workspace-mask="result-date-range">{{ display_range }}</span>
+                        <span class="workspace-result-date-range" data-price-compare-axis-timezone{% if period != '1d' %} hidden{% endif %}>{{ translate_ui('New York time') }}</span>
                     </div>
                     {% endif %}
+                    <ul class="price-us-session-schedule workspace-result-date-range" data-price-us-schedule
+                        aria-label="{{ translate_ui('US exchange schedule in New York time') }}" hidden>
+                        {% for kind, label in (
+                            ('maintenance', 'Exchange/SIP maintenance'),
+                            ('pre_open', 'Before exchange open'),
+                            ('exchange_overnight', 'Official exchange overnight'),
+                        ) %}
+                        <li data-price-us-window="{{ kind }}" hidden>
+                            <span>{{ translate_ui(label) }}</span>
+                            <span data-price-us-window-time></span>
+                            <small data-price-us-window-cutoffs hidden></small>
+                        </li>
+                        {% endfor %}
+                    </ul>
                     {% if series %}
                     <div id="price_subplot_region"
                          class="price-subplot-grid"
@@ -86,6 +101,8 @@
                                 <canvas id="price_subplot_{{ loop.index }}" data-price-subplot-canvas data-series-index="{{ loop.index0 }}"></canvas>
                                 <span class="price-subplot-listing-unit" data-price-listing-unit
                                       data-quote-label="{{ translate_ui('Quote only') }}"
+                                      data-per-ads-label="{{ translate_ui('{currency} per ADS') }}"
+                                      data-ads-equivalence-label="{{ translate_ui('1 ADS = {shares} ordinary shares') }}"
                                       hidden></span>
                                 <p class="price-subplot-no-data" data-price-subplot-no-data role="status" hidden>
                                     {{ item.ticker }} · {{ translate_ui('No minute prices for this trading date') }}

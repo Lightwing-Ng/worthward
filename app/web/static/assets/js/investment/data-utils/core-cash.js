@@ -1,8 +1,9 @@
 /**
  * Core transaction, cash-ledger, and FX utilities.
  *
- * Code version: v1.6.0
+ * Code version: v1.6.1
  * - Added: Account-scoped FX for realized income, separate from aggregate historical cash.
+ * - Fixed: Legacy Schwab margin interest retains signed debit-interest semantics.
  * - Fixed: Current cash requires recent daily market FX, independently of dated execution rates.
  * - Added: HSBC debit-card cashback keeps signed cash-reward semantics apart from KOL income.
  * - Added: Explicit per-currency ending balances are native cash anchors,
@@ -90,8 +91,18 @@ export function createInvestmentCoreCashUtils(runtime) {
         ],
     });
 
+    function isSchwabMarginInterest(txn) {
+        const source = txn?.source;
+        const broker = String(txn?.broker || source?.broker || '').trim().toLowerCase();
+        if (broker !== 'schwab' && (broker || source?.file_kind !== 'schwab_csv')) return false;
+        return [txn?.type, source?.action_raw, source?.legacy_type_raw].some((value) => (
+            String(value || '').trim().replace(/[\s-]+/g, '_').toLowerCase() === 'margin_interest'
+        ));
+    }
+
     function getNormalizedTransactionType(txn) {
         const normalizedType = String(txn?.type || '').trim().replace(/\s+/g, '_').toLowerCase();
+        if (/^margin[_-]interest$/.test(normalizedType) && isSchwabMarginInterest(txn)) return 'debit_interest';
         return getHsbcDebitCardCashbackCategory(txn) ? 'cash_reward' : normalizedType;
     }
 
@@ -1598,6 +1609,7 @@ export function createInvestmentCoreCashUtils(runtime) {
         CASH_DEPOSIT_TYPES,
         CASH_WITHDRAWAL_TYPES,
         getNormalizedTransactionType,
+        isSchwabMarginInterest,
         getHsbcDebitCardCashbackCategory,
         isCashDepositType,
         isCashWithdrawalType,

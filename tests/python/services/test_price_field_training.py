@@ -1,4 +1,4 @@
-"""Isolated generic probability training contracts. Code version: v1.5.0."""
+"""Isolated generic probability training contracts. Code version: v1.5.1."""
 
 from __future__ import annotations
 
@@ -131,6 +131,16 @@ def test_history_requires_both_completion_artifacts_and_preserves_archives(prepa
     assert manager.read_run(path)["probability_score_pct"] == 55.25
     assert manager.read_run(path)["accuracy_pct"] is None
     assert manager.read_run(path)["result_available"] is True
+    assert manager.read_run(path)["progress"]["percent"] == 100
+    progress = {"completed": 99_999_999, "total": 100_000_000, "percent": 100}
+    training.write_json(path / "status.sqlite3", {"status": "completed", "progress": progress})
+    incomplete = manager.read_run(path)
+    assert incomplete["status"] == "failed"
+    assert incomplete["progress"] == {**progress, "unit": "origins", "percent": 99.9}
+    assert incomplete["configuration"] is None
+    training.write_json(path / "status.sqlite3", {"status": "running", "progress": {"percent": 100}})
+    assert manager.read_run(path)["progress"]["percent"] == 99.9
+    training.write_json(path / "status.sqlite3", {"status": "completed"})
     result_bytes = (path / "result.sqlite3").read_bytes()
     assert manager.delete(run["id"])["recoverable"] is True
     assert (path.parent / ".deleted" / path.name / "result.sqlite3").read_bytes() == result_bytes

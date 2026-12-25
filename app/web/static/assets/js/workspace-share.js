@@ -1,4 +1,4 @@
-/* Code version: v0.6.5 */
+/* Code version: v0.6.6 */
 (() => {
 	const bootstrap = window.WORTHWARD_BOOTSTRAP = window.WORTHWARD_BOOTSTRAP || {};
 	const appState = () => window.WORTHWARD_APP || {};
@@ -647,6 +647,8 @@
 		const metricsSection = createWorkspaceShareSection("investment-community-share-section--chart investment-community-share-section--padded");
 		const metricsClone = sanitizeWorkspaceShareClone(metricsPanel.cloneNode(true));
 		if (metricsClone instanceof HTMLElement) {
+			// The capture grid owns its columns independently of live panel spans.
+			metricsClone.classList.remove("trade-metrics-grid");
 			metricsClone.classList.add("workspace-share-metrics-card", "investment-community-share-metrics-grid");
 			metricsSection.appendChild(metricsClone);
 		}

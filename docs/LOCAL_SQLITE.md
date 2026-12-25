@@ -1,11 +1,83 @@
 # Local SQLite persistence
 
-Documentation version: `v1.1.0`
+Documentation version: `v1.4.0`
 
 This document owns the default persistence format for local structured runtime
 data. The [Architecture guide](ARCHITECTURE.md) owns financial and market-data
 meaning; the [investment ledger contract](INVESTMENT_SQLITE.md) owns its
 specialized ledger representation and evidence boundary.
+
+## Private store placement
+
+Open Settings → Storage at `/settings/storage` on the computer running
+Worthward. The Storage page and its legacy entry points require a direct
+loopback connection and a loopback host. Untrusted requests receive a 403
+before any redirect, page rendering, or session creation. A direct local
+visit can start a session. The JSON API requires a same-origin session
+token for both reads and writes. The local folder becomes read-only when
+launch overrides control store placement.
+
+Pause writes and copy both stores to an independent local folder. Keep the
+originals in place. Saving a new local path checks the copied databases
+and compares each current data file against its copy with SHA-256 before
+updating the checkout's ignored path pointers. It never copies data or
+switches open databases. Restart Worthward manually to use the new folder.
+
+The OneDrive folder must exist and be writable. Its selection is kept in
+`.worthward-backup-root`. Refresh reads the current settings and inspects
+locally visible encrypted Worthward snapshot filenames at the selected
+location and in dated subdirectories. The count and latest entry provide
+no assurance of upload completion, integrity, or remote recoverability.
+
+The launcher, direct Python entrypoint, and storage CLIs resolve a pair of
+directories at startup. Explicit CLI input and output flags select that
+operation's paths. Otherwise, each store uses the first applicable setting.
+
+1. `WORTHWARD_SETTINGS_STORE_DIR` or `WORTHWARD_MARKET_STORE_DIR` selects
+   an individual directory. Existing `ANTIGRAVITY_*` aliases still work.
+2. `WORTHWARD_DATA_ROOT` selects the parent of both stores for this process.
+3. An ignored `.worthward-data-root` regular file in this checkout selects
+   the parent for subsequent launches. Use one UTF-8 line with an absolute
+   path, without quotes or shell substitutions.
+4. An unconfigured checkout retains its original local store locations.
+
+The shared parent must be an absolute path outside this checkout. Each
+store selected through it must already exist as an ordinary directory.
+An unreadable or malformed pointer, a disconnected drive, or a missing
+selected directory stops startup. Restart after changing the selection.
+Keep the compute workspace under its separate `WORTHWARD_COMPUTE_ROOT`
+policy. Never put broker credentials, statements, or exported reports in Git.
+
+For a new installation on macOS, use a new, empty directory on local storage.
+The following commands seed only the bundled logo assets from the current
+commit. They stop if the private directory or checkout pointer already exists.
+
+```bash
+(
+  set -eo pipefail
+  set -C
+  umask 077
+  root="$HOME/Library/Application Support/Worthward/storage"
+  mkdir -p "$(dirname "$root")"
+  mkdir "$root" "$root/settings_store"
+  git archive HEAD market_store/logos | tar -x -C "$root"
+  printf '%s\n' "$root" > .worthward-data-root
+)
+```
+
+For an existing installation, stop all writers and make a verified backup.
+Copy both complete directories with their permissions, including the
+investment evidence sidecar, protected rollback sources, and market logos.
+Leave the bundled `market_store/logos/` assets in the checkout. Compare
+the relative file lists and SHA-256 digests, check SQLite integrity, and
+verify the evidence against the copied ledger before selecting the new
+root. Check the running application before retiring any old copy. For
+rollback, stop writers and reconcile changes made since cutover before
+restoring a previously verified store pair and its path selection.
+
+Keep writable SQLite databases on local storage. Upload only consistent,
+closed snapshots to a private backup location. Protect sensitive snapshots
+with encryption and verify remote recovery before releasing local copies.
 
 ## Scope and ownership
 
@@ -114,7 +186,7 @@ cache publication. SQLite's own single-writer transaction does not replace an
 application lock around those larger operations. A committed default database
 remains authoritative; corruption never selects a historical fallback.
 
-Investment transaction cache schema `investment-transactions-v19` also binds
+Investment transaction cache schema `investment-transactions-v20` also binds
 the private investment-evidence store's path, existence, byte size, and
 `mtime_ns`, alongside ledger and market-store fingerprints. Missing auxiliary
 dependency metadata invalidates an older cache; creating, changing, removing,

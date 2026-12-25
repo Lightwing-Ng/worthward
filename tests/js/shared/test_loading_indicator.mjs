@@ -1,4 +1,4 @@
-/* Code version: v1.0.1 */
+/* Code version: v1.0.2 */
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {test} from "node:test";
@@ -64,7 +64,7 @@ test("default and strict-false modes retain the original indicator and authored 
         assert.equal(f.spinner.getAttribute("class"), "suggestion-loading-spinner");
         assert.equal(f.spinner.children.length, 0);
     }
-    assert.equal(f.api.version, "v1.0.0");
+    assert.equal(f.api.version, "v1.0.1");
     assert.ok(Object.isFrozen(f.api));
 });
 
@@ -122,17 +122,18 @@ test("every measured increment grows immediately and retains a gap until complet
     const circumference = 2 * Math.PI * radius;
     const capFootprint = 2 * radius * Math.asin(2.25 / (2 * radius));
     let previous = 0;
-    for (const value of [0.0001, 1, 10, 25, 50, 74.9999, 75, 75.0001, 90, 99, 99.9999]) {
+    for (const value of [0.0001, 1, 10, 25, 50, 74.9999, 75, 75.0001, 90, 99, 99.999999]) {
         f.update(value);
         const [length, gap] = f.arc.getAttribute("stroke-dasharray").split(" ").map(Number);
         assert.ok(length > previous, `${value}% must grow`);
         assert.ok(length + capFootprint < circumference, `${value}% must not be a complete circle`);
-        assert.ok(gap > capFootprint);
+        if (value > 75) assert.ok(gap >= capFootprint + 1);
         assert.equal(f.spinner.getAttribute("aria-valuenow"), String(value));
         previous = length;
     }
-    assert.ok(circumference - capFootprint - previous < 0.0001,
-        "Near-complete caps must converge continuously on a complete circle");
+    assert.equal(f.spinner.getAttribute("aria-valuetext"), "99.999999%");
+    f.update(100);
+    assert.equal(f.arc.getAttribute("stroke-dasharray"), null);
 });
 
 test("invalid values fail safely and out-of-range numeric values clamp", () => {

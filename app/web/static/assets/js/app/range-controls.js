@@ -1,4 +1,4 @@
-/* Code version: v1.0.1 */
+/* Code version: v1.0.2 */
 (() => {
     const create = (context) => {
         const {
@@ -92,7 +92,29 @@
             observeSegmentedOverflowFrames();
         }
         if (typeof MutationObserver === "function") {
-            const segmentedControlMutationObserver = new MutationObserver(() => {
+            const segmentedMutationSelector = ".segmented-control, [data-segmented-overflow-frame]";
+            const mutationAffectsSegmentedControls = (record) => {
+                if (record.type === "attributes") {
+                    return record.target instanceof Element
+                        && Boolean(record.target.closest(segmentedMutationSelector));
+                }
+                if (record.target instanceof Element && record.target.closest(segmentedMutationSelector)) {
+                    return true;
+                }
+                for (const list of [record.addedNodes, record.removedNodes]) {
+                    for (const node of list) {
+                        if (
+                            node instanceof Element
+                            && (node.matches(segmentedMutationSelector) || node.querySelector(segmentedMutationSelector) !== null)
+                        ) {
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            };
+            const segmentedControlMutationObserver = new MutationObserver((records) => {
+                if (!records.some(mutationAffectsSegmentedControls)) return;
                 observeSegmentedOverflowFrames();
                 scheduleSegmentedControlLayoutSync();
             });

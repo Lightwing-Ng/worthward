@@ -1,14 +1,19 @@
 /**
  * Equity chart rendering and historical P&L state.
  *
- * Code version: v1.7.0
+ * Code version: v1.8.1
+ * - Fixed: Rebuild a detached overview tooltip even when the hovered point stays the same.
  * - Changed: Share calendar coordinates and hover with the visible ticker chart.
- * - Changed: Load the updated equity chart dependencies.
  * - Changed: Share the current weighted Holdings replay with the realized P&L timeline.
  * - Added: Resolve daily hover values from the existing account replay.
- * - Fixed: Share current valuation dates and round chart totals after addition.
+ * - Fixed: Use one valuation date for position, accrual, and Metrics calculations.
+ * - Refactored: Extract chart point selection and series construction.
+ * - Changed: Cache and prewarm historical chart P&L metrics and reuse Tooltip P&L rows on hover.
  * - Fixed: Realized P&L follows evidenced execution minutes in intraday hover.
- * - Fixed: Keeps finite live equity points within the daily value axis across markets.
+ * - Fixed: Resolve historical realized balances within each account's evidence window.
+ * - Fixed: Reconcile undated broker adjustments at the Holdings endpoint.
+ * - Refactored: Share axis geometry, date labels, and chart lifecycle with ticker charts.
+ * - Fixed: Simultaneously expanded Holdings charts share their plot boundaries.
  * - Fixed: Live equity markers share rendered point geometry and stay within the value axis.
  * - Fixed: The portfolio chart measures its viewport after the Holdings summary opens.
  * - Fixed: Scrolling the Holdings viewport dismisses the chart's fixed hover tooltip.
@@ -31,15 +36,6 @@
  */
 
 import {createInvestmentDailyPositions} from './daily-valuation.js?v=investment-daily-valuation-v1.0.0';
-import {
-    isInvestmentRealizedPnlUnavailable,
-    isInvestmentUnrealizedPnlUnavailable,
-} from '../data-utils.js?v=investment-data-utils-v1.129.0';
-import {
-    createInvestmentEquityChartRealizedTimeline,
-    getInvestmentChartAccountKey,
-} from './equity-chart-realized-timeline.js?v=investment-equity-chart-realized-timeline-v1.0.3';
-
 import {holdingsPointerHandlers, holdingsTooltipPosition} from '../holdings-cursor.js?v=investment-holdings-cursor-v1.0.0';
 import {holdingsScaleType} from '../holdings-timeline.js?v=investment-holdings-timeline-v1.0.0';
 import {investmentHoldingsChartAlignmentPlugin, requestInvestmentHoldingsPlotAlignment} from '../holdings-chart-alignment.js?v=investment-holdings-chart-alignment-v1.1.0';
@@ -56,8 +52,11 @@ import {
     attachInvestmentChartLifecycle,
     investmentChartLifecyclePlugin,
 } from '../chart-lifecycle.js?v=investment-chart-lifecycle-v1.0.1';
+import {createInvestmentEquityChartPnlRuntime} from './equity-chart-pnl.js?v=investment-equity-chart-pnl-v1.1.3';
+import {buildInvestmentEquityChartRenderState as buildEquityChartRenderState} from './equity-chart-render-state.js?v=investment-equity-chart-render-state-v1.1.0';
 
 const EQUITY_CHART_Y_PADDING_PX = 5;
+
 const AMOUNT_FORMATTER = new Intl.NumberFormat('en-US', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
@@ -65,10 +64,19 @@ const AMOUNT_FORMATTER = new Intl.NumberFormat('en-US', {
 
 export function createInvestmentEquityChartRuntime(runtime) {
     const {
+        roundInvestmentChartCurrencyValue,
+        buildInvestmentChartPnlMetrics,
+        setInvestmentCurrentChartPnlMetrics,
+        refreshInvestmentChartPnlState,
         buildInvestmentChartRealizedPnlTimeline,
         getInvestmentChartTimelineRealizedPnl,
-    } = createInvestmentEquityChartRealizedTimeline(runtime);
-
+        getInvestmentChartPnlPointTransactions,
+        getInvestmentChartPnlPointPrices,
+        buildInvestmentHistoricalChartPnlMetrics,
+        resolveInvestmentChartPnlMetrics,
+        cancelInvestmentChartPnlResolution,
+        warmInvestmentChartPnlCache,
+    } = createInvestmentEquityChartPnlRuntime(runtime);
 function updateDashboardWithEquity(
         processed,
         latestSnapshot,
@@ -270,359 +278,16 @@ function refreshInvestmentRewardViews() {
         });
     }
 
-function roundInvestmentChartCurrencyValue(value) {
-        const normalizedValue = runtime.getOptionalInvestmentNumber(value);
-        if (normalizedValue === null) return null;
-        return Math.round(normalizedValue * 100) / 100;
+    function buildInvestmentEquityChartRenderState(chartPoints = [], overviewIntradayLinePoints = []) {
+        return buildEquityChartRenderState(runtime, roundInvestmentChartCurrencyValue, chartPoints, overviewIntradayLinePoints);
     }
 
-function buildInvestmentChartPnlMetrics(realizedValue, unrealizedValue) {
-        const realizedPnl = roundInvestmentChartCurrencyValue(realizedValue);
-        const unrealizedPnl = roundInvestmentChartCurrencyValue(unrealizedValue);
-        if (realizedPnl === null || unrealizedPnl === null) {
-            return { realizedPnl, unrealizedPnl, cumulativePnl: null };
-        }
-        return {
-            realizedPnl,
-            unrealizedPnl,
-            cumulativePnl: roundInvestmentChartCurrencyValue(Number(realizedValue) + Number(unrealizedValue)),
-        };
-    }
-
-function setInvestmentCurrentChartPnlMetrics(realizedValue, unrealizedValue) {
-        const nextMetrics = buildInvestmentChartPnlMetrics(realizedValue, unrealizedValue);
-        const previousMetrics = runtime.state.investmentCurrentChartPnlMetrics;
-        const hasChanged = (
-            previousMetrics?.realizedPnl !== nextMetrics.realizedPnl
-            || previousMetrics?.unrealizedPnl !== nextMetrics.unrealizedPnl
-            || previousMetrics?.cumulativePnl !== nextMetrics.cumulativePnl
-        );
-        runtime.state.investmentCurrentChartPnlMetrics = nextMetrics;
-        if (hasChanged) runtime.state.investmentCurrentChartPnlMetricsRevision += 1;
-    }
-
-function refreshInvestmentChartPnlState(holdingsSummaryMetrics = null) {
-        const realizedPnl = runtime.getOptionalInvestmentNumber(holdingsSummaryMetrics?.totalRealizedPnl);
-        const unrealizedPnl = runtime.getOptionalInvestmentNumber(holdingsSummaryMetrics?.totalUnrealizedPnl);
-        const realizedPnlUnavailable = isInvestmentRealizedPnlUnavailable({
-            ...holdingsSummaryMetrics,
-            realizedPnl,
-        });
-        const unrealizedPnlUnavailable = isInvestmentUnrealizedPnlUnavailable({
-            ...holdingsSummaryMetrics,
-            // Legacy reward-only callers expose a separate investment flag.
-            pnlUnavailable: holdingsSummaryMetrics?.creditCardRewardUnavailable === true
-                ? holdingsSummaryMetrics?.investmentPnlUnavailable === true
-                : holdingsSummaryMetrics?.pnlUnavailable === true,
-            unrealizedPnl,
-        });
-        setInvestmentCurrentChartPnlMetrics(
-            realizedPnlUnavailable ? null : realizedPnl,
-            unrealizedPnlUnavailable ? null : unrealizedPnl,
-        );
-        const timelineRealizedPnl = realizedPnlUnavailable ? null : realizedPnl;
-        const timelineKey = runtime.state.investmentChartRealizedPnlTimelineKey;
-        const rawTransactions = runtime.state.investmentRawTransactionsCache;
-        const creditCardRewards = typeof window === 'undefined'
-            ? undefined : window.WORTHWARD_INVESTMENT_DATA?.credit_card_rewards;
-        if (
-            timelineKey
-            && timelineKey.total === timelineRealizedPnl
-            && timelineKey.rawTransactions === rawTransactions
-            && timelineKey.creditCardRewards === creditCardRewards
-        ) return;
-        runtime.state.investmentChartRealizedPnlTimelineKey = {
-            total: timelineRealizedPnl,
-            rawTransactions,
-            creditCardRewards,
-        };
-        runtime.state.investmentChartRealizedPnlTimeline = buildInvestmentChartRealizedPnlTimeline(
-            holdingsSummaryMetrics?.tickerSummaries,
-        );
-        runtime.state.investmentChartPnlMetricsByPoint = new WeakMap();
-    }
-
-function getInvestmentChartPnlPointTransactions(pointRecord) {
-        const pointDate = runtime.normalizeLedgerDate(pointRecord?.date);
-        if (!pointDate) return [];
-        const pointMinuteKey = String(pointRecord?.date || '').trim();
-        const isIntradayPoint = (
-            pointRecord?.is_intraday_equity === true
-            && pointMinuteKey.startsWith(`${pointDate} `)
-        );
-        return runtime.getInvestmentAggregateOnlyTransactions(runtime.state.investmentRawTransactionsCache)
-            .filter((txn) => {
-                const transactionDate = runtime.normalizeLedgerDate(txn?.date);
-                if (!transactionDate) return false;
-                if (transactionDate < pointDate) return true;
-                if (transactionDate > pointDate) return false;
-                if (!isIntradayPoint) return true;
-                const effectiveMinuteKey = runtime.getInvestmentOverviewSnapshotEffectiveMinuteKey(
-                    txn,
-                    pointDate,
-                );
-                return Boolean(effectiveMinuteKey && effectiveMinuteKey <= pointMinuteKey);
-            });
-    }
-
-function getInvestmentChartPnlPointPrices(pointRecord) {
-        const pointDate = runtime.normalizeLedgerDate(pointRecord?.date);
-        if (!pointDate) return {};
-        const observedPointPrices = (
-            pointRecord?.aggregate_holdings_quote_prices
-            || pointRecord?.holdings_quote_prices
-            || {}
-        );
-        const pointPrices = {};
-        Object.entries(observedPointPrices).forEach(([ticker, value]) => {
-            const normalizedTicker = runtime.getInvestmentCanonicalTicker(ticker);
-            const price = Number(value);
-            if (!normalizedTicker || !Number.isFinite(price) || price <= 0) return;
-            pointPrices[normalizedTicker] = price;
-        });
-        if (!runtime.state.investmentChartPnlTickerPriceIndex) {
-            runtime.state.investmentChartPnlTickerPriceIndex = runtime.buildTickerPriceIndex(
-                runtime.state.investmentTickerClosePricesCache,
-            );
-        }
-        const tickerPriceIndex = runtime.state.investmentChartPnlTickerPriceIndex;
-        Object.entries(tickerPriceIndex).forEach(([ticker, priceIndex]) => {
-            const normalizedTicker = runtime.getInvestmentCanonicalTicker(ticker);
-            if (!normalizedTicker || Number.isFinite(pointPrices[normalizedTicker])) return;
-            const close = runtime.getIndexedClosePriceOnOrBefore(priceIndex, pointDate);
-            if (Number.isFinite(close) && close > 0) {
-                pointPrices[normalizedTicker] = close;
-            }
-        });
-        return pointPrices;
-    }
-
-function buildInvestmentHistoricalChartPnlMetrics(pointRecord, {indexedOnly = false} = {}) {
-        const unavailableMetrics = {
-            realizedPnl: null,
-            unrealizedPnl: null,
-            cumulativePnl: null,
-        };
-        if (!pointRecord || typeof pointRecord !== 'object') return unavailableMetrics;
-        const latestDate = runtime.normalizeLedgerDate(runtime.state.investmentChartPointsCache?.at(-1)?.date);
-        if (runtime.state.investmentChartPnlLatestDate !== latestDate) {
-            runtime.state.investmentChartPnlLatestDate = latestDate;
-            runtime.state.investmentChartPnlMetricsByPoint = new WeakMap();
-        }
-        const cachedMetrics = runtime.state.investmentChartPnlMetricsByPoint.get(pointRecord);
-        if (cachedMetrics) return cachedMetrics;
-
-        const pointEquity = runtime.getOptionalInvestmentNumber(
-            pointRecord?.aggregate_total_equity ?? pointRecord?.total_equity,
-        );
-        const pointDate = runtime.normalizeLedgerDate(pointRecord?.date);
-        if (!pointDate) {
-            runtime.state.investmentChartPnlMetricsByPoint.set(pointRecord, unavailableMetrics);
-            return unavailableMetrics;
-        }
-
-        const daily = runtime.state.investmentDailyChartValuation?.(
-            pointRecord, pointDate, getInvestmentChartPnlPointPrices,
-        );
-        if (daily) {
-            const balance = getInvestmentChartTimelineRealizedPnl(pointDate);
-            const realized = balance === null ? null : balance + daily.extra;
-            const metrics = buildInvestmentChartPnlMetrics(realized, daily.unrealizedPnl);
-            runtime.state.investmentChartPnlMetricsByPoint.set(pointRecord, metrics);
-            return metrics;
-        }
-        if (indexedOnly) return null;
-        const pointTransactions = getInvestmentChartPnlPointTransactions(pointRecord);
-        const pointPrices = getInvestmentChartPnlPointPrices(pointRecord);
-        const tickerSummaries = runtime.applyInvestmentAggregatePnlAvailability(
-            runtime.buildTickerSummaries(
-                pointTransactions,
-                pointPrices,
-                pointEquity,
-                runtime.state.investmentTickerClosePricesCache,
-                {
-                    useAuthoritativePositionSnapshot: false,
-                    useAuthoritativePerformanceSnapshot: false,
-                    valuationDate: pointDate,
-                },
-            ),
-        );
-        // Realized P&L follows the Holdings attribution timeline; open-position
-        // valuation remains an independent point-in-time replay.
-        const minuteKey = pointRecord.is_intraday_equity === true ? String(pointRecord.date).trim() : '';
-        const pointRealizedByAccount = minuteKey ? new Map() : null;
-        if (pointRealizedByAccount) {
-            for (const summary of tickerSummaries) {
-                const ticker = runtime.getInvestmentCanonicalTicker(summary?.ticker);
-                for (const account of summary?.realizedPnlAccounts || []) {
-                    if (account.status === 'complete') {
-                        pointRealizedByAccount.set(
-                            getInvestmentChartAccountKey(ticker, account),
-                            account.realizedPnlByDateLocal?.[pointDate] ?? 0,
-                        );
-                    }
-                }
-            }
-        }
-        const timelineRealizedPnl = getInvestmentChartTimelineRealizedPnl(pointDate, {
-            minuteKey, pointRealizedByAccount,
-        });
-        const realizedPnl = timelineRealizedPnl === null
-            ? null
-            : timelineRealizedPnl + runtime.getInvestmentHistoricalRealizedPnl(
-                pointTransactions, [], {
-                    asOfDate: pointDate, brokerCode: 'all', includeDateOnlyThroughAsOf: !minuteKey,
-                },
-            );
-        const openPositions = tickerSummaries.filter((summary) => summary?.hasOpenPosition);
-        const unrealizedComplete = openPositions.every((summary) => (
-            !isInvestmentUnrealizedPnlUnavailable(summary)
-        ));
-        const unrealizedPnl = unrealizedComplete
-            ? openPositions.reduce((sum, summary) => sum + summary.unrealizedPnl, 0)
-            : null;
-        const metrics = buildInvestmentChartPnlMetrics(realizedPnl, unrealizedPnl);
-        runtime.state.investmentChartPnlMetricsByPoint.set(pointRecord, metrics);
-        return metrics;
-    }
-
-function resolveInvestmentChartPnlMetrics(pointRecord, {useCurrentHoldings = false} = {}) {
-        if (useCurrentHoldings) {
-            return runtime.state.investmentCurrentChartPnlMetrics || {
-                realizedPnl: null,
-                unrealizedPnl: null,
-                cumulativePnl: null,
-            };
-        }
-        return buildInvestmentHistoricalChartPnlMetrics(pointRecord);
-    }
-
-function cancelInvestmentChartPnlResolution() {
-        if (runtime.state.investmentChartPnlResolveTimer) {
-            window.clearTimeout(runtime.state.investmentChartPnlResolveTimer);
-            runtime.state.investmentChartPnlResolveTimer = 0;
-        }
-        runtime.state.investmentChartPnlResolveSerial += 1;
-    }
-
-function buildInvestmentEquityChartRenderState(chartPoints = [], overviewIntradayLinePoints = []) {
-        const useOverviewIntradayLineRequested = runtime.isInvestmentOverviewIntradayEquityRange();
-        const preparedChartPoints = (Array.isArray(chartPoints) ? chartPoints : [])
-            .filter((point) => useOverviewIntradayLineRequested
-                ? point?.is_realtime !== true && point?.is_calendar_carry_forward !== true
-                : true);
-        const sortedChartPoints = (useOverviewIntradayLineRequested
-            ? preparedChartPoints
-            : runtime.dedupeInvestmentChartPointsByLedgerDate(preparedChartPoints))
-            .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
-        runtime.setInvestmentSharedChartDateRange(sortedChartPoints);
-        const fullChartPointIndexByLedgerNo = new Map();
-        sortedChartPoints.forEach((point, index) => {
-            const ledgerNos = Array.isArray(point?.anchor_ledger_nos) ? point.anchor_ledger_nos : [];
-            ledgerNos.forEach((ledgerNo) => {
-                const normalizedLedgerNo = Number(ledgerNo);
-                if (!Number.isFinite(normalizedLedgerNo) || normalizedLedgerNo <= 0) return;
-                fullChartPointIndexByLedgerNo.set(normalizedLedgerNo, index);
-            });
-        });
-        const visibleRangeLabels = new Set(runtime.equityRangeDates(
-            sortedChartPoints.map((point) => point.date),
-            runtime.state.selectedInvestmentEquityRange,
-        ));
-        const visibleChartPointEntries = sortedChartPoints
-            .map((point, sourceIndex) => ({ point, sourceIndex }))
-            .filter(({ point }) => (
-                !visibleRangeLabels.size
-                || visibleRangeLabels.has(runtime.normalizeLedgerDate(point?.date))
-            ));
-        const allPointEntries = sortedChartPoints.map((point, sourceIndex) => ({ point, sourceIndex }));
-        const firstLedgerAnchoredPointSourceIndex = allPointEntries.findIndex(({ point }) => (
-            Array.isArray(point?.anchor_ledger_nos)
-            && point.anchor_ledger_nos.some((ledgerNo) => {
-                const normalizedLedgerNo = Number(ledgerNo);
-                return Number.isFinite(normalizedLedgerNo) && normalizedLedgerNo > 0;
-            })
-        ));
-        const visiblePoints = visibleRangeLabels.size
-            ? visibleChartPointEntries
-            : allPointEntries;
-        const renderableVisiblePoints = visiblePoints.filter(({ sourceIndex }) => (
-            firstLedgerAnchoredPointSourceIndex < 0
-            || sourceIndex >= firstLedgerAnchoredPointSourceIndex
-        ));
-        const liveExtendedEntry = renderableVisiblePoints.findLast(({point}) => point.is_extended_session_equity);
-        let plottedEntries = renderableVisiblePoints;
-        if (liveExtendedEntry) {
-            const livePoint = liveExtendedEntry.point;
-            const historicalCutoff = livePoint.realtime_session === 'post'
-                ? livePoint.date : livePoint.realtime_session_date;
-            const historicalEntries = renderableVisiblePoints.filter(({point}) => (
-                point.is_realtime !== true && point.date < historicalCutoff
-            ));
-            const lastObservedIndex = historicalEntries.findLastIndex(({point}) => (
-                point.is_calendar_carry_forward !== true
-                && Number.isFinite(point.aggregate_total_equity ?? point.total_equity)
-            ));
-            plottedEntries = historicalEntries.slice(0, lastObservedIndex + 1);
-            if (lastObservedIndex >= 0) plottedEntries.push(liveExtendedEntry);
-        }
-        const visibleChartPoints = plottedEntries.map(({ point }) => point);
-        const visiblePointSourceIndexes = plottedEntries.map(({ sourceIndex }) => sourceIndex);
-        const normalizedIntradayLinePoints = runtime.mergeInvestmentOverviewRealtimeLinePoints(
-            (Array.isArray(overviewIntradayLinePoints) ? overviewIntradayLinePoints : [])
-            .map((entry) => ({
-                date: String(entry?.date || ''),
-                equity: entry?.equity !== null && entry?.equity !== undefined && Number.isFinite(Number(entry.equity))
-                    ? roundInvestmentChartCurrencyValue(entry.equity)
-                    : null,
-                point: entry?.point || null,
-            }))
-            .filter((entry) => entry.date),
-        );
-        const useOverviewIntradayLine = runtime.isInvestmentOverviewIntradayEquityRange()
-            && overviewIntradayLinePoints.length >= 390
-            && normalizedIntradayLinePoints.length > 0;
-        const rawDates = useOverviewIntradayLine
-            ? normalizedIntradayLinePoints.map((entry) => entry.date)
-            : visibleChartPoints.map((point) => point.date);
-        const equity = useOverviewIntradayLine
-            ? normalizedIntradayLinePoints.map((entry) => entry.equity)
-            : visibleChartPoints.map((point) => roundInvestmentChartCurrencyValue(point.aggregate_total_equity ?? point.total_equity));
-        const axisEquity = equity.filter(Number.isFinite);
-        const renderedVisibleChartPoints = useOverviewIntradayLine
-            ? normalizedIntradayLinePoints.map((entry) => entry.point || {
-                date: entry.date,
-                aggregate_total_equity: entry.equity,
-                total_equity: entry.equity,
-                anchor_ledger_date: '',
-                anchor_ledger_nos: [],
-            })
-            : visibleChartPoints;
-        const renderedVisiblePointSourceIndexes = useOverviewIntradayLine
-            ? normalizedIntradayLinePoints.map(() => -1)
-            : visiblePointSourceIndexes;
-        const visibleChartPointIndexByLedgerNo = new Map();
-        visibleChartPoints.forEach((point, index) => {
-            const ledgerNos = Array.isArray(point?.anchor_ledger_nos) ? point.anchor_ledger_nos : [];
-            ledgerNos.forEach((ledgerNo) => {
-                const normalizedLedgerNo = Number(ledgerNo);
-                if (!Number.isFinite(normalizedLedgerNo) || normalizedLedgerNo <= 0) return;
-                visibleChartPointIndexByLedgerNo.set(normalizedLedgerNo, index);
-            });
-        });
-        return {
-            sortedChartPoints,
-            fullChartPointIndexByLedgerNo,
-            visibleChartPoints: renderedVisibleChartPoints,
-            visiblePointSourceIndexes: renderedVisiblePointSourceIndexes,
-            visibleChartPointIndexByLedgerNo,
-            rawDates,
-            labels: [...rawDates],
-            equity,
-            axisEquity,
-            overviewIntradayLinePoints: useOverviewIntradayLine ? normalizedIntradayLinePoints : [],
-            latestChartPoint: liveExtendedEntry?.point || sortedChartPoints.at(-1) || null,
-        };
+function isInvestmentEquityChartVisible() {
+        if (typeof document === 'undefined') return true;
+        const canvas = document.getElementById('investmentEquityChart');
+        if (!(canvas instanceof HTMLCanvasElement) || !canvas.isConnected) return false;
+        if (canvas.closest('[hidden]')) return false;
+        return canvas.offsetWidth > 0 && canvas.offsetHeight > 0;
     }
 
 function syncInvestmentEquityChartCaches(chartState) {
@@ -633,6 +298,14 @@ function syncInvestmentEquityChartCaches(chartState) {
         runtime.state.investmentLatestChartPoint = chartState?.latestChartPoint || null;
         runtime.state.activeChartTooltipPointIndex = -1;
         runtime.state.activeChartTooltipPointRecord = null;
+        if (!isInvestmentEquityChartVisible()) {
+            cancelInvestmentChartPnlResolution();
+            return;
+        }
+        const realtimeMarkerTarget = runtime.resolveInvestmentEquityRealtimeMarkerTarget?.(chartState);
+        warmInvestmentChartPnlCache(chartState?.visibleChartPoints, {
+            skipIndex: realtimeMarkerTarget ? realtimeMarkerTarget.index : -1,
+        });
     }
 
 function syncInvestmentEquityChartRealtime(chartPoints = []) {
@@ -882,9 +555,9 @@ function syncInvestmentEquityChartViewport() {
 
 function renderEquityChartWithEquity(chartPoints) {
         hideInvestmentChartTooltip('data-investment-chart-tooltip');
-        cancelInvestmentChartPnlResolution();
         const container = document.getElementById('investment_equity_chart');
         if (!chartPoints.length || !window.Chart) {
+            cancelInvestmentChartPnlResolution();
             runtime.clearInvestmentEquityRangeControlBindings();
             if (runtime.state.investmentEquityChartInstance) {
                 runtime.state.investmentEquityChartInstance.destroy();
@@ -900,6 +573,7 @@ function renderEquityChartWithEquity(chartPoints) {
         }
 
         if (!container) {
+            cancelInvestmentChartPnlResolution();
             runtime.clearInvestmentEquityRangeControlBindings();
             if (runtime.state.investmentEquityChartInstance) {
                 runtime.state.investmentEquityChartInstance.destroy();
@@ -1179,66 +853,49 @@ function renderEquityChartWithEquity(chartPoints) {
             includeTime: Number.isFinite(dateParts?.hours) && Number.isFinite(dateParts?.minutes),
         });
 
-        const updateTooltipPnlRows = (tooltipEl, pnlMetrics) => {
-            const metricEntries = [
-                ['realizedPnl', pnlMetrics?.realizedPnl],
-                ['unrealizedPnl', pnlMetrics?.unrealizedPnl],
-                ['cumulativePnl', pnlMetrics?.cumulativePnl],
-            ];
-            metricEntries.forEach(([key, value]) => {
-                const row = tooltipEl.querySelector(`[data-investment-tooltip-pnl="${key}"]`);
-                const dot = row?.querySelector('.chart-tooltip-dot');
-                const valueElement = row?.querySelector('.chart-tooltip-value');
-                if (!(valueElement instanceof HTMLElement)) return;
-                const numericValue = runtime.getOptionalInvestmentNumber(value);
-                valueElement.textContent = numericValue === null
-                    ? 'Unavailable'
-                    : runtime.formatHoldingsMoney(numericValue);
-                valueElement.classList.remove(
-                    'investment-holdings-value-positive',
-                    'investment-holdings-value-negative',
-                );
-                const valueClass = numericValue === null ? '' : runtime.getSignedMetricClass(numericValue);
-                if (valueClass) valueElement.classList.add(valueClass);
-                if (dot instanceof HTMLElement) {
-                    dot.style.background = numericValue === null
-                        ? resolvedTheme.muted
-                        : (numericValue >= 0
-                            ? resolvedTheme.accentPositive
-                            : resolvedTheme.accentSecondary);
-                }
-            });
-        };
+        const formatTooltipPnlValue = (value, unavailableCopy = 'Unavailable') => (
+            value === null ? unavailableCopy : runtime.formatHoldingsMoney(value)
+        );
 
-        const scheduleTooltipPnlResolution = (tooltipEl, pointRecord) => {
+        const pnlLabels = {
+            realizedPnl: 'Realized P&L', unrealizedPnl: 'Unrealized P&L', cumulativePnl: 'Cumulative P&L',
+        };
+        const pnlLabel = (key, metrics) => (
+            metrics?.realizedPnlBasis === 'ledger' && key !== 'unrealizedPnl' && metrics[key] !== null
+                ? `${pnlLabels[key]} (ledger)` : pnlLabels[key]
+        );
+
+        const buildPnlRows = (metrics) => Object.keys(pnlLabels).map((pnlKey) => {
+            const numericValue = metrics ? runtime.getOptionalInvestmentNumber(metrics[pnlKey]) : null;
+            return {
+                label: metrics ? pnlLabel(pnlKey, metrics) : pnlLabels[pnlKey],
+                pnlKey,
+                formattedValue: metrics ? formatTooltipPnlValue(numericValue) : '--',
+                color: numericValue === null
+                    ? resolvedTheme.muted
+                    : (numericValue >= 0 ? resolvedTheme.accentPositive : resolvedTheme.accentSecondary),
+                valueClass: numericValue === null ? '' : runtime.getSignedMetricClass(numericValue),
+            };
+        });
+
+        const scheduleTooltipPnlResolution = (tooltipEl, point, list, rows) => {
             cancelInvestmentChartPnlResolution();
-            const resolveSerial = runtime.state.investmentChartPnlResolveSerial;
-            tooltipEl.dataset.investmentPnlState = 'pending';
+            const serial = runtime.state.investmentChartPnlResolveSerial;
+            const isCurrent = () => serial === runtime.state.investmentChartPnlResolveSerial
+                && runtime.state.activeChartTooltipPointRecord === point
+                && tooltipEl.isConnected && tooltipEl.classList.contains('is-visible');
             runtime.state.investmentChartPnlResolveTimer = window.setTimeout(() => {
+                if (!isCurrent()) return;
                 runtime.state.investmentChartPnlResolveTimer = 0;
-                if (
-                    resolveSerial !== runtime.state.investmentChartPnlResolveSerial
-                    || runtime.state.activeChartTooltipPointRecord !== pointRecord
-                    || !tooltipEl.classList.contains('is-visible')
-                ) {
-                    return;
-                }
-                const pnlMetrics = buildInvestmentHistoricalChartPnlMetrics(pointRecord);
-                if (
-                    resolveSerial !== runtime.state.investmentChartPnlResolveSerial
-                    || runtime.state.activeChartTooltipPointRecord !== pointRecord
-                    || !tooltipEl.classList.contains('is-visible')
-                ) {
-                    return;
-                }
-                updateTooltipPnlRows(tooltipEl, pnlMetrics);
+                const metrics = buildInvestmentHistoricalChartPnlMetrics(point);
+                if (!isCurrent()) return;
+                renderInvestmentChartTooltipRows(list, [...rows, ...buildPnlRows(metrics)]);
                 tooltipEl.dataset.investmentPnlState = 'ready';
                 tooltipWidth = 0;
                 tooltipHeight = 0;
                 tooltipAnchorKey = '';
                 window.requestAnimationFrame(() => {
-                    if (runtime.state.activeChartTooltipPointRecord !== pointRecord) return;
-                    runtime.state.investmentEquityChartInstance?.draw();
+                    if (isCurrent()) runtime.state.investmentEquityChartInstance?.draw();
                 });
             }, 48);
         };
@@ -1246,22 +903,22 @@ function renderEquityChartWithEquity(chartPoints) {
         const externalTooltipHandler = ({ chart, tooltip }) => {
             if (!tooltipElement?.isConnected) {
                 tooltipElement = getOrCreateInvestmentChartTooltip('data-investment-chart-tooltip');
+                activeTooltipPointRecord = null;
             }
             const tooltipEl = tooltipElement;
             const runtimeState = getRuntimeState();
             const rawDates = Array.isArray(runtimeState.rawDates) ? runtimeState.rawDates : [];
             const visibleChartPoints = Array.isArray(runtimeState.visibleChartPoints) ? runtimeState.visibleChartPoints : [];
             const visiblePointSourceIndexes = Array.isArray(runtimeState.visiblePointSourceIndexes) ? runtimeState.visiblePointSourceIndexes : [];
-            const sortedChartPoints = Array.isArray(runtimeState.sortedChartPoints) ? runtimeState.sortedChartPoints : [];
             if (tooltip.opacity === 0) {
                 const hadActiveTooltip = activeTooltipDataIndex >= 0 || tooltipEl.classList.contains('is-visible');
                 if (!hadActiveTooltip) return;
+                if (runtime.state.investmentChartPnlResolveTimer) cancelInvestmentChartPnlResolution();
                 tooltipEl.classList.remove("is-visible");
                 activeChartHoverDate = "";
                 activeTooltipDataIndex = -1;
                 activeTooltipPointRecord = null;
                 activeTooltipPnlMetricsRevision = -1;
-                cancelInvestmentChartPnlResolution();
                 tooltipEl.dataset.investmentPnlState = 'idle';
                 runtime.state.activeChartTooltipPointIndex = -1;
                 runtime.state.activeChartTooltipPointRecord = null;
@@ -1285,12 +942,16 @@ function renderEquityChartWithEquity(chartPoints) {
                 || Boolean(cursor?.asOf) !== activeTooltipAsOf;
             activeTooltipAsOf = Boolean(cursor?.asOf);
             const realtimeMarkerTarget = runtime.resolveInvestmentEquityRealtimeMarkerTarget(runtimeState);
-            const useCurrentHoldingsPnl = realtimeMarkerTarget?.index === pointIndex;
+            const useCurrentHoldingsPnl = realtimeMarkerTarget
+                ? realtimeMarkerTarget.index === pointIndex
+                : pointRecord?.is_current_holdings_valuation === true;
             const pnlMetricsChanged = (
                 useCurrentHoldingsPnl
                 && activeTooltipPnlMetricsRevision !== runtime.state.investmentCurrentChartPnlMetricsRevision
             );
-            const tooltipContentChanged = pointChanged || pnlMetricsChanged;
+            const tooltipContentChanged = pointChanged || pnlMetricsChanged
+                || (tooltipEl.dataset.investmentPnlState === 'pending'
+                    && !runtime.state.investmentChartPnlResolveTimer);
             activeTooltipDataIndex = pointIndex;
             activeTooltipPointRecord = pointRecord || null;
             activeTooltipPnlMetricsRevision = useCurrentHoldingsPnl
@@ -1383,36 +1044,16 @@ function renderEquityChartWithEquity(chartPoints) {
                             valueClass: 'investment-holdings-value-negative',
                         });
                     }
-                    const cachedHistoricalPnl = useCurrentHoldingsPnl
-                        ? null
-                        : buildInvestmentHistoricalChartPnlMetrics(pointRecord, {indexedOnly: true});
                     const pnlMetrics = useCurrentHoldingsPnl
                         ? resolveInvestmentChartPnlMetrics(pointRecord, {useCurrentHoldings: true})
-                        : (cachedHistoricalPnl || buildInvestmentChartPnlMetrics(null, null));
-                    if (useCurrentHoldingsPnl || cachedHistoricalPnl) {
+                        : buildInvestmentHistoricalChartPnlMetrics(pointRecord, {indexedOnly: true});
+                    tooltipEl.dataset.investmentPnlState = pnlMetrics ? 'ready' : 'pending';
+                    if (!pnlMetrics) {
+                        scheduleTooltipPnlResolution(tooltipEl, pointRecord, listEl, [...tooltipRows]);
+                    } else if (runtime.state.investmentChartPnlResolveTimer) {
                         cancelInvestmentChartPnlResolution();
-                        tooltipEl.dataset.investmentPnlState = 'ready';
-                    } else {
-                        scheduleTooltipPnlResolution(tooltipEl, pointRecord);
                     }
-                    [
-                        ['Realized P&L', 'realizedPnl', pnlMetrics.realizedPnl],
-                        ['Unrealized P&L', 'unrealizedPnl', pnlMetrics.unrealizedPnl],
-                        ['Cumulative P&L', 'cumulativePnl', pnlMetrics.cumulativePnl],
-                    ].forEach(([label, pnlKey, value]) => {
-                        const numericValue = runtime.getOptionalInvestmentNumber(value);
-                        tooltipRows.push({
-                            label,
-                            pnlKey,
-                            formattedValue: numericValue === null
-                                ? (useCurrentHoldingsPnl || cachedHistoricalPnl ? 'Unavailable' : '--')
-                                : runtime.formatHoldingsMoney(numericValue),
-                            color: numericValue === null
-                                ? resolvedTheme.muted
-                                : (numericValue >= 0 ? resolvedTheme.accentPositive : resolvedTheme.accentSecondary),
-                            valueClass: numericValue === null ? '' : runtime.getSignedMetricClass(numericValue),
-                        });
-                    });
+                    tooltipRows.push(...buildPnlRows(pnlMetrics));
                 } else {
                     tooltipRows.push({
                         label: "Equity",
@@ -1773,6 +1414,7 @@ function formatEventType(type) {
         buildInvestmentHistoricalChartPnlMetrics,
         resolveInvestmentChartPnlMetrics,
         cancelInvestmentChartPnlResolution,
+        warmInvestmentChartPnlCache,
         buildInvestmentEquityChartRenderState,
         syncInvestmentEquityChartCaches,
         syncInvestmentEquityChartRealtime,

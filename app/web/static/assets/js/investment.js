@@ -1,23 +1,36 @@
 /**
  * Investment workspace composition entry.
  *
- * Code version: v2.186.2
- * - Fixed: Scroll real rows behind the frosted table headers.
+ * Code version: v2.188.1
  * - Changed: Compare the portfolio and one ticker on a common calendar axis.
+ * - Refactored: Load the daily badge aggregator through the Holdings runtime.
+ * - Fixed: Load daily subtotal coverage and its clock indicator.
+ * - Changed: Load matching collapse buttons for the overview and ticker details.
+ * - Fixed: Load session-aware daily changes and the table layout with live rows beneath headers.
+ * - Added: Refresh current positions on focus, reconnect, and restored pages.
  * - Changed: Refresh active quotes every 15 seconds and show quote status and time.
  * - Optimized: Reuse valuations and render the selected history page once.
  * - Changed: Show one Holdings cash amount with a pending settlement marker.
- * - Fixed: Include evidenced IBKR Forex P&L across Holdings and Metrics.
  * - Fixed: Reuse daily positions and stop idle chart animations.
  * - Fixed: Reconcile Holdings, Metrics, settlement, and scoped account replay.
+ * - Fixed: Loads the stable Overview splitter minimum.
+ * - Refactored: Load the extracted equity chart render-state builder.
+ * - Changed: Loads cached Overview equity-chart P&L metrics and slice-memoized funding metrics.
+ * - Fixed: Loads the reconciled Overview realized P&L timeline.
+ * - Fixed: Keep first-load feedback visible through startup and page visibility changes.
  * - Fixed: Loads row-aware scrolling for Holdings disclosures.
  * - Added: Loads the collapse button in the expanded Holdings ticker toolbar.
- * - Changed: Load the HSBC paste preview outcome and status icon.
- * - Added: Load cross-broker Portfolio attribution and assigned lots in Stock details.
- * - Fixed: Load the HSBC holding changes list in the sync preview.
+ * - Fixed: Loads realized Forex, margin interest, and full-disposal P&L corrections.
+ * - Fixed: Loads the original HSBC dividend description above its ticker selector.
+ * - Changed: Loads Portfolio attribution for Holdings daily realized P&L.
+ * - Added: Loads user-assigned Portfolio lots in Stock details.
+ * - Changed: Follow the broker realized P&L display preference in Stock details.
+ * - Added: Portfolio Lowest-cost attribution in All brokers transaction history.
+ * - Fixed: Loads bullet lists for HSBC preview holding changes.
+ * - Fixed: Loads the revised HSBC paste preview status.
  * - Fixed: Loads stable first-frame geometry for the Overview range control.
- * - Fixed: Loads the HSBC card completion notice and preserves visible import feedback during initial loading.
  * - Fixed: Loads aligned live equity and price endpoints in extended sessions.
+ * - Fixed: Loads the HSBC card completion notice and preserves visible import feedback during initial loading.
  * - Fixed: Refreshes splitter constraints when a view releases its temporary height.
  * - Changed: Loads the HSBC paste preview requirement for Sync now.
  * - Fixed: Loads the HSBC clipboard fallback for local HTTP pages.
@@ -103,34 +116,34 @@
  * Historical changes are recorded in docs/INVESTMENT_FRONTEND_CHANGELOG.md.
  */
 
-import './loading-indicator.js?v=loading-indicator-v1.0.0';
+import './loading-indicator.js?v=loading-indicator-v1.0.1';
 import {createInvestmentBindingPaginationRuntime} from './investment/runtime/binding-pagination.js?v=investment-binding-pagination-v1.0.1';
-import {createInvestmentDividendAttributionRuntime} from './investment/runtime/dividend-attribution.js?v=investment-dividend-attribution-v1.0.0';
+import {createInvestmentDividendAttributionRuntime} from './investment/runtime/dividend-attribution.js?v=investment-dividend-attribution-v1.0.1';
 import {
     adaptInvestmentImportProcessLists,
     rememberInvestmentImportBroker,
     restoreInvestmentImportBroker,
 } from './investment/runtime/import-process-list.js?v=investment-import-process-list-v1.0.1';
-import {createInvestmentRuntimeConfig} from './investment/runtime/config.js?v=investment-runtime-config-v1.4.1';
-import {createInvestmentEquityChartRuntime} from './investment/runtime/equity-chart.js?v=investment-equity-chart-v1.7.0';
-import {createInvestmentExportHistoryRuntime} from './investment/runtime/export-history.js?v=investment-export-history-v1.5.3';
-import {createInvestmentFundingMetricsRuntime} from './investment/runtime/funding-metrics.js?v=investment-funding-metrics-v1.9.2';
+import {createInvestmentRuntimeConfig} from './investment/runtime/config.js?v=investment-runtime-config-v1.4.2';
+import {createInvestmentEquityChartRuntime} from './investment/runtime/equity-chart.js?v=investment-equity-chart-v1.8.1';
+import {createInvestmentExportHistoryRuntime} from './investment/runtime/export-history.js?v=investment-export-history-v1.5.5';
+import {createInvestmentFundingMetricsRuntime} from './investment/runtime/funding-metrics.js?v=investment-funding-metrics-v1.10.2';
 import {createInvestmentHistoryPaginationRuntime} from './investment/runtime/history-pagination.js?v=investment-history-pagination-v1.1.1';
-import {createInvestmentHoldingsLiveRuntime} from './investment/runtime/holdings-live.js?v=investment-holdings-live-v1.11.0';
-import {createInvestmentHoldingsWorkspaceRuntime} from './investment/runtime/holdings-workspace.js?v=investment-holdings-workspace-v1.12.1';
+import {createInvestmentHoldingsLiveRuntime} from './investment/runtime/holdings-live.js?v=investment-holdings-live-v1.14.0';
+import {createInvestmentHoldingsWorkspaceRuntime} from './investment/runtime/holdings-workspace.js?v=investment-holdings-workspace-v1.14.1';
 import {createHsbcCreditCardImportRuntime} from './investment/runtime/credit-card-import.js?v=hsbc-credit-card-import-v1.6.1';
 import {createInvestmentImportWorkflowRuntime} from './investment/runtime/import-workflows.js?v=investment-import-workflows-v1.7.3';
 import {
     createInvestmentMetricsImportRuntime,
     waitForInvestmentLoadingPaint,
-} from './investment/runtime/metrics-import.js?v=investment-metrics-import-v1.8.1';
-import {createInvestmentRangeTransferRuntime} from './investment/runtime/range-transfer.js?v=investment-range-transfer-v1.3.0';
-import {createInvestmentRealtimeChartRuntime} from './investment/runtime/realtime-chart.js?v=investment-realtime-chart-v1.5.1';
-import {createInvestmentShareLinkedHoverRuntime} from './investment/runtime/share-linked-hover.js?v=investment-share-linked-hover-v1.2.1';
+} from './investment/runtime/metrics-import.js?v=investment-metrics-import-v1.8.2';
+import {createInvestmentRangeTransferRuntime} from './investment/runtime/range-transfer.js?v=investment-range-transfer-v1.3.1';
+import {createInvestmentRealtimeChartRuntime} from './investment/runtime/realtime-chart.js?v=investment-realtime-chart-v1.6.2';
+import {createInvestmentShareLinkedHoverRuntime} from './investment/runtime/share-linked-hover.js?v=investment-share-linked-hover-v1.2.3';
 import {
     createInvestmentStockHistoryFilterRuntime,
     INVESTMENT_VIEW_SURFACE_HEIGHT_RELEASED_EVENT,
-} from './investment/runtime/stock-history-filters.js?v=investment-stock-history-filters-v1.7.0';
+} from './investment/runtime/stock-history-filters.js?v=investment-stock-history-filters-v1.7.1';
 import {createInvestmentTransactionTableRuntime} from './investment/runtime/transaction-table.js?v=investment-transaction-table-runtime-v1.6.5';
 import {createInvestmentWorkspaceControlsRuntime} from './investment/runtime/workspace-controls.js?v=investment-workspace-controls-v1.5.5';
 
@@ -155,7 +168,7 @@ import {
     isRealtimeQuotePulseProviderEligible,
     parseInvestmentOptionalNumber,
     resolveRealtimeQuoteSource,
-} from './investment/data-utils.js?v=investment-data-utils-v1.129.0';
+} from './investment/data-utils.js?v=investment-data-utils-v1.130.1';
 import {
     INVESTMENT_IMPORT_FEEDBACK_MODULE_VERSION,
     buildHsbcImportFeedbackMessage,
@@ -185,12 +198,12 @@ import {
     normalizeInvestmentStockDetailsIntradayRows,
     normalizeInvestmentIntradayMinuteKey,
     normalizeInvestmentRange,
-} from './investment/stock-details.js?v=investment-stock-details-v0.46.0';
+} from './investment/stock-details.js?v=investment-stock-details-v0.46.1';
 import {
     INVESTMENT_REALTIME_MODULE_VERSION,
     createInvestmentLiveValueAnimator,
     createInvestmentRealtimeQuotePoller,
-} from './investment/realtime.js?v=investment-realtime-v1.6.0';
+} from './investment/realtime.js?v=investment-realtime-v1.7.0';
 import {
     INVESTMENT_TRANSACTION_FILTERS_MODULE_VERSION,
     buildInvestmentBrokerFilterIndex,
@@ -210,7 +223,7 @@ import {
     INVESTMENT_LAYOUT_MODULE_VERSION,
     bindInvestmentSectionResizer,
     revealInvestmentHoldingRow,
-} from './investment/layout.js?v=investment-layout-v1.8.1';
+} from './investment/layout.js?v=investment-layout-v1.8.2';
 import {
     INVESTMENT_TRANSACTION_TABLE_MODULE_VERSION,
     INVESTMENT_HISTORY_PAGE_SIZE,
@@ -235,7 +248,7 @@ const chartAxis = window.WORTHWARD_CHART_AXIS || {};
 const preferenceStorage = window.WORTHWARD_STORAGE || {local: window.localStorage};
 
 window.WORTHWARD_INVESTMENT_MODULE_VERSIONS = Object.freeze({
-    entry: 'v2.186.1',
+    entry: 'v2.188.1',
     chartOrbit: INVESTMENT_CHART_ORBIT_MODULE_VERSION,
     dataUtils: INVESTMENT_DATA_UTILS_MODULE_VERSION,
     importFeedback: INVESTMENT_IMPORT_FEEDBACK_MODULE_VERSION,
@@ -484,25 +497,19 @@ document.addEventListener('DOMContentLoaded', () => {
     runtime.WORKSPACE_MODAL_DEFAULT_TITLE = String(runtime.workspaceModalOverlayTitle?.textContent || '').trim();
     runtime.WORKSPACE_MODAL_DEFAULT_COPY = String(runtime.workspaceModalOverlayCopy?.textContent || '').trim();
     runtime.WORKSPACE_MODAL_DEFAULT_ICON_CLASS = String(runtime.workspaceModalOverlayIcon?.className || '').trim();
-    runtime.state.investmentBootstrapTimer = 0;
     runtime.state.investmentPageDisposed = false;
     runtime.isLifecycleInterruptedFetch = (error) => (
         runtime.state.investmentPageDisposed
         || document.visibilityState === 'hidden'
         || error?.name === 'AbortError'
     );
-    runtime.markInvestmentPageDisposed = () => {
+    window.addEventListener('pagehide', (event) => {
+        runtime.stopInvestmentRealtimeQuotePolling();
+        if (event.persisted) return;
         runtime.state.investmentPageDisposed = true;
         runtime.cancelHsbcPasteValidation();
-        if (runtime.state.investmentBootstrapTimer) {
-            window.clearTimeout(runtime.state.investmentBootstrapTimer);
-            runtime.state.investmentBootstrapTimer = 0;
-        }
-        runtime.stopInvestmentRealtimeQuotePolling();
         runtime.hideInvestmentLoadingModal({ resetContent: true });
-    };
-    window.addEventListener('pagehide', runtime.markInvestmentPageDisposed, { once: true });
-    window.addEventListener('beforeunload', runtime.markInvestmentPageDisposed, { once: true });
+    });
     runtime.longbridgeEndDateInput = null;
     runtime.segmentedControl = document.getElementById('investment_view_segmented');
     runtime.investmentViewSurface = document.getElementById('investment_view_surface');
@@ -751,15 +758,18 @@ Object.assign(runtime, createInvestmentDataUtils({
         pollDelayMs: runtime.INVESTMENT_REALTIME_QUOTE_POLL_MS,
         idleDelayMs: runtime.INVESTMENT_REALTIME_QUOTE_IDLE_CHECK_MS,
         isDisposed: () => runtime.state.investmentPageDisposed,
+        isHidden: () => document.visibilityState === 'hidden',
         hasData: () => runtime.state.investmentProcessedTransactionsCache.length > 0,
         getTickers: runtime.getInvestmentRealtimeHoldingsTickers,
+        getPriorityTickers: runtime.getInvestmentRealtimeOpenTickers,
         shouldRun: runtime.shouldRunInvestmentRealtimeQuotes,
         nextSessionBoundary: () => runtime.getSafeInvestmentMarketSessionState()?.next_status_change_at,
         requestQuotes: runtime.requestInvestmentRealtimeQuotes,
         applyQuotes: runtime.applyInvestmentRealtimeQuotes,
         resetState: runtime.resetInvestmentRealtimeChartState,
-        refreshSession: () => runtime.refreshInvestmentMarketSessionState({
+        refreshSession: ({signal}) => runtime.refreshInvestmentMarketSessionState({
             force: true,
+            signal,
             dayCount: runtime.getInvestmentOverviewIntradayDayCount(runtime.state.selectedInvestmentEquityRange)
                 || runtime.INVESTMENT_OVERVIEW_INTRADAY_DAY_COUNTS['1w'],
         }),
@@ -1308,44 +1318,49 @@ Object.assign(runtime, createInvestmentDataUtils({
         });
     }
 
-    // Load and render transactions
-    runtime.state.investmentBootstrapTimer = window.setTimeout(() => {
-        runtime.state.investmentBootstrapTimer = 0;
-        if (runtime.state.investmentPageDisposed || document.visibilityState === 'hidden') return;
+    const startup = document.getElementById('investment_startup');
+    let bootstrapStarted = false;
+    const startInvestmentBootstrap = async () => {
+        if (bootstrapStarted || runtime.state.investmentPageDisposed || document.visibilityState === 'hidden') return;
+        bootstrapStarted = true;
+        document.getElementById('investment_startup_state').hidden = false;
+        document.getElementById('investment_startup_error').hidden = true;
         const determinate = new URLSearchParams(window.location.search).get('view') === 'holdings';
-        const loadingOwner = runtime.showInvestmentLoadingModal({determinate});
-        const onProgress = determinate ? async (progress) => {
-            runtime.updateInvestmentLoadingProgress({...progress, owner: loadingOwner});
-            // Let each completed step paint, including the final full circle,
-            // without estimating elapsed time or advancing unfinished work.
-            await waitForInvestmentLoadingPaint();
-        } : null;
-        runtime.fetchInvestmentData({onProgress})
-            .then(({ valuationStatus }) => {
-                runtime.hideInvestmentLoadingModal({ resetContent: true, owner: loadingOwner });
-                if (runtime.importFeedback?.hidden === false) return;
-                if (valuationStatus?.isDegraded) {
-                    runtime.setImportFeedback(valuationStatus.message, 'warning');
-                }
-            })
-            .catch(err => {
-                runtime.hideInvestmentLoadingModal({ resetContent: true, owner: loadingOwner });
-                if (runtime.isLifecycleInterruptedFetch(err)) return;
-                console.error('Failed to load transactions:', err);
-                if (runtime.importFeedback?.hidden !== false) {
-                    runtime.setImportFeedback(`Failed to load investment data: ${err.message}`, 'error');
-                }
-            });
-    }, 0);
-
-
+        let loadingOwner = null;
+        try {
+            loadingOwner = runtime.showInvestmentLoadingModal({determinate});
+            const onProgress = determinate ? async (progress) => {
+                runtime.updateInvestmentLoadingProgress({...progress, owner: loadingOwner});
+                // Paint completed work, including the final full ring, before advancing.
+                await waitForInvestmentLoadingPaint();
+            } : null;
+            const {valuationStatus} = await runtime.fetchInvestmentData({onProgress});
+            startup.hidden = true;
+            if (valuationStatus?.isDegraded && runtime.importFeedback?.hidden !== false) {
+                runtime.setImportFeedback(valuationStatus.message, 'warning');
+            }
+        } catch (error) {
+            if (runtime.state.investmentPageDisposed) return;
+            bootstrapStarted = false;
+            console.error('Failed to load transactions:', error);
+            document.getElementById('investment_startup_state').hidden = true;
+            document.getElementById('investment_startup_error_message').textContent = `Failed to load investment data: ${error.message}`;
+            document.getElementById('investment_startup_error').hidden = false;
+        } finally {
+            runtime.hideInvestmentLoadingModal({resetContent: true, owner: loadingOwner});
+        }
+    };
     const resumeInvestmentPage = () => {
         if (document.visibilityState === 'hidden' || runtime.state.investmentPageDisposed) return;
+        if (!bootstrapStarted) {
+            void startInvestmentBootstrap();
+            return;
+        }
         if (!runtime.state.investmentProcessedTransactionsCache?.length
             || runtime.state.investmentAggregateSecurityTransferState?.blocked) return;
         runtime.bindHoldingsLogoFallbacks(document.getElementById('investment_holdings_panel'));
         runtime.refreshInvestmentQuoteFreshness();
-        void runtime.investmentRealtimeQuotePoller.poll({allowInactive: true});
+        void runtime.investmentRealtimeQuotePoller.wake();
     };
     document.addEventListener('visibilitychange', resumeInvestmentPage);
     document.addEventListener('resume', resumeInvestmentPage);
@@ -1354,6 +1369,9 @@ Object.assign(runtime, createInvestmentDataUtils({
     window.addEventListener('pageshow', (event) => {
         if (event.persisted) resumeInvestmentPage();
     });
+    startup.dataset.hydrated = 'true';
+    void startInvestmentBootstrap();
+
 
     window.addEventListener('worthward:theme-mode-change', () => {
         window.requestAnimationFrame(() => {

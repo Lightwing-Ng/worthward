@@ -1,7 +1,7 @@
 """
 Tests for broker-backed market data normalization.
 
-Code version: v0.14.3
+Code version: v0.15.1
 """
 
 from __future__ import annotations
@@ -630,6 +630,27 @@ class BrokerMarketDataTests(unittest.TestCase):
         self.assertEqual(arguments[arguments.index("--period") + 1], "5m")
         self.assertEqual(arguments[arguments.index("--start") + 1], "2026-07-12")
         self.assertEqual(arguments[arguments.index("--end") + 1], "2026-07-13")
+        self.assertEqual(arguments[arguments.index("--session") + 1], "all")
+        self.assertTrue(cli_json.call_args.kwargs["enable_overnight"])
+
+    def test_cli_active_overnight_uses_recent_one_minute_bars(self) -> None:
+        settings = BrokerSettings(
+            selected_broker="longbridge",
+            longbridge_auth_mode="cli_oauth",
+        )
+        with (
+            patch.object(pd.Timestamp, "now", return_value=pd.Timestamp("2026-12-07 21:04-05:00")),
+            patch(
+                "app.infrastructure.broker_market_data.run_longbridge_cli_json",
+                return_value=longbridge_candlestick_rows(),
+            ) as cli_json,
+        ):
+            fetch_longbridge_compare_one_day_history("HSBC", settings, trading_date="2026-12-08")
+
+        arguments = cli_json.call_args.args[1]
+        self.assertEqual(arguments[:2], ["kline", "HSBC.US"])
+        self.assertEqual(arguments[arguments.index("--period") + 1], "1m")
+        self.assertEqual(arguments[arguments.index("--count") + 1], "1000")
         self.assertEqual(arguments[arguments.index("--session") + 1], "all")
         self.assertTrue(cli_json.call_args.kwargs["enable_overnight"])
 

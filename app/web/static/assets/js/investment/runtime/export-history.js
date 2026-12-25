@@ -1,9 +1,10 @@
 /**
  * Export formatting and history-table presentation.
  *
- * Code version: v1.5.3
+ * Code version: v1.5.5
  * - Fixed: Scroll the real Holdings and History tables under their frosted headers.
  * - Fixed: Preserve unavailable broker valuations in history rows and exports.
+ * - Fixed: Nested Holdings summaries export their data row without the expanded overview.
  * - Fixed: Holdings disclosure rows do not enter Markdown exports or table measurement.
  * - Added: HSBC dividend matching in Description, excluded from exports.
  * - Changed: The unresolved HSBC order reference is the sole visible `*`
@@ -66,9 +67,20 @@ function syncHoldingsChartHoverState(ticker, ledgerNo) {
         runtime.state.activeHoldingsHoverTicker = normalizedTicker;
         runtime.state.activeHoldingsHoverLedgerNo = normalizedLedgerNo;
         if (!shouldUpdate) return;
-        runtime.scheduleInvestmentDummyDonutSync();
+        const dummyDonut = runtime.investmentDummyChart;
+        if (dummyDonut instanceof HTMLElement && dummyDonut.isConnected && !dummyDonut.closest('[hidden]')) {
+            runtime.scheduleInvestmentDummyDonutSync();
+        }
         runtime.scheduleInvestmentStockDetailsDonutSync();
-        if (!runtime.state.investmentEquityChartInstance || runtime.state.investmentEquityHoverSyncFrame) return;
+        const equityChart = runtime.state.investmentEquityChartInstance;
+        const equityCanvas = equityChart?.canvas;
+        if (
+            !equityChart
+            || !(equityCanvas instanceof HTMLElement)
+            || !equityCanvas.isConnected
+            || equityCanvas.closest('[hidden]')
+            || runtime.state.investmentEquityHoverSyncFrame
+        ) return;
         runtime.state.investmentEquityHoverSyncFrame = window.requestAnimationFrame(() => {
             runtime.state.investmentEquityHoverSyncFrame = 0;
             if (!runtime.state.investmentEquityChartInstance) return;
@@ -351,7 +363,11 @@ async function exportStandardInvestmentXlsx() {
 
 function cloneRenderedTable(headerTable, bodyTable) {
         if (!headerTable || !bodyTable) return null;
-        const headerRows = Array.from(headerTable.querySelectorAll('thead tr'));
+        const headerRows = Array.from(headerTable.querySelectorAll(':scope > thead > tr'))
+            .map((row) => row.matches('.investment-holdings-summary-group')
+                ? row.querySelector('.investment-holdings-summary-row')
+                : row)
+            .filter(Boolean);
         const bodyRows = Array.from(bodyTable.querySelectorAll('tbody tr'))
             .filter((row) => !row.matches('[data-investment-holdings-overview-row], [data-investment-rewards-breakdown-row], [data-investment-holding-detail]'));
         const table = document.createElement('table');
@@ -1060,11 +1076,43 @@ function attachHoldingsTableAlignmentSync(holdingsPanel) {
         if (!(holdingsPanel instanceof HTMLElement)) return;
         const tableShell = holdingsPanel.querySelector('.investment-holdings-table-shell');
         const scrollContainer = holdingsPanel.querySelector('.investment-holdings-table-scroll');
-        runtime.state.investmentHoldingsTableAlignmentCleanup = buildTableAlignmentSync(
+        if (!tableShell || !scrollContainer) return;
+        const alignmentCleanup = buildTableAlignmentSync(
             tableShell,
             scrollContainer,
             '--investment-holdings-scrollbar-width'
         );
+        // The overview stays within the viewport even when the last column is offscreen.
+        const syncGutter = () => {
+            const width = `${Math.max(0, scrollContainer.offsetWidth - scrollContainer.clientWidth)}px`;
+            if (tableShell.style.getPropertyValue('--investment-holdings-scrollbar-width') !== width) {
+                tableShell.style.setProperty('--investment-holdings-scrollbar-width', width);
+            }
+        };
+        const gutterObserver = window.ResizeObserver ? new ResizeObserver(syncGutter) : null;
+        gutterObserver?.observe(scrollContainer);
+        syncGutter();
+        let overviewScrollFrame = 0;
+        const syncOverviewHorizontalPosition = () => {
+            overviewScrollFrame = 0;
+            const left = `${scrollContainer.scrollLeft}px`;
+            if (tableShell.style.getPropertyValue('--investment-holdings-overview-scroll-left') !== left) {
+                tableShell.style.setProperty('--investment-holdings-overview-scroll-left', left);
+            }
+        };
+        const scheduleOverviewHorizontalPosition = () => {
+            if (!overviewScrollFrame) overviewScrollFrame = window.requestAnimationFrame(syncOverviewHorizontalPosition);
+        };
+        scrollContainer.addEventListener('scroll', scheduleOverviewHorizontalPosition, {passive: true});
+        syncOverviewHorizontalPosition();
+        runtime.state.investmentHoldingsTableAlignmentCleanup = () => {
+            if (overviewScrollFrame) window.cancelAnimationFrame(overviewScrollFrame);
+            scrollContainer.removeEventListener('scroll', scheduleOverviewHorizontalPosition);
+            gutterObserver?.disconnect();
+            tableShell.style.removeProperty('--investment-holdings-scrollbar-width');
+            tableShell.style.removeProperty('--investment-holdings-overview-scroll-left');
+            if (typeof alignmentCleanup === 'function') alignmentCleanup();
+        };
     }
 
 function teardownHistoryTableAlignmentSync() {

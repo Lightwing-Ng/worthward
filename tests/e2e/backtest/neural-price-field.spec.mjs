@@ -1,4 +1,4 @@
-/* Neural Price Field UI integration. Code version: v1.7.2 */
+/* Neural Price Field UI integration. Code version: v1.7.3 */
 import {expect, test} from '@playwright/test';
 import {
     closeBacktestParameterOverlay,
@@ -163,10 +163,13 @@ test('completed probability history is model-scoped and restores its exact saved
     await expect(menu.locator('.lstm-training-history-select')).toHaveAttribute('aria-pressed', 'false');
 });
 
-test('a newly completed training run automatically restores its probability grid', {tag: '@ml'}, async ({page}) => {
+test('a newly completed training run dismisses its progress and automatically restores its probability grid', {
+    tag: ['@ml', '@task-progress'],
+}, async ({page}) => {
     test.setTimeout(120_000);
     let runs = [];
     let startRequests = 0;
+    let completedRun;
     const runId = 'price-field-dddddddddddddddddddddddd';
     await page.route('**/api/price-field-training?*', (route) => route.fulfill({
         json: {success: true, protocol_version: 3, runs},
@@ -178,12 +181,15 @@ test('a newly completed training run automatically restores its probability grid
             id: runId, strategy: request.strategy, ticker: request.ticker,
             period: request.period, interval: request.interval,
             started_at: '2026-09-09T00:00:00Z', status: 'running', active: true,
-            progress: {percent: 50}, files: [],
+            progress: {completed: 99_999_999, total: 100_000_000, percent: 100}, files: [],
         };
-        runs = [{
+        runs = [running];
+        completedRun = {
             ...running,
             status: 'completed',
             active: false,
+            completed_at: '2026-09-09T01:00:00Z',
+            progress: {completed: 100_000_000, total: 100_000_000, percent: 100},
             probability_score_pct: 56.25,
             probability_score_label: 'Complete-grid probability score',
             configuration: {
@@ -194,7 +200,7 @@ test('a newly completed training run automatically restores its probability grid
                 interval: request.interval,
                 params: request.params,
             },
-        }];
+        };
         await route.fulfill({status: 202, json: {success: true, run: running}});
     });
 
@@ -204,8 +210,37 @@ test('a newly completed training run automatically restores its probability grid
     await expect(action).toBeEnabled();
     await page.evaluate(() => { window.__beforeAutomaticTrainingApply = true; });
     await action.click();
-    await expect(page).toHaveURL(new RegExp(`price_field_training_run=${runId}`));
+    const progress = menu.getByRole('progressbar');
+    const label = menu.locator('.lstm-training-progress-label');
+    const fill = menu.locator('.lstm-training-progress-fill');
+    const expectIncompleteProgress = async () => {
+        await expect(progress).toBeVisible();
+        await expect(progress).toHaveAttribute('aria-valuenow', '99.9');
+        await expect(progress).toHaveAttribute('aria-valuetext', 'Running · 99.9%');
+        await expect(label).toHaveText('Running · 99.9%');
+        expect(await fill.evaluate((node) => node.parentElement.clientWidth
+            - node.getBoundingClientRect().width)).toBeGreaterThanOrEqual(0.9);
+    };
+    await expectIncompleteProgress();
+
+    const previousProgress = await progress.elementHandle();
+    const finalizingUpdate = page.waitForResponse(async (response) => {
+        if (!new URL(response.url()).pathname.endsWith('/api/price-field-training') || !response.ok()) return false;
+        const payload = await response.json();
+        return payload.runs?.[0]?.active && payload.runs[0].progress.completed === 100_000_000;
+    });
+    runs = [{...runs[0], progress: completedRun.progress}];
+    await finalizingUpdate;
+    await page.waitForFunction((node) => !node.isConnected, previousProgress);
+    await expectIncompleteProgress();
+
+    runs = [completedRun];
+    await expect(page).toHaveURL(new RegExp(`price_field_training_run=${runId}`), {timeout: 20_000});
     await expect.poll(() => page.evaluate(() => Boolean(window.__beforeAutomaticTrainingApply))).toBe(false);
+    await expect(progress).toHaveCount(0);
+    await expect(label).toHaveCount(0);
+    await expect(fill).toHaveCount(0);
+    await expect(action).toBeEnabled();
     await expect(menu.locator('.lstm-training-history-select')).toHaveAttribute('aria-pressed', 'true');
     await expect(page.locator('#backtest_history_surface')).toHaveAttribute('data-active-view', 'probability');
     await expect(page.locator('#backtest_history_probability')).toBeChecked();

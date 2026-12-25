@@ -1,0 +1,33 @@
+{# Code version: v1.0.1 #}
+<form method="post" action="{{ url_for('project_storage_api') }}" class="settings-stack-form settings-form-shell" data-project-storage autocomplete="off">
+    <input type="hidden" name="csrf_token" value="{{ investment_csrf_token }}">
+    <div class="field settings-general-header">
+        <label for="storage_local_root">{{ translate_ui('Local data folder') }}</label>
+        <input id="storage_local_root" name="local_root" class="settings-form-control" type="text" required disabled
+               aria-describedby="storage_local_help storage_local_state" spellcheck="false" autocapitalize="none">
+        <p class="settings-general-copy" id="storage_local_help">{{ translate_ui('Copy and verify your data before changing this path. Restart Worthward manually to use the new folder. Saving paths does not move files.') }}</p>
+        <p class="settings-general-copy" id="storage_local_state" data-storage-local-state hidden></p>
+    </div>
+    <div class="field settings-general-header">
+        <label for="storage_backup_root">{{ translate_ui('OneDrive backup folder') }}</label>
+        <input id="storage_backup_root" name="backup_root" class="settings-form-control" type="text" required disabled
+               aria-describedby="storage_backup_help" spellcheck="false" autocapitalize="none">
+        <p class="settings-general-copy" id="storage_backup_help">{{ translate_ui('Choose an existing writable folder in OneDrive for encrypted backups.') }}</p>
+    </div>
+    <div class="settings-form-actions">
+        <button type="submit" class="settings-inline-button settings-inline-button-primary" disabled>{{ translate_ui('Save paths') }}</button>
+        <button type="button" class="settings-inline-button settings-inline-button-secondary-token" data-storage-refresh disabled>{{ translate_ui('Refresh') }}</button>
+    </div>
+    <p class="settings-language-feedback" role="status" aria-live="polite" data-storage-feedback>{{ translate_ui('Loading') }}</p>
+    <section class="settings-action-package settings-callout-card-primary" aria-labelledby="storage_summary_title">
+        <span class="settings-nav-icon-shell settings-action-package-icon-shell" aria-hidden="true"><span class="icon icon-settings-encrypted"></span></span>
+        <div class="settings-action-package-copy">
+            <h2 id="storage_summary_title" class="settings-service-name">{{ translate_ui('Encrypted backups') }} <span data-storage-count>—</span></h2>
+            <div class="settings-service-note">
+                <div data-storage-summary hidden>{{ translate_ui('Latest snapshot') }} <span data-storage-date></span><br><span data-storage-latest></span></div>
+                <span data-storage-empty></span>
+            </div>
+            <p class="settings-service-meta">{{ translate_ui('Only encrypted snapshots visible on this device are listed. Upload status is unverified.') }}</p>
+        </div>
+    </section>
+</form>

@@ -1,4 +1,4 @@
-"""Strategy-neutral local probability-model training jobs. Code version: v1.3.1."""
+"""Strategy-neutral local probability-model training jobs. Code version: v1.3.2."""
 
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ from app.infrastructure.compute_jobs import (
     matching_run_directories,
     project_compute_workspace_root,
     read_json_object,
+    summarize_training_progress,
     write_json_atomic,
 )
 from app.infrastructure.storage import has_valid_ticker_format, normalize_ticker
@@ -290,6 +291,11 @@ class PriceFieldTrainingManager:
         if not isinstance(diagnostics, dict):
             diagnostics = {}
         score, completion_error = None, None
+        if completed and summarize_training_progress(status.get("progress"), finished=True)["percent"] != 100.0:
+            completed = False
+            effective = "failed"
+            completion_error = "The completed training result conflicts with its measured progress."
+            diagnostics = {}
         if completed:
             try:
                 score = completed_probability_score(diagnostics)
@@ -304,9 +310,7 @@ class PriceFieldTrainingManager:
             effective = "failed"
             score = None
             completion_error = "The completed record has no valid matching configuration."
-        progress = status.get("progress", {"percent": None})
-        if completed:
-            progress = {"percent": 100.0}
+        progress = summarize_training_progress(status.get("progress"), finished=completed)
         files = []
         for name in ("request.sqlite3", "snapshot.sqlite3", "result.sqlite3", "status.sqlite3", "run.log"):
             try:

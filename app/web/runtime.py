@@ -1,7 +1,8 @@
 """Shared web-runtime facade and explicit route-handler schema.
 
-Code version: v1.11.0
+Code version: v1.12.0
 - Changed: Require price and FX file fingerprints for cached Investment data.
+- Fixed: Rebuild cached investment projections with canonical Schwab interest charges.
 - Added: Private Portfolio lot assignments for the Investment workspace.
 - Added: Saved broker realized P&L display preference for Investment.
 - Added: Independent HSBC credit-card handlers in the explicit runtime schema.
@@ -413,7 +414,7 @@ def report_fetch_abort_debug_event(
 
 
 PORTFOLIO_BENCHMARK_TICKERS = ("SPY", "QQQ")
-INVESTMENT_TRANSACTIONS_CACHE_SCHEMA_VERSION = "investment-transactions-v21"
+INVESTMENT_TRANSACTIONS_CACHE_SCHEMA_VERSION = "investment-transactions-v22"
 INVESTMENT_TRANSACTIONS_CACHE_PATH = (
     SETTINGS_STORE_DIR / "investment_cache" / "transactions_payload.sqlite3"
 )
@@ -605,6 +606,7 @@ class WebRuntime:
     live_trading_unlock: Any
     settings_root: Any
     settings_page: Any
+    project_storage_api: Any
     export_transactions_api: Any
     general_settings_action: Any
     language_settings_api: Any
@@ -796,6 +798,7 @@ from app.web.runtime_domains.comparison import build_comparison_context
 from app.web.runtime_domains.backtest_settings import build_backtest_settings_context
 from app.web.runtime_domains.workspace.context import build_workspace_context
 from app.web.runtime_domains.pages_settings import build_pages_settings_context
+from app.web.runtime_domains.storage import project_storage_api
 from app.web.runtime_domains.compare_training import build_compare_training_context
 from app.web.runtime_domains.investment.imports import build_investment_import_context
 from app.web.runtime_domains.investment.credit_cards import build_credit_card_context
@@ -916,6 +919,7 @@ def build_web_runtime() -> WebRuntime:
         live_trading_unlock=live_trading_unlock,
         settings_root=settings_root,
         settings_page=settings_page,
+        project_storage_api=project_storage_api,
         export_transactions_api=export_transactions_api,
         general_settings_action=general_settings_action,
         language_settings_api=language_settings_api,

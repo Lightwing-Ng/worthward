@@ -1,7 +1,7 @@
 """
 Dataclasses shared across routes and services.
 
-Code version: v0.10.0
+Code version: v0.11.0
 """
 
 from dataclasses import dataclass, field
@@ -24,6 +24,8 @@ class SeriesPayload:
     market_cap_currency: Optional[str] = None
     market_cap_source: Optional[str] = None
     market_cap_cross_check: Optional[dict[str, Any]] = None
+    quote_currency: Optional[str] = None
+    ordinary_shares_per_unit: Optional[int] = None
 
 
 @dataclass

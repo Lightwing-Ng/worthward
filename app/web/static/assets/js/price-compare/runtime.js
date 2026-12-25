@@ -1,4 +1,4 @@
-/* Code version: v1.9.0 */
+/* Code version: v1.10.0 */
 ((globalScope) => {
 	const timezoneLabelFormatters = new Map();
 	const shortMonthFormatter = new Intl.DateTimeFormat("en-US", {month: "short", timeZone: "UTC"});
@@ -16,6 +16,23 @@
 		.replaceAll(">", "&gt;")
 		.replaceAll('"', "&quot;")
 		.replaceAll("'", "&#39;");
+
+	const bindPriceWorkspaceWake = (isActive, refresh) => {
+		let scheduled = false;
+		const resume = () => {
+			if (scheduled || document.hidden || !isActive()) return;
+			scheduled = true;
+			globalScope.requestAnimationFrame(() => {
+				scheduled = false;
+				if (!document.hidden && isActive()) void refresh(true);
+			});
+		};
+		document.addEventListener("visibilitychange", resume);
+		document.addEventListener("resume", resume);
+		globalScope.addEventListener("focus", resume);
+		globalScope.addEventListener("online", resume);
+		globalScope.addEventListener("pageshow", event => { if (event.persisted) resume(); });
+	};
 
 	const createPriceMarketSession = ({getEndpoint, getMarkers}) => {
 		let usSession = null;
@@ -126,7 +143,8 @@
 			}, delay);
 		};
 
-		const refresh = async () => {
+		const refresh = async (foreground = false) => {
+			if (foreground) reset();
 			const markers = getMarkers();
 			markers.forEach(syncMarker);
 			if (usSession?.session === "off" && boundaryTimer) return usSession;
@@ -166,14 +184,16 @@
 			16 * 60,
 		]);
 		const imageCache = new Map();
-		const currencyForTicker = (ticker) => {
+		const currencyForTicker = (ticker, quoteCurrency) => {
+			const reportedUnit = String(quoteCurrency || "").trim().toUpperCase();
+			if (/^[A-Z]{3}$/.test(reportedUnit)) return reportedUnit;
 			const normalized = String(ticker || "").trim().toUpperCase();
+			if (marketForTicker(ticker) === "UK") return "";
 			const mappings = [
 				[[".HK"], "HKD"],
 				[[".SH", ".SS", ".SZ"], "CNY"],
 				[[".T", ".JP"], "JPY"],
 				[[".SG", ".SI"], "SGD"],
-				[[".L"], "GBP"],
 				[[".KS", ".KQ"], "KRW"],
 				[[".TW", ".TWO"], "TWD"],
 				[[".AX"], "AUD"],
@@ -346,6 +366,7 @@
 			const formattedDate = typeof bootstrap.dateDisplay?.formatFullDateParts === "function"
 				? bootstrap.dateDisplay.formatFullDateParts(dateParts)
 				: `${dateParts.day} ${shortMonthFormatter.format(new Date(Date.UTC(2000, dateParts.monthIndex, 1)))} ${dateParts.year}`;
+			if (!timezone) return formattedDate;
 			const referenceDate = new Date(Date.UTC(dateParts.year, dateParts.monthIndex, dateParts.day, 12));
 			const convertedParts = bootstrap.dateDisplay?.convertNewYorkWallTimeParts?.(`${tradingDate} 12:00`, timezone);
 			const label = timezoneLabel(timezone, convertedParts?.offsetMinutes, referenceDate);
@@ -353,15 +374,12 @@
 		};
 	
 		const updatePriceCompareHeadingDate = (tradingDateOverride = "") => {
-			const params = new URLSearchParams(window.location.search);
-			const workspaceState = window.WORTHWARD_WORKSPACE_URL_STATE?.parseWorkspaceUrlState?.(window.location.href);
-			const period = workspaceState?.period || (params.get("period") || "").toLowerCase();
+			const {period, rangeMode, tradingDate: selectedDate} = readPriceComparisonSelection();
 			if (period !== "1d") return;
-			const rangeMode = workspaceState?.rangeMode || (params.get("range") || "period").toLowerCase();
 			const tradingDate = rangeMode === "exact"
-				? (workspaceState?.date || params.get("trading_date") || params.get("exact_trading_date") || tradingDateOverride || state.chart?.tradingDate)
+				? (selectedDate || tradingDateOverride || state.chart?.tradingDate)
 				: (tradingDateOverride || state.chart?.tradingDate);
-			const headingDate = formatPriceCompareHeadingDate(tradingDate);
+			const headingDate = formatPriceCompareHeadingDate(tradingDate, "");
 			const displayRange = document.querySelector(".price-compare-range");
 			if (displayRange instanceof HTMLElement && headingDate) displayRange.textContent = headingDate;
 		};
@@ -459,11 +477,11 @@
 			const numeric = finiteNumber(value);
 			if (numeric === null) return "";
 			if (typeof bootstrap.currencyDisplay?.format === "function") {
-				return bootstrap.currencyDisplay.format(numeric, currency, showCurrency);
+				return bootstrap.currencyDisplay.format(numeric, currency, showCurrency && Boolean(currency));
 			}
 			const fractionDigits = ["JPY", "KRW"].includes(currency) ? 0 : 2;
 			const formatted = numeric.toLocaleString("en-US", {minimumFractionDigits: fractionDigits, maximumFractionDigits: fractionDigits});
-			return showCurrency ? `${currency} ${formatted}` : formatted;
+			return showCurrency && currency ? `${currency} ${formatted}` : formatted;
 		};
 	
 		const formatPriceAxis = (value, currency, showCurrency) => {
@@ -477,7 +495,7 @@
 				minimumFractionDigits: fractionDigits,
 				maximumFractionDigits: fractionDigits,
 			});
-			return showCurrency ? `${currency} ${formatted}` : formatted;
+			return showCurrency && currency ? `${currency} ${formatted}` : formatted;
 		};
 	
 		const getDynamicPriceYAxisWidth = (scale) => {
@@ -653,7 +671,7 @@
 				ease: (progress) => motion.easing.spring(progress, springPreset),
 				update(easedProgress, rawProgress) {
 					if (generation !== chipRevealMotion.generation) return;
-					chipRevealMotion.profileProgress = Math.max(0, Number(easedProgress) || 0);
+					chipRevealMotion.profileProgress = Math.max(0, Math.min(1, Number(easedProgress) || 0));
 					chipRevealMotion.logoProgress = constrainJellyTravel(easedProgress);
 					chipRevealMotion.rawProgress = Math.max(0, Math.min(1, Number(rawProgress) || 0));
 					redrawPriceCharts();
@@ -855,6 +873,69 @@
 		return start !== null && bar >= start ? current - bar - seconds / 60 : null;
 	};
 
+	const windowClock = (value) => (
+		/^\d{2}:\d{2}$/.test(value) ? value : parseRawMinute(value) !== null ? value.slice(11, 16) : ""
+	);
+
+	const createPriceUsSessionOverlay = (rawDates, windows, theme) => {
+		const kinds = new Set(["maintenance", "pre_open", "exchange_overnight"]);
+		const validWindows = (Array.isArray(windows) ? windows : []).filter((window) => (
+			kinds.has(window?.kind) && parseRawMinute(window.start) !== null
+			&& parseRawMinute(window.end) > parseRawMinute(window.start)
+		));
+		const legend = document.querySelector("[data-price-us-schedule]");
+		if (legend) {
+			for (const item of legend.querySelectorAll("[data-price-us-window]")) {
+				const window = validWindows.find((candidate) => candidate.kind === item.dataset.priceUsWindow);
+				item.hidden = !window;
+				if (!window) continue;
+				item.querySelector("[data-price-us-window-time]").textContent = windowClock(window.start) + "–" + windowClock(window.end);
+				const cutoffs = Object.entries(window.venue_closes || {}).flatMap(([venue, value]) => {
+					const close = windowClock(value);
+					const name = venue === "NASDAQ" ? "Nasdaq" : venue.replaceAll("_", " ");
+					return close && close !== windowClock(window.end) ? [name + " " + close] : [];
+				});
+				const cutoffLabel = item.querySelector("[data-price-us-window-cutoffs]");
+				cutoffLabel.textContent = cutoffs.join(" · ");
+				cutoffLabel.hidden = !cutoffs.length;
+			}
+			legend.hidden = !validWindows.length;
+		}
+
+		const axis = validWindows.length ? rawDates.map(parseRawMinute) : [];
+		const monotonicAxis = axis.length > 1 && axis.every((minute, index) => (
+			minute !== null && (!index || minute > axis[index - 1])
+		));
+		const getIndex = (minute) => {
+			const next = axis.findIndex((value) => value >= minute);
+			if (next <= 0) return next === 0 ? 0 : axis.length - 1;
+			return next - 1 + (minute - axis[next - 1]) / (axis[next] - axis[next - 1]);
+		};
+		const spans = monotonicAxis ? validWindows.map((window) => ({
+			kind: window.kind,
+			start: getIndex(parseRawMinute(window.start)),
+			end: getIndex(parseRawMinute(window.end)),
+		})).filter(({start, end}) => start < end) : [];
+		return {
+			id: "priceUsSessionWindows",
+			boundaryIndexes: spans.flatMap(({start, end}) => [start, end]).filter(Number.isInteger),
+			beforeDatasetsDraw(chart) {
+				const {chartArea, ctx, scales} = chart;
+				if (!spans.length || !chartArea || !scales.x) return;
+				ctx.save();
+				chart.$priceUsSessionBands = spans.map(({kind, start, end}) => {
+					const left = Math.max(chartArea.left, scales.x.getPixelForValue(start));
+					const right = Math.min(chartArea.right, scales.x.getPixelForValue(end));
+					ctx.fillStyle = kind === "exchange_overnight" ? theme.accent : theme.muted;
+					ctx.globalAlpha = kind === "maintenance" ? 0.16 : 0.10;
+					ctx.fillRect(left, chartArea.top, right - left, chartArea.bottom - chartArea.top);
+					return {kind, left, right};
+				});
+				ctx.restore();
+			},
+		};
+	};
+
 	const reconcileLivePriceSeries = (previous, incoming, {sameDate, sources}) => {
 		const byTicker = new Map(incoming.map((item) => [item?.ticker, item]));
 		if (byTicker.size !== previous.length || previous.some((item) => !byTicker.has(item.ticker))) return null;
@@ -937,7 +1018,12 @@
 			latestQuotes.clear();
 		};
 
-		const refresh = async (session) => {
+		const refresh = async (session, foreground = false) => {
+			if (foreground) {
+				quoteRequestController?.abort();
+				quoteRequestController = null;
+				closedDate = "";
+			}
 			const endpoint = state.endpoints?.investmentRealtimeQuotes;
 			if (!endpoint || quoteRequestController || !session?.session_date || document.hidden || !isPriceComparison()) return;
 			const {period, includeOvernight} = readPriceComparisonSelection();
@@ -954,6 +1040,7 @@
 			closedDate = closed ? tradingDate : "";
 			const params = new URLSearchParams();
 			tickers.forEach((ticker) => params.append("ticker", ticker));
+			if (foreground) params.set("refresh", "1");
 			const request = new AbortController();
 			quoteRequestController = request;
 			// Let a cold broker connection run through the next polling tick.
@@ -1027,17 +1114,19 @@
 	const syncPriceListingUnit = (canvas, item, observation, rawDate) => {
 		const label = canvas.parentElement?.querySelector("[data-price-listing-unit]");
 		if (!label) return false;
-		label.hidden = !observation || !quoteSourceLabel(observation);
+		const currency = String(item.quote_currency || "").trim();
+		const shares = Number(item.ordinary_shares_per_unit);
+		label.hidden = !currency;
 		if (label.hidden) return false;
-		label.textContent = item.ticker;
-		label.title = "";
+		const unit = shares > 1 ? label.dataset.perAdsLabel.replace("{currency}", currency) : currency;
+		label.textContent = item.ticker + " · " + unit;
+		label.title = shares > 1 ? label.dataset.adsEquivalenceLabel.replace("{shares}", String(shares)) : "";
 		const source = quoteSourceLabel(observation);
 		if (source && rawDate) {
 			const clock = rawDate.slice(11, 16) + (observation.observed_at ? ":" + observation.observed_at.slice(17, 19) : "");
 			const precision = observation.interval_minutes === 5 ? " · 5 min" : "";
 			const quote = observation.quote_only ? " · " + label.dataset.quoteLabel : "";
-			label.title = source + " · " + clock + " ET" + precision + quote;
-			label.textContent += " · " + source + " · " + clock + " ET" + precision;
+			label.title = [label.title, source + " · " + clock + " ET" + precision + quote].filter(Boolean).join(" · ");
 		}
 		if (label.title) label.setAttribute("aria-label", label.textContent + ". " + label.title);
 		else label.removeAttribute("aria-label");
@@ -1045,12 +1134,14 @@
 	};
 
 	globalScope.WORTHWARD_PRICE_COMPARE_RUNTIME = Object.freeze({
-		VERSION: "v1.9.0",
+		VERSION: "v1.10.0",
 		animatePriceSubplotOrder,
 		bindPriceMarketMarker,
+		bindPriceWorkspaceWake,
 		createPriceSubplotHandleJelly,
 		createChipRevealController,
 		createPriceMarketSession,
+		createPriceUsSessionOverlay,
 		createSessionAxis,
 		escapeTooltipHtml,
 		createPriceQuotePoller,

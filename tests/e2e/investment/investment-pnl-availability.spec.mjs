@@ -1,4 +1,4 @@
-/* Code version: v1.0.5
+/* Code version: v1.0.6
  * Intercepted account evidence keeps P&L component availability independent.
  */
 import {expect, test} from '@playwright/test';
@@ -10,8 +10,8 @@ const trade = (account, type, date, quantity, price = 10) => ({
     datetime: `${date} 12:00:00`, quantity, price,
     amount: (type === 'buy' ? -1 : 1) * quantity * price,
 });
-const holding = (page) => page.locator(
-    '#investment_holdings_panel:not([hidden]) .investment-holdings-table-scroll tr[data-investment-holdings-ticker="TEST"]',
+const holding = (page, ticker = 'TEST') => page.locator(
+    `#investment_holdings_panel:not([hidden]) .investment-holdings-table-scroll tr[data-investment-holdings-ticker="${ticker}"]`,
 );
 const total = (page, metric) => page.locator(
     `#investment_holdings_panel:not([hidden]) [data-investment-live-field="summary_${metric}_pnl"]`,
@@ -77,7 +77,7 @@ test('partial historical realized P&L preserves known current unrealized values 
     expect(errors).toEqual([]);
 });
 
-test('Holdings and broker metrics reconcile reported Forex P&L and debit interest through a quote refresh', async ({page}) => {
+test('Holdings and broker metrics reconcile reported Forex P&L and margin interest through a quote refresh', async ({page}) => {
     await preparePage(page);
     let price = 12;
     await mockInvestmentReadApis(page, {
@@ -96,7 +96,7 @@ test('Holdings and broker metrics reconcile reported Forex P&L and debit interes
             },
             {
                 broker: 'schwab', account: 'INTEREST-ACCOUNT', date: '2026-07-22',
-                type: 'debit_interest', currency: 'USD', amount: -0.50,
+                type: 'margin_interest', currency: 'USD', amount: -0.50,
             },
         ],
         brokerSummaries: {ibkr: {
@@ -316,4 +316,87 @@ test('Stock details uses a saved same-day cross-broker lot assignment and labels
         .filter({has: page.getByText('Sell', {exact: true})}).locator('td').last();
     await expect(pnl.getByTitle('Portfolio realized P&L · User-assigned lots')).toHaveText('+9.75');
     await expect(pnl).toHaveText('+9.75');
+});
+
+test('Holdings daily realized P&L follows the assigned cross-day Portfolio sale across quote refreshes', async ({page}) => {
+    await preparePage(page);
+    const previousDate = '2026-07-21';
+    const sessionDate = '2026-07-22';
+    const purchase = {
+        ...trade('BUYING', 'buy', previousDate, 5, 40),
+        broker: 'hsbc', source: {statement_order_id: 'TEST-CROSS-DAY', source_has_intraday_timestamp: false},
+    };
+    const sale = {
+        ...trade('SELLING', 'sell', sessionDate, 5, 42), broker: 'schwab', amount: 209.75,
+        normalized: {net_amount: '209.75', commission: '0.25'},
+        source: {datetime_precision: 'day'},
+        manual_internal_transfer_key: `v2:${JSON.stringify(['schwab', 'SELLING', sessionDate, 'sell', 'USD', '209.75'])}`,
+    };
+    const tickerScope = {ticker: 'TEST', currency: 'USD'};
+    const purchaseKey = getInvestmentPortfolioLotAssignmentKey(purchase, {
+        ...tickerScope, broker: 'hsbc', accountToken: 'buying',
+    }, 5);
+    const saleKey = getInvestmentPortfolioLotAssignmentKey(sale, {...tickerScope, broker: 'schwab'}, 5);
+    await page.route('**/trade/investment?*', async (route) => {
+        const response = await route.fetch();
+        const body = await response.text();
+        const node = /(<script id="investment_portfolio_lot_assignments" type="application\/json">)\{\}(<\/script>)/;
+        expect(body).toMatch(node);
+        const assignments = JSON.stringify({[saleKey]: [purchaseKey]});
+        await route.fulfill({response, body: body.replace(node, (_match, start, end) => `${start}${assignments}${end}`)});
+    });
+
+    let price = 42;
+    await mockInvestmentReadApis(page, {
+        brokers: ['hsbc', 'schwab'],
+        transactions: [
+            {...trade('SELLING', 'buy', '2026-07-01', 10, 50), broker: 'schwab'},
+            {...trade('BUYING', 'buy', '2026-07-20', 5, 35), broker: 'hsbc'},
+            purchase,
+            sale,
+            {broker: 'hsbc', account: 'BUYING', ticker: 'TEST', currency: 'USD',
+                type: 'dividend', date: sessionDate, amount: 2.5},
+            {...trade('SELLING', 'buy', previousDate, 10, 20), broker: 'schwab', ticker: 'OTHER'},
+            {...trade('SELLING', 'sell', sessionDate, 3, 23), broker: 'schwab', ticker: 'OTHER'},
+            {...trade('SELLING', 'buy', previousDate, 4, 10), broker: 'schwab', ticker: 'CLOSED'},
+            {...trade('SELLING', 'sell', sessionDate, 4, 8), broker: 'schwab', ticker: 'CLOSED'},
+        ],
+        priceHistoryByTicker: {
+            TEST: [{date: previousDate, close: 41}],
+            OTHER: [{date: previousDate, close: 23}],
+            CLOSED: [{date: previousDate, close: 10}],
+        },
+        realtimeQuotes: () => [{
+            ticker: 'TEST', price, timestamp: `${sessionDate} 10:00`,
+            session: 'intraday', session_date: sessionDate, market: 'US', source: 'yfinance',
+        }],
+        marketSession: {session: 'intraday', is_trading_day: true, is_realtime_allowed: true, session_date: sessionDate},
+    });
+
+    const tickerBadge = holding(page).locator('[data-investment-live-field="daily_realized_pnl"]');
+    const fallbackBadge = holding(page, 'OTHER').locator('[data-investment-live-field="daily_realized_pnl"]');
+    async function expectDailyAndCumulativePnl() {
+        await expect(tickerBadge).toHaveAttribute('data-investment-live-display', '+12.25');
+        await expect(fallbackBadge).toHaveAttribute('data-investment-live-display', '+9.00');
+        const closedBadge = holding(page, 'CLOSED').locator('[data-investment-live-field="daily_realized_pnl"]');
+        await expect(closedBadge).toBeVisible();
+        await expect(closedBadge).toHaveAttribute('data-investment-live-display', '-8.00');
+        await expect(holding(page, 'CLOSED').locator('[data-investment-live-field="daily_unrealized_pnl"]')).toHaveCount(0);
+        await expect(total(page, 'daily_realized')).toHaveAttribute('data-investment-live-display', '+13.25');
+        await expect(holding(page).locator('td').nth(6).locator('.trade-metric-value').first()).toHaveText('-37.75');
+        await expect(total(page, 'realized')).toHaveAttribute('data-investment-live-display', '-36.75');
+    }
+
+    await page.goto('/trade/investment?view=holdings');
+    await expectDailyAndCumulativePnl();
+    price = 43;
+    await expect.poll(() => page.evaluate(() => typeof window.__testPnlQuotePoll)).toBe('function');
+    await page.evaluate(() => window.__testPnlQuotePoll());
+    await expect(holding(page).locator('[data-investment-live-field="last"]')).toHaveAttribute('data-investment-live-display', '43.00');
+    await expectDailyAndCumulativePnl();
+
+    await holding(page).locator('[data-investment-stock-link]').click();
+    const portfolioPnl = page.locator('#investment_stock_details tr[data-investment-stock-detail-ledger]')
+        .filter({has: page.getByText('Sell', {exact: true})}).locator('td').last();
+    await expect(portfolioPnl.getByTitle('Portfolio realized P&L · User-assigned lots')).toHaveText('+9.75');
 });

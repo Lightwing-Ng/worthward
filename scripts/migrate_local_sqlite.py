@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Verify and explicitly migrate every local structured runtime store to SQLite.
 
-Code version: v1.0.0
+Code version: v1.1.0
 """
 
 from __future__ import annotations
@@ -30,6 +30,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from app.core.file_lock import local_file_lock  # noqa: E402
 from app.core import object_sqlite  # noqa: E402
+from app.core.store_paths import protected_store_paths, resolve_store_paths  # noqa: E402
 from app.infrastructure import frame_sqlite  # noqa: E402
 
 
@@ -211,8 +212,9 @@ def benchmark(entries: list[dict], root: Path, runs: int) -> list[dict]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--market-root", type=Path, default=PROJECT_ROOT / "market_store")
-    parser.add_argument("--settings-root", type=Path, default=PROJECT_ROOT / "settings_store")
+    stores = resolve_store_paths(PROJECT_ROOT)
+    parser.add_argument("--market-root", type=Path, default=stores.market)
+    parser.add_argument("--settings-root", type=Path, default=stores.settings)
     parser.add_argument("--compute-root", type=Path)
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--benchmark-runs", type=int, default=7)
@@ -223,7 +225,7 @@ def main() -> int:
     report_path = args.report.expanduser().resolve()
     if not 1 <= args.benchmark_runs <= 100:
         parser.error("Use between 1 and 100 benchmark runs.")
-    for protected in (market, settings, compute):
+    for protected in (market, settings, compute, *protected_store_paths(PROJECT_ROOT)):
         if protected is not None and (str(report_path).casefold() == str(protected).casefold() or str(report_path).casefold().startswith(str(protected).casefold() + os.sep)):
             parser.error("Reports must be outside the protected source stores.")
     if report_path.exists():

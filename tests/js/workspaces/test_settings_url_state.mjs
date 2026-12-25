@@ -1,4 +1,4 @@
-/* Tests for the canonical Settings URL state contract. Code version: v0.2.1 */
+/* Tests for the canonical Settings URL state contract. Code version: v0.3.0 */
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -10,7 +10,7 @@ import {
 } from '../../../app/web/static/assets/js/settings/url-state.js';
 
 test('exposes the Settings URL contract and stable parameter names', () => {
-    assert.equal(SETTINGS_URL_STATE_MODULE_VERSION, 'v0.2.0');
+    assert.equal(SETTINGS_URL_STATE_MODULE_VERSION, 'v0.3.0');
     assert.deepEqual(getSettingsUrlParameterNames(), [
         'section',
         'settings_section',
@@ -22,6 +22,11 @@ test('exposes the Settings URL contract and stable parameter names', () => {
         'local_page',
         'language_page',
     ]);
+});
+
+test('preserves Storage in navigation without copying private fields to the URL', () => {
+    assert.equal(buildSettingsUrl('/settings/storage?local_root=private&page=2'), '/settings/storage');
+    assert.equal(parseSettingsUrlState('/settings/storage').section, 'storage');
 });
 
 test('parses canonical and legacy Settings locations into one state', () => {

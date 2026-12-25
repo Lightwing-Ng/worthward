@@ -1,6 +1,7 @@
 """Shared constants and dependency bindings for investment import domains.
 
-Code version: v0.4.0
+Code version: v0.4.1
+- Fixed: Schwab margin interest imports and legacy rows use debit-interest semantics.
 - Added: Exact HSBC NET cash references shared by merge and FX reconciliation.
 """
 
@@ -768,6 +769,7 @@ SCHWAB_ACTION_TO_TYPE = {
     "interest": "credit_interest",
     "credit interest": "credit_interest",
     "debit interest": "debit_interest",
+    "margin interest": "debit_interest",
     "deposit": "deposit",
     "withdrawal": "withdrawal",
     "wire received": "deposit",
@@ -781,6 +783,7 @@ SCHWAB_ACTION_TO_TYPE = {
 }
 
 SCHWAB_LEGACY_TRANSACTION_TYPE_ALIASES = {
+    "margin_interest": "debit_interest",
     "nra_tax_adj": "foreign_tax_withholding",
     "nra_tax_adjustment": "foreign_tax_withholding",
 }

@@ -1,4 +1,4 @@
-"""Tests for standard table and shared-filter presentation contracts. Code version: v1.22.5."""
+"""Tests for standard table and shared-filter presentation contracts. Code version: v1.22.6."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-/* Code version: v1.1.4 */
+/* Code version: v1.1.5 */
 import {
     expect,
     test,
@@ -225,13 +225,15 @@ test('uses Longbridge extended-hours quotes for inline Holdings charts without r
 
     const marker = page.locator('[data-investment-stock-details-live-marker]');
     const readEndpoint = () => marker.evaluate((element) => {
-        const chart = window.Chart?.getChart(element.parentElement.querySelector('canvas'));
+        const canvas = element.parentElement?.querySelector('canvas');
+        const chart = canvas && window.Chart?.getChart(canvas);
+        const priceDataset = chart?.data.datasets[0];
         const meta = chart?.getDatasetMeta(0);
         const point = meta?.data.at(-1);
         const terminalSegment = meta?.dataset?.segments?.at(-1);
         return {
             labels: chart?.data.rawLabels || [],
-            prices: chart?.data.datasets[0].data || [],
+            prices: priceDataset?.data || [],
             markerHidden: element.hidden,
             markerAligned: Math.abs(Number.parseFloat(element.style.left) - point?.x) <= 0.5
                 && Math.abs(Number.parseFloat(element.style.top) - point?.y) <= 0.5,

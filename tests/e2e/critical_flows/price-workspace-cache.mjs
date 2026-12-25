@@ -1,4 +1,4 @@
-/* Code version: v1.1.3 */
+/* Code version: v1.1.4 */
 import {
     expect,
     test,
@@ -563,11 +563,11 @@ test('presents an active cross-market one-day refresh on the live trading date',
 
     const headingDates = await page.evaluate(() => ({
         base: window.WORTHWARD_BOOTSTRAP.dateDisplay.formatFullDateParts({year: 2026, monthIndex: 6, day: 14}),
-        local: window.WORTHWARD_BOOTSTRAP.formatPriceCompareHeadingDate('2026-07-14'),
         hongKong: window.WORTHWARD_BOOTSTRAP.formatPriceCompareHeadingDate('2026-07-14', 'Asia/Hong_Kong'),
         seoul: window.WORTHWARD_BOOTSTRAP.formatPriceCompareHeadingDate('2026-07-14', 'Asia/Seoul'),
     }));
-    await expect(page.locator('.price-compare-range')).toHaveText(headingDates.local);
+    await expect(page.locator('.price-compare-range')).toHaveText(headingDates.base);
+    await expect(page.locator('[data-price-compare-axis-timezone]')).toHaveText('New York time');
     expect(headingDates.hongKong).toBe(`${headingDates.base} HKT`);
     expect(headingDates.seoul).toBe(`${headingDates.base} KST`);
     await expect.poll(() => page.evaluate(() => window.WORTHWARD_APP.chart.tradingDate)).toBe('2026-07-14');
@@ -578,9 +578,12 @@ test('presents an active cross-market one-day refresh on the live trading date',
 
     const exactHeading = await page.evaluate(() => {
         window.history.replaceState({}, '', '/workspaces/prices?ticker=000660.KS&ticker=7709.HK&range=exact&period=1d&trading_date=2026-07-14');
+        const effective = document.querySelector('[data-price-compare-range-mode]');
+        effective.dataset.priceCompareRangeMode = 'exact';
+        effective.dataset.priceCompareTradingDate = '2026-07-14';
         window.WORTHWARD_APP.chart.tradingDate = '2026-07-13';
         window.WORTHWARD_BOOTSTRAP.initPriceCompareWorkspace();
-        return window.WORTHWARD_BOOTSTRAP.formatPriceCompareHeadingDate('2026-07-14');
+        return window.WORTHWARD_BOOTSTRAP.formatPriceCompareHeadingDate('2026-07-14', '');
     });
     await expect(page.locator('.price-compare-range')).toHaveText(exactHeading);
 });

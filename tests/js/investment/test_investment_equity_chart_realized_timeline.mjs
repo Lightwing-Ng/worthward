@@ -1,4 +1,4 @@
-/* Investment equity-chart realized P&L timeline regressions. Code version: v1.2.0 */
+/* Investment equity-chart realized P&L timeline regressions. Code version: v1.4.0 */
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -120,7 +120,7 @@ test('intraday P&L recognizes timed transactions and carries date-only transacti
             ticker: 'AAA',
             realizedPnl: 27,
             realizedPnlAccounts: [{
-                realizedPnl: 27, realizedPnlLocal: 27, realizedPnlBaseRate: 1,
+                realizedPnl: 27, realizedPnlLocal: 27,
                 realizedPnlByDateLocal: {'2026-09-03': 15, [date]: 12},
                 realizedPnlTransactionsByDate: {
                     [date]: [
@@ -166,7 +166,7 @@ test('offsetting executions retain independent minutes even when daily P&L is ze
         },
     ]);
     const at = (minute) => chart.getInvestmentChartTimelineRealizedPnl(date, {
-        minuteKey: `${date} ${minute}`,
+        intraday: true, minuteKey: `${date} ${minute}`,
     });
     assert.equal(at('11:05'), 0);
     assert.equal(at('11:06'), 10);
@@ -184,7 +184,7 @@ test('broker calibration and an unreconciled account stay at the daily boundary'
                 realizedPnl: 105 + secondAccountAmount,
                 realizedPnlAccounts: [
                     {
-                        realizedPnl: 105, realizedPnlLocal: 105, realizedPnlBaseRate: 1,
+                        realizedPnl: 105, realizedPnlLocal: 105,
                         realizedPnlByDateLocal: {[date]: 105},
                         realizedPnlTransactionsByDate: {
                             [date]: [{transaction: {effectiveMinute: `${date} 11:06`}, amountLocal: 5}],
@@ -196,7 +196,6 @@ test('broker calibration and an unreconciled account stay at the daily boundary'
                     },
                     {
                         realizedPnl: secondAccountAmount, realizedPnlLocal: secondAccountAmount,
-                        realizedPnlBaseRate: 1,
                         realizedPnlByDateLocal: {[date]: secondAccountAmount},
                         realizedPnlTransactionsByDate: {
                             [date]: [{transaction: {effectiveMinute: `${date} 12:01`}, amountLocal: 7}],
@@ -207,7 +206,7 @@ test('broker calibration and an unreconciled account stay at the daily boundary'
         ]);
     };
     const at = (minute) => chart.getInvestmentChartTimelineRealizedPnl(date, {
-        minuteKey: `${date} ${minute}`,
+        intraday: true, minuteKey: `${date} ${minute}`,
     });
     setAccounts(8);
     assert.equal(at('10:00'), 0);
@@ -219,17 +218,112 @@ test('broker calibration and an unreconciled account stay at the daily boundary'
     assert.equal(chart.getInvestmentChartTimelineRealizedPnl(date), 112);
 });
 
+test('an unbounded adjustment leaves the historical total unknown and preserves independent valuation', () => {
+    const {runtime, chart} = createTimelineRuntime(transactions, ['2026-04-20', '2026-09-22']);
+    runtime.state.investmentChartPnlMetricsByPoint = new WeakMap();
+    runtime.state.investmentChartPnlTickerPriceIndex = {};
+    runtime.applyInvestmentAggregatePnlAvailability = (rows) => rows;
+    runtime.buildTickerSummaries = () => [];
+    runtime.getInvestmentHistoricalRealizedPnl = () => 0;
+    runtime.state.investmentChartRealizedPnlTimeline = chart.buildInvestmentChartRealizedPnlTimeline([
+        {
+            ticker: 'AAA',
+            realizedPnl: 150,
+            realizedPnlAccounts: [{
+                broker: 'ibkr', source: 'broker_performance_snapshot',
+                realizedPnl: 150, realizedPnlLocal: 150,
+                realizedPnlByDateLocal: {'2026-04-20': 25},
+                reconciliation: {
+                    baselineDate: '2026-04-20', baselineRealizedPnlLocal: 150,
+                    asOf: {performanceSnapshot: ''}, timelineCoverage: 'latest_only',
+                },
+            }],
+        },
+    ]);
+
+    const unknownTotal = {realizedPnl: null, unrealizedPnl: 0, cumulativePnl: null};
+    assert.deepEqual(chart.buildInvestmentHistoricalChartPnlMetrics({date: '2026-04-20'}), unknownTotal);
+    assert.deepEqual(chart.buildInvestmentHistoricalChartPnlMetrics({
+        date: '2026-09-22 11:30', is_intraday_equity: true,
+    }), unknownTotal);
+    assert.deepEqual(chart.buildInvestmentHistoricalChartPnlMetrics({date: '2026-09-22'}), {
+        realizedPnl: 150, unrealizedPnl: 0, cumulativePnl: 150,
+    });
+});
+
+test('a confirmed closed balance carries forward while later income keeps its payment date', () => {
+    const {runtime, chart} = createTimelineRuntime([], ['2026-03-01', '2026-09-22']);
+    const account = {
+        realizedPnl: 150, realizedPnlLocal: 150, realizedPnlByDateLocal: {'2026-06-05': 25},
+        reconciliation: {closedPositionRealizedWindow: {
+            firstDisposalDate: '2026-03-10', lastDisposalDate: '2026-04-20',
+        }},
+    };
+    const setAccount = (current) => {
+        runtime.state.investmentChartRealizedPnlTimeline = chart.buildInvestmentChartRealizedPnlTimeline([
+            {ticker: 'AAA', realizedPnl: current.realizedPnl, realizedPnlAccounts: [current]},
+        ]);
+    };
+    setAccount(account);
+    const at = (date) => chart.getInvestmentChartTimelineRealizedPnl(date);
+    assert.equal(at('2026-03-09'), 0);
+    assert.equal(at('2026-03-10'), null);
+    assert.equal(at('2026-04-19'), null);
+    assert.equal(chart.getInvestmentChartTimelineRealizedPnl('2026-04-20', {intraday: true}), null);
+    assert.equal(at('2026-04-20'), 125);
+    assert.equal(at('2026-06-04'), 125);
+    assert.equal(at('2026-06-05'), 150);
+    assert.equal(at('2026-09-21'), 150);
+    setAccount({...account, realizedPnl: 25, realizedPnlLocal: 25});
+    assert.equal(at('2026-04-19'), null);
+    assert.equal(at('2026-04-20'), 0);
+    setAccount({
+        ...account,
+        realizedPnlTransactionsByDate: {
+            '2026-04-20': [{transaction: {effectiveMinute: '2026-04-20 11:06'}, amountLocal: 100}],
+        },
+        reconciliation: {
+            ...account.reconciliation,
+            ledgerRealizedPnlByDateLocal: {'2026-03-10': 24, '2026-04-20': 100, '2026-06-05': 25},
+        },
+    });
+    assert.equal(at('2026-04-19'), 24);
+    assert.equal(chart.getInvestmentChartTimelineRealizedPnl('2026-04-20', {
+        intraday: true, minuteKey: '2026-04-20 11:05',
+    }), 24);
+    assert.equal(chart.getInvestmentChartTimelineRealizedPnl('2026-04-20', {
+        intraday: true, minuteKey: '2026-04-20 11:06',
+    }), 124);
+    assert.equal(at('2026-04-20'), 125);
+    assert.equal(at('2026-06-05'), 150);
+});
+
 test('a remainder without any disposal enters only the latest chart date', () => {
     const {runtime, chart} = createTimelineRuntime([], ['2026-01-02', '2026-09-22']);
     runtime.state.investmentChartRealizedPnlTimeline = chart.buildInvestmentChartRealizedPnlTimeline([
         {ticker: 'DDD', realizedPnl: 12, realizedPnlAccounts: []},
     ]);
 
-    assert.equal(chart.getInvestmentChartTimelineRealizedPnl('2026-09-21'), 0);
+    assert.equal(chart.getInvestmentChartTimelineRealizedPnl('2026-09-21'), null);
     assert.equal(chart.getInvestmentChartTimelineRealizedPnl('2026-09-22'), 12);
-    assert.equal(chart.getInvestmentChartTimelineRealizedPnl('2026-09-22', {
-        minuteKey: '2026-09-22 15:59',
-    }), 0);
+});
+
+test('offsetting foreign sales use the account exchange rate on intermediate balances', () => {
+    const {runtime, chart} = createTimelineRuntime([], ['2026-03-01', '2026-05-01']);
+    const account = {
+        realizedPnl: 0, realizedPnlLocal: 0, realizedPnlBaseRate: 0.125,
+        realizedPnlByDateLocal: {'2026-03-10': 80, '2026-04-20': -80},
+        reconciliation: {timelineCoverage: 'complete'},
+    };
+    const at = (rate, day) => {
+        runtime.state.investmentChartRealizedPnlTimeline = chart.buildInvestmentChartRealizedPnlTimeline([
+            {ticker: 'AAA', realizedPnl: 0, realizedPnlAccounts: [{...account, realizedPnlBaseRate: rate}]},
+        ]);
+        return chart.getInvestmentChartTimelineRealizedPnl(day);
+    };
+    assert.equal(at(0.125, '2026-03-10'), 10);
+    assert.equal(at(null, '2026-03-10'), null);
+    assert.equal(at(null, '2026-04-20'), 0);
 });
 
 test('an unavailable ticker realized value leaves the timeline unavailable', () => {
@@ -284,4 +378,106 @@ test('historical P&L does not inherit an unrelated equity or realized replay cov
     assert.deepEqual(chart.buildInvestmentHistoricalChartPnlMetrics({...point}), {
         realizedPnl: 15, unrealizedPnl: null, cumulativePnl: null,
     });
+});
+
+test('historical chart P&L cache reuses transaction-slice replay across dates and cloned points', () => {
+    const ledger = [
+        {broker: 'ibkr', ticker: 'QQQ', type: 'buy', date: '2026-09-10', quantity: 10, price: 100},
+        {broker: 'ibkr', ticker: 'QQQ', type: 'sell', date: '2026-10-15', quantity: 4, price: 125},
+    ];
+    const closeTable = {
+        QQQ: {
+            '2026-09-10': 105,
+            '2026-09-11': 110,
+            '2026-10-15': 125,
+            '2026-10-16': 130,
+        },
+    };
+    const {runtime, chart} = createTimelineRuntime(
+        ledger,
+        ['2026-09-10', '2026-09-11', '2026-10-15', '2026-10-16'],
+    );
+    runtime.state.investmentChartPnlMetricsByPoint = new WeakMap();
+    runtime.state.investmentTickerClosePricesCache = closeTable;
+    runtime.state.investmentChartRealizedPnlTimeline = [{date: '2026-10-15', amount: 100}];
+    runtime.getInvestmentBaseCurrency = () => 'USD';
+    runtime.getInvestmentCostBasisMethod = () => 'fifo';
+    runtime.applyInvestmentAggregatePnlAvailability = (rows) => rows;
+    runtime.sortInvestmentTaxLotTransactions = (rows) => [...rows];
+    runtime.buildInvestmentFxRateTimeline = () => ({baseCurrency: 'USD', ratesByCurrency: {}});
+    runtime.convertAmountToBaseCurrency = (amount) => amount;
+    runtime.buildTickerPriceIndex = (prices) => Object.fromEntries(
+        Object.entries(prices).map(([ticker, closes]) => [
+            ticker,
+            {dates: Object.keys(closes).sort(), closes: {...closes}},
+        ]),
+    );
+    runtime.getIndexedClosePriceOnOrBefore = (entry, targetDate) => {
+        const match = entry?.dates?.filter((day) => day <= targetDate).at(-1);
+        return match ? entry.closes[match] : null;
+    };
+
+    let buildSummariesCalls = 0;
+    let historicalExtraCalls = 0;
+    runtime.buildTickerSummaries = (pointTransactions) => {
+        buildSummariesCalls += 1;
+        const sold = pointTransactions.some((txn) => txn.type === 'sell');
+        return [{
+            ticker: 'QQQ',
+            shares: sold ? 6 : 10,
+            averagePrice: 100,
+            quoteCurrency: 'USD',
+            costBasisStatus: 'known',
+            costBasisUnavailable: false,
+            hasMixedPositionCurrencies: false,
+            hasOpenPosition: true,
+            realizedPnlAccounts: [],
+        }];
+    };
+    runtime.getInvestmentHistoricalRealizedPnl = () => {
+        historicalExtraCalls += 1;
+        return 5;
+    };
+
+    const points = [
+        {date: '2026-09-10'},
+        {date: '2026-09-11'},
+        {date: '2026-10-15'},
+        {date: '2026-10-16', is_current_holdings_valuation: true},
+    ];
+    chart.warmInvestmentChartPnlCache(points);
+
+    // Two distinct transaction slices exist across the three historical dates;
+    // the current-Holdings endpoint is skipped during historical warmup.
+    assert.equal(buildSummariesCalls, 2);
+    assert.equal(runtime.state.investmentChartPnlMetricsByPoint.has(points[0]), true);
+    assert.equal(runtime.state.investmentChartPnlMetricsByPoint.has(points[1]), true);
+    assert.equal(runtime.state.investmentChartPnlMetricsByPoint.has(points[2]), true);
+    assert.equal(runtime.state.investmentChartPnlMetricsByPoint.has(points[3]), false);
+
+    // Repeated and back-and-forth lookups (including cloned point objects) hit
+    // the cache without invoking replay or extra realized-P&L calculations.
+    const extraCallsBeforeHover = historicalExtraCalls;
+    assert.deepEqual(chart.resolveInvestmentChartPnlMetrics(points[0]), {
+        realizedPnl: 5,
+        unrealizedPnl: 50,
+        cumulativePnl: 55,
+    });
+    assert.deepEqual(chart.resolveInvestmentChartPnlMetrics(points[1]), {
+        realizedPnl: 5,
+        unrealizedPnl: 100,
+        cumulativePnl: 105,
+    });
+    assert.deepEqual(chart.resolveInvestmentChartPnlMetrics({...points[2]}), {
+        realizedPnl: 105,
+        unrealizedPnl: 150,
+        cumulativePnl: 255,
+    });
+    assert.deepEqual(chart.resolveInvestmentChartPnlMetrics({...points[0]}), {
+        realizedPnl: 5,
+        unrealizedPnl: 50,
+        cumulativePnl: 55,
+    });
+    assert.equal(buildSummariesCalls, 2);
+    assert.equal(historicalExtraCalls, extraCallsBeforeHover);
 });

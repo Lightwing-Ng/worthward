@@ -1,4 +1,4 @@
-# Code version: v1.0.0
+# Code version: v1.1.1
 
 name: Quality gate
 
@@ -54,6 +54,22 @@ jobs:
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y poppler-utils
           pdftotext -v
+
+      - name: Check task progress completion boundaries
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/worthward-task-progress.json
+        run: |
+          WORTHWARD_PYTHON="$(command -v python)" ./scripts/test_e2e.sh --grep '@task-progress\b' --reporter=list,json
+          jq -e '
+            (.stats.skipped == 0) and
+            ([.. | objects | .specs? // [] | .[] |
+              select(any(.tests[]?.results[]?; .status == "passed")) | .title] as $tests |
+              ([
+                "LSTM training toggles one button and displays real progress and artifact metadata",
+                "a newly completed training run dismisses its progress and automatically restores its probability grid",
+                "Holdings progress preserves the completion boundary in its visible ring and accessible readings"
+              ] - $tests) == [])
+          ' "$PLAYWRIGHT_JSON_OUTPUT_FILE"
 
       - name: Run the complete quality gate
         run: WORTHWARD_PYTHON="$(command -v python)" ./scripts/check.sh --full

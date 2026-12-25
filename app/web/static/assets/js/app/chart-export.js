@@ -1,4 +1,4 @@
-/* Code version: v1.1.1 */
+/* Code version: v1.1.2 */
 (() => {
     const create = (context) => {
         const {
@@ -19,6 +19,7 @@
         ].join(", ");
         const CHART_CONTEXT_MENU_ID = "chart_context_menu";
         let activeChartContextCanvas = null;
+        let contextCanvasRect = null;
 
         const isExportableChartCanvas = (canvas) => {
             if (!(canvas instanceof HTMLCanvasElement)) return false;
@@ -429,6 +430,7 @@
                 menu.classList.remove("is-open");
             }
             activeChartContextCanvas = null;
+            contextCanvasRect = null;
         };
 
         const downloadActiveChartSvg = () => {
@@ -497,6 +499,7 @@
             }
             event.preventDefault();
             activeChartContextCanvas = canvas;
+            contextCanvasRect = canvas.getBoundingClientRect();
             positionChartContextMenu(ensureChartContextMenu(), event.clientX, event.clientY);
         });
         document.addEventListener("pointerdown", (event) => {
@@ -508,7 +511,16 @@
             if (event.key === "Escape") closeChartContextMenu();
         });
         window.addEventListener("resize", closeChartContextMenu);
-        window.addEventListener("scroll", closeChartContextMenu, true);
+        window.addEventListener("scroll", () => {
+            // A chart pan can queue a scroll before the user opens the menu.
+            // Dismiss only if the canvas has moved since the right-click.
+            if (!contextCanvasRect) return;
+            const canvas = activeChartContextCanvas;
+            const rect = canvas?.isConnected ? canvas.getBoundingClientRect() : null;
+            if (!rect || rect.left !== contextCanvasRect.left || rect.top !== contextCanvasRect.top) {
+                closeChartContextMenu();
+            }
+        }, true);
 
 
         return Object.freeze({

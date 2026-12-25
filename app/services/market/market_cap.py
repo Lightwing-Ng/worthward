@@ -1,7 +1,7 @@
 """
 Historical market-cap derivation from authoritative prices and reported shares.
 
-Code version: v0.14.2
+Code version: v0.15.2
 """
 
 from __future__ import annotations
@@ -21,6 +21,7 @@ from xml.etree import ElementTree
 import pandas as pd
 import yfinance as yf
 
+from app.core.markets.identity import PRICE_QUOTE_CURRENCY_ATTR, infer_ticker_market, resolve_quote_unit
 from app.core.preferences.broker import load_broker_settings
 from app.core.config import BASE_CURRENCY, BASE_TIMEZONE, MARKET_STORE_DIR
 from app.infrastructure.broker_market_data import (
@@ -42,7 +43,7 @@ from app.infrastructure.storage import (
 from app.infrastructure.yahoo_chart import download_yahoo_chart_daily_history
 from app.models.schemas import SeriesPayload
 from app.services.analysis.presentation import format_display_date, format_display_datetime
-from app.services.market.market_data import infer_ticker_market
+from app.services.market.market_data import yfinance_lookup_symbol
 
 LOGGER = logging.getLogger(__name__)
 SHARES_STORE_DIR = MARKET_STORE_DIR / "fundamentals" / "shares"
@@ -52,6 +53,7 @@ SHARES_CACHE_TTL_SECONDS = 24 * 60 * 60
 SPLITS_CACHE_TTL_SECONDS = 24 * 60 * 60
 FX_CACHE_TTL_SECONDS = 24 * 60 * 60
 REPORTED_SHARES_SOURCE_ATTR = "reported_shares_source"
+REPORTED_SHARES_UNIT_ATTR = "reported_shares_unit"
 CACHED_REPORTED_SHARES_SOURCE = "cached_reported_shares"
 REPORTED_SHARES_SOURCE_TOKENS = (
     "cached",
@@ -296,9 +298,8 @@ def fetch_usd_exchange_rate_history(
         ) from exc
 
 
-def _convert_market_cap_history_to_usd(ticker: str, history: pd.DataFrame) -> pd.DataFrame:
+def _convert_market_cap_history_to_usd(currency: str, history: pd.DataFrame) -> pd.DataFrame:
     """Convert local-currency market caps to the immutable USD base currency."""
-    currency = market_currency_for_ticker(ticker)
     converted = history.copy()
     attrs = history.attrs.copy()
     attrs[MARKET_CAP_CURRENCY_ATTR] = BASE_CURRENCY
@@ -318,6 +319,9 @@ def _convert_market_cap_history_to_usd(ticker: str, history: pd.DataFrame) -> pd
         converted["Date"].min().normalize(),
         converted["Date"].max().normalize(),
     )
+    # Providers can return microsecond dates. Both as-of keys must use the
+    # same New York clock and resolution, without rounding intraday values.
+    rates = rates.assign(Date=_normalize_new_york_timestamps(rates["Date"]))
     merged = pd.merge_asof(
         converted.sort_values("Date"),
         rates.sort_values("Date"),
@@ -355,12 +359,7 @@ def splits_store_path_for(ticker: str) -> Path:
 
 
 def yahoo_quote_symbol(ticker: str) -> str:
-    normalized = normalize_ticker(ticker)
-    if normalized.endswith(".SH"):
-        return f"{normalized[:-3]}.SS"
-    if normalized.endswith(".US"):
-        return normalized[:-3]
-    return normalized
+    return yfinance_lookup_symbol(ticker)
 
 
 def _positive_number(value: object) -> float | None:
@@ -666,6 +665,32 @@ def normalize_reported_shares(values: pd.Series | pd.DataFrame | None) -> pd.Dat
         .reset_index(drop=True)
     )
     normalized.attrs.update(attrs)
+    return normalized
+
+
+def _normalize_ads_share_quantity(
+        ticker: str,
+        shares: pd.DataFrame,
+        source: object = None,
+) -> pd.DataFrame:
+    """Put verified HSBC shares on the ADS price basis before merging observations."""
+    ratio = resolve_quote_unit(ticker).ordinary_shares_per_unit
+    if not ratio or ratio == 1 or shares.empty:
+        return shares
+
+    basis = shares.attrs.get(REPORTED_SHARES_UNIT_ATTR)
+    if basis == "ads_equivalent":
+        return shares
+    source = source or shares.attrs.get(REPORTED_SHARES_SOURCE_ATTR)
+    normalized = shares.copy()
+    if basis == "ordinary" or (
+        source == "sec_reported_shares" and shares.attrs.get("reported_shares_scope") == "issuer_total"
+    ):
+        normalized["Shares"] = normalized["Shares"] / ratio
+    elif source != "yfinance_reported_shares":
+        # Older mixed-source stores have no per-observation share basis.
+        return normalize_reported_shares(None)
+    normalized.attrs[REPORTED_SHARES_UNIT_ATTR] = "ads_equivalent"
     return normalized
 
 
@@ -1331,7 +1356,7 @@ def fetch_yahoo_reported_shares_direct(
 
 def fetch_reported_shares(ticker: str, start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame:
     """Refresh and merge Yahoo's reported shares without inventing missing observations."""
-    cached = load_reported_shares(ticker)
+    cached = _normalize_ads_share_quantity(ticker, load_reported_shares(ticker))
     cache_path = shares_store_path_for(ticker)
     if (
             not cached.empty
@@ -1366,6 +1391,7 @@ def fetch_reported_shares(ticker: str, start: pd.Timestamp, end: pd.Timestamp) -
         except Exception as exc:  # noqa: BLE001
             LOGGER.warning("Unable to refresh SEC-reported shares for %s: %s", ticker, exc)
 
+    refreshed = _normalize_ads_share_quantity(ticker, refreshed, refreshed_source)
     available_frames = [frame for frame in (cached, refreshed) if not frame.empty]
     merged = normalize_reported_shares(
         pd.concat(available_frames, ignore_index=True) if available_frames else None
@@ -1375,6 +1401,8 @@ def fetch_reported_shares(ticker: str, start: pd.Timestamp, end: pd.Timestamp) -
         if not cached.empty else None,
         refreshed_source if not refreshed.empty else None,
     )
+    if any(frame.attrs.get(REPORTED_SHARES_UNIT_ATTR) == "ads_equivalent" for frame in available_frames):
+        merged.attrs[REPORTED_SHARES_UNIT_ATTR] = "ads_equivalent"
     if not refreshed.empty:
         cache_path.parent.mkdir(parents=True, exist_ok=True)
         with market_store_file_lock(cache_path):
@@ -1392,9 +1420,18 @@ def build_market_cap_history(
     """Build a USD market-cap history from prices and reported shares."""
     if prices.empty or "Date" not in prices.columns or "Close" not in prices.columns:
         raise ValueError(f"No price history is available for {ticker}.")
+    market = infer_ticker_market(ticker)
+    quote_unit = resolve_quote_unit(
+        ticker, provider_currency=prices.attrs.get(PRICE_QUOTE_CURRENCY_ATTR),
+    )
+    if quote_unit.currency is None and market == "UK":
+        raise ValueError(f"The native price quote unit for {ticker} is unavailable.")
+    currency = quote_unit.major_currency or market_currency_for_ticker(ticker)
     price_frame = prices[["Date", "Close"]].copy()
     price_frame["Date"] = _normalize_new_york_timestamps(price_frame["Date"])
-    price_frame["Close"] = pd.to_numeric(price_frame["Close"], errors="coerce")
+    price_frame["Close"] = (
+        pd.to_numeric(price_frame["Close"], errors="coerce") * quote_unit.major_units_per_quote_unit
+    )
     price_frame = price_frame.dropna(subset=["Date"]).sort_values("Date").reset_index(drop=True)
     if resolve_missing_split_events:
         split_events = resolve_stock_split_events(
@@ -1412,7 +1449,7 @@ def build_market_cap_history(
             else None
         )
         return _convert_market_cap_history_to_usd(
-            ticker,
+            currency,
             _build_alphabet_market_cap_history(
                 ticker,
                 price_frame,
@@ -1420,14 +1457,16 @@ def build_market_cap_history(
                 longbridge_snapshot,
             ),
         )
-    shares = fetch_reported_shares(ticker, price_frame["Date"].min(), price_frame["Date"].max())
+    shares = _normalize_ads_share_quantity(
+        ticker, fetch_reported_shares(ticker, price_frame["Date"].min(), price_frame["Date"].max()),
+    )
     reported_shares_attrs = shares.attrs.copy()
     shares = adjust_reported_shares_to_price_basis(shares, split_events)
     shares.attrs.update(reported_shares_attrs)
     latest_price_date = price_frame["Date"].max()
     longbridge_snapshot = (
         fetch_longbridge_market_cap_snapshot(ticker)
-        if _is_recent_market_cap_window(latest_price_date)
+        if market != "UK" and _is_recent_market_cap_window(latest_price_date)
         else None
     )
     had_reported_shares = not shares.empty
@@ -1453,7 +1492,7 @@ def build_market_cap_history(
                 if longbridge_snapshot is not None else "sec_nport_net_assets"
             )
             result.attrs["market_cap_cross_check"] = None
-            return _convert_market_cap_history_to_usd(ticker, result)
+            return _convert_market_cap_history_to_usd(currency, result)
     if not had_reported_shares and longbridge_snapshot is None:
         raise ValueError(f"No authoritative shares-outstanding history is available for {ticker}.")
     if not had_reported_shares:
@@ -1496,7 +1535,7 @@ def build_market_cap_history(
     result = merged[["Date", "MarketCap"]]
     result.attrs["market_cap_source"] = source
     result.attrs["market_cap_cross_check"] = cross_check
-    return _convert_market_cap_history_to_usd(ticker, result)
+    return _convert_market_cap_history_to_usd(currency, result)
 
 
 def build_market_cap_series_payload(

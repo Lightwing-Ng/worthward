@@ -1,4 +1,4 @@
-/* One range selection for the two visible Holdings plots. Code version: v1.0.0 */
+/* One range selection for the two visible Holdings plots. Code version: v1.0.1 */
 
 export function createHoldingsComparison(runtime) {
     const {state} = runtime;

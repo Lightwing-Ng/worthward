@@ -1,4 +1,4 @@
-/* Holdings quote fallback and overnight rollover. Code version: v1.3.0 */
+/* Holdings quote fallback and overnight rollover. Code version: v1.3.3 */
 
 import {expect, test} from '@playwright/test';
 import {mockInvestmentReadApis} from '../critical_flows/support.mjs';
@@ -73,6 +73,95 @@ for (const scenario of [
         expect(errors).toEqual([]);
     });
 }
+
+test('Holdings wakes across Sunday open and revalues before closed rows finish', async ({page}) => {
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.clock.setFixedTime(new Date('2026-12-21T00:59:58Z'));
+    let active = false;
+    let price = 121;
+    let missing = false;
+    const heldRequests = [];
+    let releaseOther;
+    const other = new Promise(resolve => { releaseOther = resolve; });
+    let waiting = false;
+    await mockInvestmentReadApis(page, {
+        transactions: [
+            {ledger_no: 1, broker: 'ibkr', date: '2026-12-16', type: 'buy', ticker: 'QQQ', currency: 'USD', quantity: 10, price: 100, amount: -1_000},
+            {ledger_no: 2, broker: 'ibkr', date: '2026-12-16', type: 'buy', ticker: 'SPY', currency: 'USD', quantity: 1, price: 100, amount: -100},
+            {ledger_no: 3, broker: 'ibkr', date: '2026-12-17', type: 'sell', ticker: 'SPY', currency: 'USD', quantity: 1, price: 100, amount: 100},
+        ],
+        priceHistoryByTicker: Object.fromEntries(['QQQ', 'SPY'].map(ticker => [
+            ticker, [{date: '2026-12-16', close: 100}, {date: '2026-12-17', close: 110}, {date: '2026-12-18', close: 120}],
+        ])),
+        marketSession: () => ({
+            session: active ? 'overnight' : 'off', session_date: active ? '2026-12-21' : '2026-12-20',
+            is_trading_day: active, is_realtime_allowed: active, exchange_overnight_phase: active ? 'pre_exchange' : '',
+            next_status_change_at: active ? '2026-12-20T21:00:00-05:00' : '2026-12-20T20:00:00-05:00',
+        }),
+        intradayRows: () => [],
+    });
+    await page.route('**/api/investment/realtime-quotes?*', async route => {
+        const params = new URL(route.request().url()).searchParams;
+        const tickers = params.getAll('ticker');
+        if (tickers.includes('SPY')) {
+            waiting = true;
+            await other;
+            await route.fulfill({json: {success: false, quotes: []}});
+            return;
+        }
+        heldRequests.push({tickers, refresh: params.get('refresh')});
+        const timing = active ? {
+            session: 'overnight', session_date: '2026-12-21', status: 'live',
+            timestamp: '2026-12-20 20:00', observed_at: '2026-12-20T20:00:04-05:00',
+        } : {
+            session: 'post', session_date: '2026-12-18', status: 'market_closed',
+            timestamp: '2026-12-18 19:59', observed_at: '2026-12-18T19:59:59-05:00',
+        };
+        await route.fulfill({json: {
+            success: !missing, quotes: missing ? [] : [{ticker: 'QQQ', market: 'US', source: 'longbridge', price, ...timing}],
+        }});
+    });
+    try {
+        await page.goto('/trade/investment?view=holdings');
+        const panel = page.locator('#investment_holdings_panel');
+        const equity = panel.locator('[data-investment-live-field="summary_total_equity"]');
+        const last = panel.locator('.investment-holdings-table-scroll tr[data-investment-holdings-ticker="QQQ"] [data-investment-live-field="last"]');
+        await expect(equity).toHaveText('10,210.00');
+        await expect(last).toHaveAttribute('data-quote-status', 'market_closed');
+        await expect.poll(() => waiting).toBe(true);
+        active = true;
+        price = 124;
+        await page.clock.setFixedTime(new Date('2026-12-21T01:00:05Z'));
+        await page.evaluate(() => {
+            document.dispatchEvent(new Event('visibilitychange'));
+            window.dispatchEvent(new Event('focus'));
+        });
+        await expect(equity).toHaveText('10,240.00');
+        await expect(last).toHaveAttribute('title', /Live.*Longbridge.*before exchange open.*20 Dec 2026 20:00:04 ET/);
+        await expect(equity).toHaveAttribute('title', /^QQQ · Live.*20:00:04 ET$/);
+        expect(heldRequests).toHaveLength(2);
+        releaseOther();
+        missing = true;
+        await page.evaluate(() => window.dispatchEvent(new Event('online')));
+        await expect(last).toHaveAttribute('data-quote-status', 'last_available');
+        await expect(equity).toHaveAttribute('aria-description', /QQQ · Last available.*20:00:04 ET.*Latest refresh unavailable/);
+        await expect(equity).toHaveText('10,240.00');
+        missing = false;
+        price = 125;
+        await page.evaluate(() => {
+            window.dispatchEvent(new PageTransitionEvent('pagehide', {persisted: true}));
+            window.dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true}));
+        });
+        await expect(last).toHaveAttribute('data-quote-status', 'live');
+        await expect(equity).toHaveText('10,250.00');
+        await expect(panel.locator('[data-investment-live-field="summary_cash_balance"]')).toHaveText('9,000.00');
+        expect(heldRequests).toEqual(Array(4).fill({tickers: ['QQQ'], refresh: '1'}));
+        expect(errors).toEqual([]);
+    } finally {
+        releaseOther();
+    }
+});
 
 test('Holdings marks a fresh Yahoo Chart pre-market recovery with its actual observation time', async ({page}) => {
     await page.clock.setFixedTime(new Date('2026-12-18T13:44:00Z'));
@@ -215,7 +304,10 @@ test('Holdings shows dated daily P&L for a quiet overnight holding and its mixed
         ...session, ticker, price, status, source: 'longbridge', market: 'US',
         timestamp: '2026-12-20 ' + time.slice(0, 5), observed_at: '2026-12-20T' + time + '-05:00',
     });
-    const fresh = [quote('QQQI', 101, '23:26:01'), quote('DRAM', 102, '23:26:22')];
+    const fresh = [
+        quote('QQQI', 101, '23:26:01'),
+        {...quote('DRAM', 102, '23:26:22'), previous_close: 100},
+    ];
     let quotes = [...fresh, quote('EUV', 99, '22:31:33', 'delayed')];
     await mockInvestmentReadApis(page, {
         startingCash: 10_000,
@@ -224,9 +316,15 @@ test('Holdings shows dated daily P&L for a quiet overnight holding and its mixed
             ticker, currency: 'USD', quantity: 10, price: 90, amount: -900,
         })),
         priceHistoryByTicker: Object.fromEntries(tickers.map(ticker => [
-            ticker, [{date: '2026-12-17', close: 90}, {date: '2026-12-18', close: 100}],
+            // DRAM's missing Friday close would turn a gain into a loss if Thursday were used.
+            ticker, ticker === 'DRAM'
+                ? [{date: '2026-12-17', close: 105}]
+                : [{date: '2026-12-17', close: 90}, {date: '2026-12-18', close: 100}],
         ])),
-        marketSession: {...session, is_trading_day: true, is_realtime_allowed: true},
+        marketSession: {
+            ...session, is_trading_day: true, is_realtime_allowed: true,
+            trading_days: ['2026-12-14', '2026-12-15', '2026-12-16', '2026-12-17', '2026-12-18'],
+        },
         realtimeQuotes: [], intradayRows: () => [],
     });
     await page.route('**/api/investment/realtime-quotes?*', route => route.fulfill({json: {success: true, quotes}}));
@@ -243,6 +341,7 @@ test('Holdings shows dated daily P&L for a quiet overnight holding and its mixed
     const last = row('EUV').locator('[data-investment-live-field="last"]');
     await expect(last).toHaveAttribute('data-quote-status', 'delayed');
     await expectAmount(daily('QQQI'), 10);
+    await expectAmount(badge(row('DRAM'), 'daily_last_price'), 2);
     await expectAmount(daily('DRAM'), 20);
     await expectAmount(daily('EUV'), -10);
     await expectAmount(badge(row('EUV'), 'daily_last_price'), -1);

@@ -5,7 +5,7 @@ The runner snapshots one causal market-data bundle, evaluates independent
 candidate configurations in bounded spawn workers, and keeps checkpoints
 outside the repository. It never writes to the market or investment stores.
 
-Code version: v0.16.0
+Code version: v0.16.1
 - Changed: Snapshot and validation failures shared by exact training and GA now
   use model-neutral training language.
 - Fixed: Exact selected-configuration runs now apply the objective recorded in
@@ -1553,8 +1553,6 @@ def _run_selected_configuration(
             signal.signal(number, handler)
     _append_jsonl(paths.evaluations, result)
     status = "completed" if result.get("status") == "ok" else "failed_closed"
-    if status == "completed" and progress_state is not None:
-        progress_state["completed"] = progress_state["total"]
     final = {
         "schema": 1,
         "status": status,

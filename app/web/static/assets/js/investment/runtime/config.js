@@ -1,7 +1,8 @@
 /**
  * Investment workspace immutable configuration.
  *
- * Code version: v1.4.1
+ * Code version: v1.4.2
+ * - Fixed: Interest expense retains the sign of posted charge reversals.
  * - Changed: RewardCash tooltips describe its shared realized-reward scope.
  * - Added: Cash-only debit-card rewards retain signed income without commissions.
  * - Added: Rewards disclosure includes card RewardCash separately from KOL income.
@@ -104,11 +105,11 @@ export function createInvestmentRuntimeConfig(runtime) {
         {
             key: 'interest-charged',
             label: 'Interest charged',
-            summary: 'Debit interest charged by the broker, converted to the workspace base currency at the ledger-date FX rate. It remains separate from trading commissions.',
+            summary: 'Broker debit interest, net of posted reversals, converted to the workspace base currency at the ledger-date FX rate.',
             valueKey: 'interestCharged',
             rowsKey: 'interestChargedRows',
-            formatValue: (metrics) => runtime.formatMetricLossAmount(metrics?.interestCharged),
-            valueClass: (metrics) => runtime.getNegativeMetricClass(metrics?.interestCharged),
+            formatValue: (metrics) => runtime.formatAmount(0 - (metrics?.interestCharged ?? Number.NaN)),
+            valueClass: (metrics) => runtime.getSignedMetricClass(-metrics?.interestCharged),
         },
     ];
     config.BROKER_BENEFIT_METRIC_DEFINITIONS = [
@@ -203,7 +204,7 @@ export function createInvestmentRuntimeConfig(runtime) {
         {
             key: 'realized-pnl',
             label: 'Realized P&L',
-            summary: 'Realized P&L from Holdings activity, cash rewards, posted card RewardCash, and explicit cash costs. Expand for trading spread, dividends, interest, and fee attribution in USD; a broker-reported reconciliation remains visible whenever authoritative broker performance data cannot be allocated row by row.',
+            summary: 'Realized P&L includes securities, reported IBKR Forex P&L, cash rewards, posted card RewardCash, and cash expenses. Expand for the USD breakdown. Broker-reported reconciliation shows the portion that cannot be attributed to individual transactions.',
             valueKey: 'totalRealizedPnl',
             rowsKey: 'realizedPnlRows',
             detailsKey: 'realizedPnlDetails',

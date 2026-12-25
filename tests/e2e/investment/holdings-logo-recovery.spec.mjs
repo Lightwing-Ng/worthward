@@ -1,4 +1,4 @@
-/* Recovery from interrupted ticker image requests. Code version: v1.0.0 */
+/* Recovery from interrupted ticker image requests. Code version: v1.0.1 */
 import {expect, test} from '@playwright/test';
 import {mockInvestmentReadApis} from '../critical_flows/support.mjs';
 
@@ -28,6 +28,7 @@ test('Holdings retries interrupted logos after reconnect without reloading healt
         });
     });
     await page.goto('/trade/investment?view=holdings');
+    await expect(page.locator('#investment_startup')).toHaveJSProperty('hidden', true);
     await expect(page.locator('#investment_holdings_panel .investment-holdings-summary-row')).toBeVisible();
     const logo = ticker => page.locator('.investment-holdings-table-scroll img[data-investment-logo-image][data-ticker="' + ticker + '"]');
     await expect(logo('QQQI')).toBeVisible();

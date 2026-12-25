@@ -1,13 +1,18 @@
 /**
  * Holdings workspace rendering and navigation.
  *
- * Code version: v1.12.1
+ * Code version: v1.14.1
+ * - Fixed: Refresh ticker links when the portfolio overview opens or closes.
+ * - Fixed: Keep the daily subtotal and its clock together in narrow summaries.
+ * - Changed: Share the summary's compact disclosure with the inline ticker toolbar.
  * - Fixed: Keep a single Rewards disclosure in the scrolling table.
- * - Changed: Keep the paired overview chart aligned in the fixed Holdings header.
  * - Changed: Show pending settlement on the single Cash amount.
- * - Added: Disclose pending settlement and broker coverage in current cash.
+ * - Added: Disclose the pending settlement included in current cash.
+ * - Fixed: Keep the expanded portfolio overview inside its summary row.
  * - Fixed: Keep the clicked ticker row in view throughout expansion.
  * - Added: The expanded ticker toolbar can collapse its own detail row.
+ * - Fixed: Closed holdings can display their session's realized P&L.
+ * - Changed: Scope the daily realized badges to the Holdings broker view.
  * - Fixed: Keep the clicked ticker in place when another disclosure closes above it.
  * - Changed: Zero unrealized P&L uses the existing neutral value tone.
  * - Fixed: Reward details share the title and total column boundaries.
@@ -202,20 +207,9 @@ function renderHoldingsTable(
         const totalUnrealizedPnl = hasUnrealizedPnlUnavailable ? null : summarySummaries.reduce(
             (sum, summary) => sum + (Number(summary.unrealizedPnl) || 0), 0,
         );
-        const totalDailyPnl = summarySummaries.reduce((totals, summary) => {
-            const dailyPnl = runtime.resolveInvestmentHoldingDailyPnl(summary);
-            if (runtime.isInvestmentRealizedPnlUnavailable(summary)) {
-                totals.realized = null;
-            } else if (totals.realized !== null) {
-                totals.realized += Number(dailyPnl.realized) || 0;
-            }
-            if (dailyPnl.unrealized === null || dailyPnl.unrealized === undefined) {
-                totals.unrealized = null;
-            } else if (totals.unrealized !== null) {
-                totals.unrealized += Number(dailyPnl.unrealized) || 0;
-            }
-            return totals;
-        }, { realized: 0, unrealized: 0 });
+        const totalDailyPnl = runtime.getInvestmentSummaryDailyBadge(summarySummaries, normalizedSummaryScope);
+        const scopeTickers = normalizedSummaryScope === 'all' ? ''
+            : ` data-summary-tickers="${runtime.escapeHtml(JSON.stringify(summarySummaries.map(({ticker}) => ticker)))}"`;
         const cumulativePnl = hasPnlUnavailable ? null : totalRealizedPnl + totalUnrealizedPnl;
         const totalNetMarketValue = openSummaries.reduce((sum, summary) => sum + (Number.isFinite(summary.marketValue) ? summary.marketValue : NaN), 0);
         const totalWeight = Number.isFinite(TOTAL_EQUITY) && Math.abs(TOTAL_EQUITY) > 1e-9
@@ -267,7 +261,7 @@ function renderHoldingsTable(
                 ? ''
                 : runtime.getInvestmentHoldingsRealizedToneClass(summary.unrealizedPnl);
             const lastClass = runtime.resolveInvestmentLastPriceToneClass(summary.lastPrice, summary.ticker);
-            const dailyPnl = runtime.resolveInvestmentHoldingDailyPnl(summary);
+            const dailyPnl = runtime.resolveInvestmentHoldingDailyPnl(summary, normalizedSummaryScope);
             const dailyLastPriceChange = runtime.resolveInvestmentHoldingDailyPriceChange(summary);
             const dailyBadge = runtime.getInvestmentHoldingDailyBadge(summary.ticker);
 
@@ -335,7 +329,7 @@ function renderHoldingsTable(
                                 summary.quoteCurrency,
                                 { valueClass: realizedClass },
                             )}
-                            ${!realizedPnlUnavailable && summary.hasOpenPosition
+                            ${!realizedPnlUnavailable
                                 ? runtime.renderInvestmentHoldingsDailyPnlBadge(
                                     'daily_realized_pnl',
                                     summary.ticker,
@@ -433,9 +427,9 @@ function renderHoldingsTable(
             : ' investment-holdings-value-negative';
 
         const summaryRowHtml = `
-            <tr class="investment-holdings-summary-row" data-table-summary-row data-pnl-coverage="${pnlCoverage.status}" title="${runtime.escapeHtml(pnlCoverage.missingTickers.length ? `P&L unavailable for: ${pnlCoverage.missingTickers.join(', ')}` : (pnlCoverage.cashFlowFxUnavailable ? 'Cash-flow FX unavailable' : ''))}" data-summary-scope="${normalizedSummaryScope}" data-summary-all-count="${summaries.length}" data-summary-filtered-count="${filteredSummaries.length}">
+            <tr class="investment-holdings-summary-row" data-table-summary-row data-pnl-coverage="${pnlCoverage.status}" title="${runtime.escapeHtml(pnlCoverage.missingTickers.length ? `P&L unavailable for: ${pnlCoverage.missingTickers.join(', ')}` : (pnlCoverage.cashFlowFxUnavailable ? 'Cash-flow FX unavailable' : ''))}" data-summary-scope="${normalizedSummaryScope}"${scopeTickers} data-summary-all-count="${summaries.length}" data-summary-filtered-count="${filteredSummaries.length}">
                 <td class="investment-holdings-cell investment-holdings-cell-center">
-                    <button type="button" class="investment-holdings-overview-toggle"
+                    <button type="button" class="investment-holdings-disclosure investment-holdings-overview-toggle"
                             data-investment-holdings-overview-toggle aria-controls="investment_chart_panel"
                             aria-label="Portfolio overview" title="Portfolio overview"
                             aria-expanded="${runtime.state.investmentHoldingsOverviewExpanded === true}"></button>
@@ -525,12 +519,12 @@ function renderHoldingsTable(
                             formatter: (nextValue) => hasUnrealizedPnlUnavailable ? unrealizedPnlCoverageLabel : runtime.formatHoldingsMoney(nextValue),
                             useSplitValue: true,
                         })}
-                        ${!hasUnrealizedPnlUnavailable ? runtime.renderInvestmentHoldingsDailyPnlBadge(
+                        ${runtime.renderInvestmentHoldingsDailyPnlBadge(
                             'summary_daily_unrealized_pnl',
                             '',
                             totalDailyPnl.unrealized,
-                            runtime.getInvestmentSummaryDailyBadge(summarySummaries),
-                        ) : ''}
+                            totalDailyPnl,
+                        )}
                     </span>
                 </td>
                 <td class="investment-holdings-cell investment-holdings-cell-money">
@@ -557,7 +551,7 @@ function renderHoldingsTable(
 
         return `
             <div class="scrollable-data-table-shell investment-holdings-table-shell">
-                <table class="settings-table trade-transactions-table scrollable-data-table investment-holdings-table" data-table-header data-table-summary-scope="${normalizedSummaryScope}" aria-label="Holdings columns and portfolio summary">
+                <table class="settings-table trade-transactions-table scrollable-data-table investment-holdings-table" data-table-header data-table-interactive-header data-table-summary-scope="${normalizedSummaryScope}" aria-label="Holdings columns and portfolio summary">
                     ${holdingsColumnGroupHtml}
                     <thead>
                         <tr>
@@ -571,7 +565,14 @@ function renderHoldingsTable(
                             <th>Unrealized P&amp;L</th>
                             <th>%</th>
                         </tr>
-                        ${summaryRowHtml}
+                        <tr class="investment-holdings-summary-group">
+                            <td colspan="9">
+                                <table class="investment-holdings-table investment-holdings-summary-table" aria-label="Portfolio summary">
+                                    ${holdingsColumnGroupHtml}
+                                    <tbody>${summaryRowHtml}</tbody>
+                                </table>
+                            </td>
+                        </tr>
                     </thead>
                 </table>
                 <div class="trade-transactions-wrap scrollable-data-table-scroll investment-holdings-table-scroll" data-table-scroll>
@@ -671,7 +672,7 @@ function mountInvestmentHoldingsStockDetails() {
         actions.className = 'investment-holding-detail-actions';
         const collapse = document.createElement('button');
         collapse.type = 'button';
-        collapse.className = 'circular-icon-button investment-holding-detail-collapse';
+        collapse.className = 'investment-holdings-disclosure investment-holding-detail-collapse';
         collapse.setAttribute('aria-label', `Collapse ${ticker} details`);
         collapse.setAttribute('aria-controls', panel.id);
         collapse.setAttribute('aria-expanded', 'true');
@@ -762,44 +763,32 @@ function syncInvestmentHoldingsOverviewLayout() {
         runtime.refreshPortfolioDonutOrbits(panel);
     }
 
-// The table controller translates the entire header with the column grid.
-// Counter that translation for the overview, just like the sticky ticker plot.
-function syncHoldingsOverviewScroll(scroll) {
-        if (!scroll) return;
-        const value = `${scroll.scrollLeft}px`;
-        const shell = scroll.parentElement;
-        if (shell.style.getPropertyValue('--investment-holdings-overview-scroll-left') !== value) {
-            shell.style.setProperty('--investment-holdings-overview-scroll-left', value);
-        }
-    }
-
 function setInvestmentHoldingsOverviewExpanded(expanded, {animate = false} = {}) {
         runtime.state.investmentHoldingsOverviewExpanded = expanded;
         const holdings = document.getElementById('investment_holdings_panel');
         const panel = runtime.investmentChartPanel;
         const scroll = holdings?.querySelector('.investment-holdings-table-scroll');
-        const header = holdings?.querySelector('table[data-table-header]')?.tHead;
-        let row = header?.querySelector('[data-investment-holdings-overview-row]');
+        const summaryCell = holdings?.querySelector('.investment-holdings-summary-group > td');
+        let row = summaryCell?.querySelector('[data-investment-holdings-overview-row]');
         holdings?.querySelector('[data-investment-holdings-overview-toggle]')
             ?.setAttribute('aria-expanded', String(expanded));
         if (!panel) return;
         const parkPanel = () => {
             panel.hidden = true;
+            runtime.cancelInvestmentChartPnlResolution?.();
             if (panel.parentElement !== runtime.investmentViewSurfaceBody) {
                 runtime.investmentViewSurfaceBody.append(panel);
             }
         };
-        if (!row && expanded && header) {
-            header.insertAdjacentHTML('beforeend', `
-                <tr data-investment-holdings-overview-row>
-                    <td colspan="9">
-                        <div class="investment-holding-detail-reveal">
-                            <div class="investment-holding-detail-content investment-holdings-overview-content"></div>
-                        </div>
-                    </td>
-                </tr>
+        if (!row && expanded && summaryCell) {
+            summaryCell.insertAdjacentHTML('beforeend', `
+                <div data-investment-holdings-overview-row>
+                    <div class="investment-holding-detail-reveal">
+                        <div class="investment-holding-detail-content investment-holdings-overview-content"></div>
+                    </div>
+                </div>
             `);
-            row = header.lastElementChild;
+            row = summaryCell.lastElementChild;
         }
         if (!row) {
             parkPanel();
@@ -810,16 +799,24 @@ function setInvestmentHoldingsOverviewExpanded(expanded, {animate = false} = {})
             if (!row.isConnected) return;
             if (expanded) {
                 syncInvestmentHoldingsOverviewLayout();
+                const chartState = runtime.state.investmentEquityChartRuntimeState;
+                if (chartState?.visibleChartPoints?.length) {
+                    const realtimeMarkerTarget = runtime.resolveInvestmentEquityRealtimeMarkerTarget?.(chartState);
+                    runtime.warmInvestmentChartPnlCache?.(chartState.visibleChartPoints, {
+                        skipIndex: realtimeMarkerTarget ? realtimeMarkerTarget.index : -1,
+                    });
+                }
             } else {
                 parkPanel();
                 row.remove();
                 requestInvestmentHoldingsPlotAlignment();
             }
+            if (animate) window.dispatchEvent(new Event('resize'));
         };
         if (expanded) {
             if (panel.parentElement !== reveal.firstElementChild) reveal.firstElementChild.append(panel);
             panel.hidden = false;
-            syncHoldingsOverviewScroll(scroll);
+            if (animate && scroll) scroll.scrollTop = 0;
             window.requestAnimationFrame(syncInvestmentHoldingsOverviewLayout);
         }
         if (animate && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -837,12 +834,6 @@ function bindHoldingsStockDetailsLinks(holdingsPanel) {
         if (!holdingsPanel) return;
         if (holdingsPanel.dataset.stockDetailsBound !== '1') {
             holdingsPanel.dataset.stockDetailsBound = '1';
-            holdingsPanel.addEventListener('scroll', ({target}) => {
-                if (runtime.state.investmentHoldingsOverviewExpanded
-                    && target.matches?.('.investment-holdings-table-scroll')) {
-                    syncHoldingsOverviewScroll(target);
-                }
-            }, {capture: true, passive: true});
             holdingsPanel.addEventListener('click', (event) => {
                 if (!(event.target instanceof Element)) return;
                 const summary = event.target.closest('.investment-holdings-summary-row');

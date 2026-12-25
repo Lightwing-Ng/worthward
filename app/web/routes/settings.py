@@ -1,7 +1,7 @@
 """
 Settings route registration.
 
-Code version: v0.4.2
+Code version: v0.5.1
 """
 
 from flask import Flask
@@ -13,6 +13,7 @@ def register_settings_routes(app: Flask, runtime: WebRuntime) -> None:
     app.get("/favicon.svg")(runtime.favicon_icon)
     app.get("/settings")(runtime.settings_root)
     app.get("/settings/<section_name>")(runtime.settings_page)
+    app.route("/api/settings/storage", methods=["GET", "POST"])(runtime.project_storage_api)
     app.post("/settings/general/action")(runtime.general_settings_action)
     app.post("/api/settings/language")(runtime.language_settings_api)
     app.post("/api/settings/language/cycle")(runtime.language_cycle_api)

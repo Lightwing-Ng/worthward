@@ -1,27 +1,87 @@
 """
 Tests for the direct Yahoo Chart daily-history transport.
 
-Code version: v0.3.1
+Code version: v0.3.2
 """
 
 from __future__ import annotations
 
 import io
 import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from urllib.parse import parse_qs, urlparse
 from unittest.mock import patch
 
 import pandas as pd
 
+from app.infrastructure.storage import write_market_frame_atomic
 from app.infrastructure.yahoo_chart import (
     YahooChartError,
     download_yahoo_chart_daily_history,
     download_yahoo_chart_history,
 )
+from app.services.market.market_data import _london_quote_reference, fetch_history
 
 
 class YahooChartTests(unittest.TestCase):
+    def test_chart_preserves_the_provider_quote_unit_without_scaling_prices(self) -> None:
+        for provider_currency, expected in (("GBp", "GBX"), ("GBP", "GBP"), ("USD", "USD")):
+            with self.subTest(currency=provider_currency):
+                payload = {"chart": {"result": [{
+                    "meta": {"exchangeTimezoneName": "Europe/London", "currency": provider_currency},
+                    "timestamp": [1775482200],
+                    "indicators": {"quote": [{"close": [1_262.60]}]},
+                }]}}
+                with patch(
+                    "app.infrastructure.yahoo_chart.urlopen",
+                    return_value=io.BytesIO(json.dumps(payload).encode("utf-8")),
+                ):
+                    frame = download_yahoo_chart_daily_history("OTHER.L", period="1y")
+
+                self.assertEqual(frame.attrs["price_quote_currency"], expected)
+                self.assertEqual(frame["Close"].tolist(), [1_262.60])
+
+    def test_unlabelled_london_daily_history_verifies_currency_without_rewriting_cache(self) -> None:
+        _london_quote_reference.cache_clear()
+        self.addCleanup(_london_quote_reference.cache_clear)
+        legacy = pd.DataFrame({
+            "Date": pd.to_datetime(["2026-07-13", "2026-07-14"]),
+            "Close": [24.0, 25.0],
+            "Dividends": [0.0, 0.0],
+            "Stock Splits": [0.0, 0.0],
+        })
+        refreshed = legacy.set_index("Date")
+        refreshed.attrs["price_quote_currency"] = "USD"
+        with TemporaryDirectory() as tempdir:
+            isolated_history = Path(tempdir) / "OTHER.L.sqlite3"
+            write_market_frame_atomic(isolated_history, legacy)
+            original = isolated_history.read_bytes()
+            with (
+                patch("app.services.market.market_data.history_store_path_for", return_value=isolated_history),
+                patch("app.services.market.market_data.is_remote_market_access_disabled", return_value=False),
+                patch(
+                    "app.services.market.market_data.download_yahoo_chart_history",
+                    return_value=refreshed,
+                ) as yahoo_chart,
+                patch(
+                    "app.services.market.market_data.refresh_history_store",
+                    side_effect=AssertionError("A quote-unit lookup must not replace local history."),
+                ),
+            ):
+                first = fetch_history("OTHER.L", include_dividends=False)
+                cached = fetch_history("OTHER.L", include_dividends=False)
+
+            self.assertEqual(isolated_history.read_bytes(), original)
+
+        yahoo_chart.assert_called_once_with(
+            "OTHER.L", start=pd.Timestamp("2026-07-04"), end=pd.Timestamp("2026-07-15"), interval="1d",
+        )
+        self.assertEqual(first.attrs["price_quote_currency"], "USD")
+        self.assertEqual(cached.attrs["price_quote_currency"], "USD")
+        self.assertEqual(cached["Close"].tolist(), [24.0, 25.0])
+
     def test_download_daily_history_preserves_ohlc_adjustments_and_dividends(self) -> None:
         payload = {
             "chart": {

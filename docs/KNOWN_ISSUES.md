@@ -1,21 +1,5 @@
 # Known issues and operating constraints
 
-## Live frosted surfaces, 24 Dec 2026
-
-Holdings, Stock details, and History scroll their live rows behind a single
-fixed header. The measured header height reserves the first row's initial
-position and the visible area for keyboard navigation and row expansion.
-Pagination menus and dock tooltips sample the page independently of their
-parent controls. Loading masks stay in place while the highlight moves.
-The browser regression checks use a striped background in an isolated page
-to detect opaque covers, sharp stripes, and stale table copies.
-
-Language, language history, local market data and strategy parameters use
-the same fixed-header marker, including during Settings navigation. Mobile
-parameter cards remove the header inset. Open Settings selectors keep the
-panel material on a separate layer so text in neighboring fields blurs.
-The Stock details time filter uses the standard popover material.
-
 ## Comparing Holdings charts, 24 Dec 2026
 
 Expand Portfolio overview and one ticker to compare equity with price.
@@ -31,13 +15,50 @@ heading gives the actual observation time when the cursor falls in a gap.
 Before the first available observation the chart shows "No earlier data".
 Moving off the plot clears both guides.
 
+Changing the paired range updates the selected stock link. Opening or
+closing the overview recalculates the ticker window even when the range
+name stays the same. A portfolio with newer observations can shift the end
+of the visible window without adding a price for that ticker.
+
 The time scale accepts weekend and overnight timestamps. It does not
 change which sessions the feed covers or the portfolio can value. Drawing
 a gap never creates quotes, valuations, trades, or cost lots.
 
-When the charts push Transaction history toward the bottom of the viewport,
-the currency filter opens above the header if there is more room there.
-The menu scrolls internally if the full list cannot fit on either side.
+## Holdings and frosted surfaces, 23 Dec 2026
+
+US Holdings compares the current price with the previous trading day's
+regular close. For verified Longbridge quotes, overnight and premarket
+use the reference from the active session. Regular and postmarket quotes
+use the regular session's reference. When the quote lacks a reference and
+the trading calendar covers the session, a missing close for the preceding
+trading day leaves the daily change unavailable. Older cached closes cannot
+stand in for that date.
+
+The fixed Holdings row sums the daily unrealized changes of eligible open
+positions in the current scope. If only some can be priced, the existing
+clock appears beside the subtotal. Its tooltip and accessible description
+report the count, missing symbols, and any delayed observations. One clock
+covers both conditions. A missing quote never counts as zero. No qualifying
+observations hide the badge, while a verified zero remains visible. This
+does not change the cumulative valuation or qualify a chart for live status.
+
+Holdings, Stock details, and History scroll their live rows behind a single
+fixed header. The measured header height reserves the first row's initial
+position and the visible area for keyboard navigation and row expansion.
+Pagination menus and dock tooltips sample the page independently of their
+parent controls. Loading masks stay in place while the highlight moves.
+The browser regression checks use a striped background in an isolated page
+to detect opaque covers, sharp stripes, and stale table copies.
+
+Language, language history, local market data and strategy parameters use
+the same fixed-header marker, including during Settings navigation. Mobile
+parameter cards remove the header inset. Open Settings selectors keep the
+panel material on a separate layer so text in neighboring fields blurs.
+The Stock details time filter uses the standard popover material.
+
+When the Transaction history header sits near the bottom of the viewport,
+the currency menu opens above its trigger if there is more room there. It
+scrolls internally when neither side has enough space for the full list.
 
 ## Static audit remediation
 
@@ -56,7 +77,13 @@ Two deployment and authorization decisions remain with the maintainer.
   throttling require an explicit authorization decision. The existing live
   order gate and default PIN behavior are preserved.
 
-US quotes, 19 Dec 2026. Active Investment and current one-day Prices
+The bundled ticker logo files identify Alibaba (`BABA`) and Tencent
+(`700.HK`). Ticker search can suggest Tencent as `0700.HK` when the user
+types `0700` or `700`, including with remote lookup disabled.
+The marks come from [CompaniesLogo](https://companieslogo.com/alibaba/logo/)
+and [Tencent's media resources](https://www.tencent.com.cn/newsroom/media-resources/logos/).
+
+US quotes, 21 Dec 2026. Active Investment and current one-day Prices
 views request quotes every 15 seconds. A slow provider may miss a poll and
 a minute feed can repeat the same price. Longbridge availability depends on
 the symbol, permissions, and trading session. Yahoo can report extended
@@ -65,39 +92,50 @@ quote-only observation from a traded bar. Delayed, unavailable, and closed
 prices cannot produce a live portfolio endpoint. A closed-session price
 carries the most recent completed trading date.
 
+At the Sunday open, an empty Longbridge overnight session can repeat the
+regular close with a new timestamp and zero volume. Worthward now skips
+that reset. A quiet security can retain the same verified price for many
+polls. Hover over Total equity for each US holding's observation time.
+The [quote refresh lifecycle](ARCHITECTURE.md#shared-us-quote-snapshot)
+handles suspended tabs and reconnections. A closed page has no browser timer.
+
 Market history checks identify missing regular minutes and daily dates.
 Automatic repair runs in bounded windows. Thin trading, halts, provider
 retention, permissions, and rate limits can leave legitimate gaps. The app
 does not generate replacement trades or infer weekend availability.
 
-Longer Prices views show the scheduled US market session. On the current
-one-day view, a live indicator requires a recent observation in the active
-session. A closed chart can show the last completed trading day's price.
-When a session outgrows the CLI limit of 1,000 recent minute bars, older
-history can be displayed at five-minute resolution.
+The Prices one-day view labels the US exchange/SIP maintenance or pre-open
+hour and the official overnight window independently of the availability of
+overnight quotes. Before exchange open, broker or ATS quotes can still be
+available. The live one-day Price view includes overnight coverage by default
+when the official schedule and a configured quote source are available and
+enabling it preserves the selected listings. An explicit `overnight=0` disables
+that coverage. Longbridge CLI uses one-minute bars for the active overnight
+session. A current exchange-session indicator requires an observation within
+the official window. The provider may leave the execution venue unspecified.
+
+One-day cross-listed comparisons label the shared axis as New York time.
+Each listing keeps its native quote unit and its exchange's trading breaks.
+A listing without minutes for the selected day displays an explicit
+unavailable state.
 
 Ticker comparison resolves a bare numeric code when local symbol search has
 one exact identity, such as `9988` for `9988.HK`. Explicit exchange suffixes
 retain their market. When history is unavailable after provider fallback, the
 workspace names the affected tickers and keeps the selected slots.
 
-The Holdings equity chart includes each finite live valuation in its vertical
-range, including when only Hong Kong is trading. The marker follows the
-plotted point.
-
-Stock Details uses the live quote's date for the current lot distribution.
-Historical hover keeps the selected observation's date and close. The
-date-filter panel opens above the header when space below is insufficient.
-
-Holdings starts with a collapsible portfolio summary. Its expanded equity chart
-and allocation donut align with the two chart columns in ticker details. The
-summary stays open independently of the single expanded ticker. Legacy Overview
+Holdings starts with a collapsible portfolio summary. Its equity chart and
+allocation donut expand inside the fixed summary row, above the scrolling
+holdings. The summary cells and charts share the header surface in both themes.
+The chart controls keep the summary open, and table exports include only
+the nine summary values. The charts align with the two chart columns in ticker
+details. The summary stays open independently of the single expanded ticker. Legacy Overview
 URLs open the summary and preserve its range. The restored range control paints
 as one row with the selected range indicator at its measured size and position.
-The Holdings summary count button uses the table body size and medium weight
-across viewport widths. Only expanded Holdings rows show an up chevron.
-The summary shows it in the first cell. An open ticker shows a round collapse
-button at the left of its detail toolbar. Activating the button returns focus
+The fixed summary and expanded ticker use the same 24px transparent circular
+button with an upward chevron centered on the number column. The icon appears
+only when expanded. The full summary row remains clickable and the detail
+button retains its 32px hit area. Activating the detail button returns focus
 to the ticker link and closes the detail row. Opening a ticker brings its entire
 row into the Holdings viewport, including when switching from another ticker.
 The chart can extend below the viewport when both cannot fit.
@@ -119,10 +157,23 @@ The divider between the selected row and its expanded details is hidden.
 Old Stock details links open the matching Holdings row. The Rewards row uses
 the same disclosure motion and two-line identity layout as Holdings tickers.
 
+Portfolio and ticker charts share value-scale padding, compact value-axis
+measurement, date-label rendering, and lifecycle cleanup. Their data adapters
+retain their own equity and price calculations and trade markers.
+A Holdings-only alignment plugin reconciles the visible plot boundaries
+after layout and maps each observation onto the common calendar. Closing
+either chart restores the other chart's standalone spacing. A summary disclosure follows the visible table width while
+the remaining columns scroll horizontally.
+
 The Investment drawer privacy toggle hides Stock details cost-lot quantity
 labels while preserving the distribution bars and price reference line.
 Inline labels and animated amounts in the Holdings summary share a text
 baseline. Each metric continues to wrap according to its available width.
+The [Holdings P&L display contract](ARCHITECTURE.md#holdings-pl-display-contract)
+defines the daily realized badge's cross-broker attribution and fallback.
+
+In Transaction history, an editable HSBC dividend displays the imported
+description on the first line and its ticker selector below.
 
 HSBC Copy/paste previews, 16 Nov 2026: the card preview lists additions,
 updated transactions, and entries requiring review. An unchanged transaction
@@ -915,6 +966,12 @@ is pending the indicator correctly remains at 0%; failures never display 100%.
 The original fixed SVG and default waiting behavior remain available through
 `determinate: false`. The Style tokens modal provides an isolated switch and
 0–100% range preview. No accounting or production persistence behavior changes.
+The Investment document now renders a loading skeleton before its chart scripts
+and JavaScript modules finish. Opening a Holdings deep link in a background tab
+begins the initial read when the tab becomes visible. A failed startup or first
+read keeps a visible error and a retry link for the same URL.
+A timeout while requesting optional intraday prices lets transaction history
+continue with its existing daily-price fallback.
 
 
 Shared select convergence, 26 Sep 2026: the approved Backtest Period menu now owns
@@ -1032,15 +1089,30 @@ Overview hover Realized P&L, 22 Sep 2026: historical hover previously rebuilt
 realized P&L by point-in-time replay with broker performance calibrations
 disabled, so any calibrated or partially covered ticker made the whole row
 Unavailable while Holdings showed a value. Realized P&L now follows the
-Holdings attribution timeline described in the Architecture Tooltip contract,
-is available at every point whenever Holdings is, and equals Holdings at the
-latest point. This supersedes the realized half of the 8 Sep 2026 statement
+Holdings attribution timeline described in the Architecture Tooltip contract
+and equals Holdings at the latest point. This supersedes the realized half of the 8 Sep 2026 statement
 that hover P&L uses only the hovered point's replay. Broker performance
 baselines are dated to the scope's last disposal on or before their as-of
 date because their per-sale timing is not evidenced; before that disposal the
 baseline is not yet counted. Unrealized and Cumulative P&L still use the
 point-in-time replay and remain Unavailable on dates with partial basis; a
 Holdings-consistent unrealized rollback is not yet implemented.
+
+The 6 Dec 2026 Overview hover fix restores verified daily realized amounts
+for accounts with undated performance totals. A closed position's confirmed
+trading balance carries forward from its final disposal while subsequent
+income retains its payment date. Between disposals, a fully evidenced ledger
+amount has an explicit ledger label when the broker's adjustment has no
+known date. A market-closed point valued from current
+Holdings also uses the Holdings P&L values.
+
+The 6 Dec 2026 transfer and intraday P&L fixes preserve each evidenced
+incoming transfer lot during account replay. Partial sales consume
+individual carried lots, so the split between realized and unrealized P&L
+uses the selected matcher. Total carried cost reconciles to the transfer.
+The 1W and 1M tooltips include realized trades when the corresponding
+holdings become effective, including the next trading-day opening for
+date-only fills.
 
 HSBC historical cash double count, 22 Sep 2026: the Overview equity curve showed
 roughly 1.5 times the real portfolio from late June to late August 2026, then
@@ -1531,7 +1603,7 @@ those daily signals on real minute bars; this is not minute-frequency model
 training. Adding technical indicators from local OHLCV would add derived
 features, not the missing external observations or independent accuracy proof.
 
-Documentation version: `v1.292.8`
+Documentation version: `v1.292.13`
 
 Price Field display-lattice expansion, 14 Sep 2026: every Price Field strategy
 now publishes one reusable 20-column by 24-row display lattice with 12 rows

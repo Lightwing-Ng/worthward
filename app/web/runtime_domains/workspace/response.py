@@ -1,15 +1,19 @@
 """Render the final workspace template from an evaluated workspace context.
 
-Code version: v0.4.1
+Code version: v0.6.1
 """
 
 from __future__ import annotations
+
+from app.services.analysis.comparisons import one_day_compare_exchange_windows
 
 
 def render_workspace_response(
     values: dict[str, object],
     ctx: object,
 ) -> object:
+    chart_trading_date = values["chart_trading_date_value"] or values["exact_start_value"]
+    tickers = [item.ticker for item in values["series"]]
     response = ctx.make_response(
         ctx.render_template(
             values["template_name"],
@@ -65,10 +69,14 @@ def render_workspace_response(
             exact_start=values["exact_start_value"],
             exact_end=values["exact_end_value"],
             format_display_date=ctx.format_display_date,
-            chart_trading_date=values["chart_trading_date_value"]
-            or values["exact_start_value"],
+            chart_trading_date=chart_trading_date,
+            us_session_windows=(
+                one_day_compare_exchange_windows(tickers, chart_trading_date)
+                if values["period"] == "1d"
+                else []
+            ),
             comparison_current_date=ctx.current_one_day_compare_trading_date(
-                [item.ticker for item in values["series"]],
+                tickers,
                 ctx.pd.Timestamp.now(tz="Asia/Shanghai"),
                 include_overnight=values["period"] == "1d" and values["include_overnight"],
             ).isoformat(),
@@ -158,6 +166,7 @@ def render_workspace_response(
                     "color-tokens",
                     "material-tokens",
                     "network",
+                    "storage",
                     "strategies",
                     "email-smtp",
                     "broker-access",

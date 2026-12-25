@@ -1,4 +1,4 @@
-/* Code version: v1.0.1 */
+/* Code version: v1.0.2 */
 import {
     expect,
     test,
@@ -63,7 +63,12 @@ test('preserves history filters, page, and scroll while binding an internal tran
         await route.fulfill({contentType: 'application/json', body: JSON.stringify({success: true})});
     });
     await page.setViewportSize({width: 889, height: 1_116});
-    await page.goto('/trade/investment');
+    const openHistory = async () => {
+        await page.goto('/trade/investment');
+        await expect(page.locator('#investment_startup')).toHaveJSProperty('hidden', true);
+        await expect(page.locator('#workspace_modal_overlay')).toBeHidden();
+    };
+    await openHistory();
 
     const bindingAlert = page.locator(
         '#history_table_wrap [data-investment-description-binding-alert]',
@@ -108,14 +113,15 @@ test('preserves history filters, page, and scroll while binding an internal tran
     await expect(brokerScopeTrigger).toHaveAttribute('aria-label', 'Broker filter: IBKR');
     await expect(page.locator('#history_table_wrap [data-investment-description-binding-alert]')).toHaveCount(0);
     await expect(page.locator('#history_table_wrap th[data-markdown-export-label="Description"]')).toHaveText('Description');
-    await page.goto('/trade/investment');
+    await openHistory();
 
     const descriptionFilterTrigger = page.locator(
         '#history_table_wrap [data-investment-description-filter-trigger]',
     );
     await expect(descriptionFilterTrigger).toHaveCount(1);
     await expect(descriptionFilterTrigger).toHaveAttribute('aria-label', 'Description filter: All');
-    await descriptionFilterTrigger.click({force: true});
+    await descriptionFilterTrigger.click();
+    await expect(descriptionFilterTrigger).toHaveAttribute('aria-expanded', 'true');
     const descriptionFilterDropdown = page.locator(
         '[data-investment-description-filter-dropdown]:not([hidden])',
     );
@@ -130,7 +136,8 @@ test('preserves history filters, page, and scroll while binding an internal tran
     );
     await unboundDescriptionOption.click();
     await expect(page.locator('#investment_history tr[data-investment-history-row]')).toHaveCount(1);
-    await descriptionFilterTrigger.click({force: true});
+    await descriptionFilterTrigger.click();
+    await expect(descriptionFilterTrigger).toHaveAttribute('aria-expanded', 'true');
     await descriptionFilterDropdown.locator('[data-investment-description-filter-option="all"]').click();
 
     const brokerTrigger = page.locator('#history_table_wrap [data-investment-broker-filter-trigger]');

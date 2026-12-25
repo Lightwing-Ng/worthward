@@ -1,6 +1,6 @@
 """Side-effect-isolated primitives for durable compute-job metadata.
 
-Code version: v1.2.0
+Code version: v1.3.0
 
 These helpers never initialize or migrate market, settings, or investment
 stores. Compute managers retain ownership of their domain-specific lifecycle.
@@ -62,6 +62,25 @@ def read_json_object(path: Path) -> dict:
     except (OSError, TypeError, ValueError):
         return {}
     return value if isinstance(value, dict) else {}
+
+
+def summarize_training_progress(progress: object, *, finished: bool = False) -> dict:
+    """Represent training as complete only after measured work and publication finish."""
+    if isinstance(progress, Mapping):
+        completed, total = progress.get("completed"), progress.get("total")
+        if type(completed) is int and type(total) is int and 0 <= completed <= total and total > 0:
+            percent = 100.0 if finished and completed == total else min(round(completed / total * 100, 1), 99.9)
+            return {"completed": completed, "total": total, "unit": "origins", "percent": percent}
+        if "completed" in progress or "total" in progress:
+            return {"percent": None}
+        percent = progress.get("percent")
+    else:
+        percent = None
+    if finished:
+        return {"percent": 100.0}
+    if type(percent) in (int, float) and 0 <= percent <= 100:
+        return {"percent": min(round(float(percent), 1), 99.9)}
+    return {"percent": None}
 
 
 def write_json_atomic(

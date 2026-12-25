@@ -1,4 +1,4 @@
-/* Code version: v1.0.2 */
+/* Code version: v1.0.3 */
 import {expect, test} from '@playwright/test';
 import {openBacktestParameterOverlay} from '../support/backtest-parameter-overlay-helper.mjs';
 import {expectBlurredLabel, expectFrostedBackdrop, glassPattern} from '../support/frosted-glass.mjs';

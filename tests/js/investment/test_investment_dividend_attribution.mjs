@@ -1,5 +1,5 @@
 /* HSBC dividend attribution controls and browser-write boundaries.
- * Code version: v1.0.0
+ * Code version: v1.0.1
  */
 
 import test from 'node:test';
@@ -78,7 +78,7 @@ test('user-confirmed attribution remains selectable and can be cleared', () => {
         source: {dividend_attribution_status: 'user_confirmed'},
     }));
 
-    assert.match(markup, /QQQI · CORP EVT PAYMENT SEC/);
+    assert.match(markup, /class="investment-transfer-link-current">CORP EVT PAYMENT SEC<\/span>/);
     assert.match(markup, /data-investment-dividend-attribution-ticker="QQQI"/);
     assert.match(markup, /<option[^>]+value="QQQI"[^>]*\bselected\b/);
     assert.match(markup, /<option[^>]+value=""/);

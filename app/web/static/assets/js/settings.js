@@ -1,12 +1,13 @@
-/* Code version: v0.28.9 */
+/* Code version: v0.29.1 */
 
 import {
     buildSettingsUrl,
     parseSettingsUrlState,
-} from './settings/url-state.js?v=settings-url-state-v0.2.0';
+} from './settings/url-state.js?v=settings-url-state-v0.3.0';
+import {attachStorageSettings} from './settings/storage.js?v=storage-v1.0.0';
 import {
     createSettingsStyleTokenController,
-} from './settings/style-token-controller.js?v=settings-style-token-controller-v1.4.4';
+} from './settings/style-token-controller.js?v=settings-style-token-controller-v1.4.5';
 
 (() => {
     const bootstrap = window.WORTHWARD_BOOTSTRAP = window.WORTHWARD_BOOTSTRAP || {};
@@ -1320,6 +1321,7 @@ import {
         attachSettingsSectionNavigation();
         attachLanguageMappingHandlers();
         attachCashEquivalentsHandlers();
+        attachStorageSettings(translateUi);
         // Module scripts execute after the classic app bootstrap. Hydrate here as well
         // so progressive Settings placeholders cannot remain in the Checking... state.
         void hydrateNetworkStatuses();

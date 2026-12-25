@@ -1,4 +1,4 @@
-/* Measured Holdings loading lifecycle. Code version: v1.0.2 */
+/* Measured Holdings loading lifecycle. Code version: v1.0.4 */
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -6,6 +6,9 @@ import {
     createInvestmentMetricsImportRuntime,
     waitForInvestmentLoadingPaint,
 } from '../../../app/web/static/assets/js/investment/runtime/metrics-import.js';
+import {
+    createInvestmentRangeTransferRuntime,
+} from '../../../app/web/static/assets/js/investment/runtime/range-transfer.js';
 import {
     createInvestmentStockHistoryFilterRuntime,
 } from '../../../app/web/static/assets/js/investment/runtime/stock-history-filters.js';
@@ -180,6 +183,30 @@ test('a replay failure or interruption never reports completion', async (t) => {
     assert.equal(runtime.state.investmentUrlStateApplying, undefined);
 });
 
+test('an optional intraday timeout does not signal a page interruption', async (t) => {
+    const runtime = prepareRuntime(t, {
+        INVESTMENT_OVERVIEW_INTRADAY_REQUEST_TIMEOUT_MS: 45000,
+        investmentOverviewIntradayCache: new Map(),
+        investmentOverviewIntradayInflight: new Map(),
+        normalizeInvestmentTicker: (ticker) => ticker,
+        isInvestmentOverviewIntradayEquityRange: () => false,
+        buildInvestmentRequestOptions: (options) => options,
+    });
+    let expireRequest;
+    window.setTimeout = (callback) => { expireRequest = callback; };
+    window.clearTimeout = () => {};
+    globalThis.fetch = (_url, {signal}) => new Promise((_, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), {once: true});
+    });
+
+    const api = createInvestmentRangeTransferRuntime(runtime);
+    const pending = api.loadInvestmentOverviewIntradayRows('QQQI', [], '1w');
+    expireRequest();
+    await assert.rejects(pending, {name: 'TimeoutError'});
+    assert.equal(runtime.investmentOverviewIntradayInflight.size, 0);
+    assert.equal(runtime.investmentOverviewIntradayCache.size, 0);
+});
+
 test('empty stored activity completes history and rendering work only after its empty view exists', async () => {
     const body = {innerHTML: ''};
     const updates = [];
@@ -217,6 +244,11 @@ test('modal reuse and dismissal restore fixed loading and ignore stale updates',
     api.updateInvestmentLoadingProgress({completed: 3, total: 4, label: 'Applying Holdings.'});
     assert.equal(updates.at(-1).value, 75);
     assert.equal(attributes.get('aria-valuetext'), '3 of 4 loading steps complete. Applying Holdings.');
+    api.updateInvestmentLoadingProgress({completed: 99_999_999, total: 100_000_000, label: 'Applying Holdings.'});
+    assert.equal(updates.at(-1).value, 99.9);
+    assert.equal(attributes.get('aria-valuetext'), '99999999 of 100000000 loading steps complete. Applying Holdings.');
+    api.updateInvestmentLoadingProgress({completed: 100_000_000, total: 100_000_000, label: 'Done.'});
+    assert.equal(updates.at(-1).value, 100);
     api.showInvestmentImportProgressModal();
     assert.equal(updates.at(-1).determinate, false);
     const importCopy = runtime.workspaceModalOverlayCopy.textContent;

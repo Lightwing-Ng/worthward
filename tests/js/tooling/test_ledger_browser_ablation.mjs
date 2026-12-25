@@ -1,4 +1,4 @@
-/* Guard isolated browser accounting inputs and preserve numerical evidence. Code version: v1.1.0 */
+/* Guard isolated browser accounting inputs and preserve numerical evidence. Code version: v1.1.1 */
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -57,10 +57,10 @@ test('report guards reject data-store aliases and preserve prior evidence', (t) 
 });
 
 test('observation hook retains the original accounting code and rejects ambiguous targets', () => {
-    const source = 'const runtime = {state: {}};\nconst balance = calculateActualLedger();\n    // Load and render transactions\nfetchActualData();';
+    const source = fs.readFileSync(path.join(ROOT, 'app/web/static/assets/js/investment.js'), 'utf8');
     const instrumented = instrumentEntry(source);
-    assert(instrumented.includes('const balance = calculateActualLedger();'));
-    assert(instrumented.includes('fetchActualData();'));
+    assert(instrumented.includes('void startInvestmentBootstrap();'));
+    assert(instrumented.indexOf('originalAuditMetrics.apply(this, args)') < instrumented.indexOf('void startInvestmentBootstrap();'));
     assert(instrumented.includes('originalAuditMetrics.apply(this, args)'));
     assert.throws(() => instrumentEntry(source + source), /ambiguous/);
     assert.throws(() => instrumentEntry('unrelated module'), /ambiguous/);

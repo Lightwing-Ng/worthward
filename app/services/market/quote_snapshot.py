@@ -1,6 +1,6 @@
 """Select US observations at their exchange time and share them across pages.
 
-Code version: v1.0.0
+Code version: v1.1.0
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ from app.core.markets.calendar import (
 from app.core.markets.identity import infer_ticker_market
 
 MAX_LIVE_AGE_SECONDS = 180
+FOREGROUND_REUSE_SECONDS = 2
 NEW_YORK = "America/New_York"
 LOGGER = logging.getLogger(__name__)
 Quote = dict[str, object]
@@ -107,7 +108,7 @@ class QuoteSnapshots:
         self.cache: dict[str, tuple[float, tuple[str, str, str], pd.Timestamp, Quote]] = {}
         self.inflight: dict[tuple, Future] = {}
 
-    def load(self, symbols: list[str]) -> tuple[list[Quote], pd.Timestamp]:
+    def load(self, symbols: list[str], *, refresh: bool = False) -> tuple[list[Quote], pd.Timestamp]:
         started = time.monotonic()
         now = pd.Timestamp.now(tz="UTC")
         scope = quote_scope(now)
@@ -125,9 +126,12 @@ class QuoteSnapshots:
                 del self.cache[symbol]
             for symbol in dict.fromkeys(symbols):
                 if symbol in self.cache:
-                    _, _, stamp, quote = self.cache[symbol]
+                    at, _, stamp, quote = self.cache[symbol]
                     current = classify_observation(quote, now, scope)
-                    if current and current.get("status") == quote.get("status"):
+                    # An opening or restored page may need a newer observation
+                    # than the ordinary poll cache. Still share simultaneous wakes.
+                    reusable = not refresh or started - at < FOREGROUND_REUSE_SECONDS
+                    if reusable and current and current.get("status") == quote.get("status"):
                         hits[symbol] = current
                         stamps.append(stamp)
                         continue

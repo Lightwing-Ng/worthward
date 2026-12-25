@@ -1,7 +1,7 @@
 /**
  * Stock-details state and transaction-history filters.
  *
- * Code version: v1.7.0
+ * Code version: v1.7.1
  * - Fixed: Refresh splitter constraints after releasing the temporary view height.
  * - Changed: The portfolio summary opens independently within Holdings.
  * - Changed: Stock details renders reconciled total-equity allocation percentages.
@@ -946,6 +946,12 @@ function buildStockDetailsAllocationState(pointRecord, tickerSummary, activeTick
         };
     }
 
+const stockDetailsAllocationPercentFormatter = new Intl.NumberFormat('en-US', {
+    style: 'percent',
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+});
+
 function renderInvestmentStockDetailsAllocation(pointRecord, tickerSummary) {
         const card = runtime.investmentStockDetailsPanel?.querySelector('[data-investment-stock-allocation]');
         const bar = card?.querySelector('[data-investment-stock-allocation-bar]');
@@ -954,11 +960,18 @@ function renderInvestmentStockDetailsAllocation(pointRecord, tickerSummary) {
         runtime.state.stockDetailsDonutAnimationCancel = null;
         const allocation = buildStockDetailsAllocationState(pointRecord, tickerSummary);
         const isReady = allocation.status === 'ready';
-        const formatPercent = (ratio) => new Intl.NumberFormat('en-US', {
-            style: 'percent',
-            minimumFractionDigits: 2,
-            maximumFractionDigits: 2,
-        }).format(ratio);
+        const renderKey = [
+            allocation.status,
+            allocation.date,
+            allocation.ticker,
+            isReady ? allocation.cashRatio : '',
+            isReady ? allocation.tickerRatio : '',
+            isReady ? allocation.otherRatio : '',
+            allocation.denominator === null ? '' : allocation.denominator,
+        ].join('|');
+        if (card.dataset.allocationRenderKey === renderKey) return;
+        card.dataset.allocationRenderKey = renderKey;
+        const formatPercent = (ratio) => stockDetailsAllocationPercentFormatter.format(ratio);
         card.dataset.status = allocation.status;
         card.dataset.date = allocation.date;
         card.dataset.ticker = allocation.ticker;
@@ -1351,7 +1364,7 @@ function updateInvestmentLoadingProgress({completed, total, label, owner = null}
         if (runtime.state.investmentPageDisposed) return;
         if (owner && runtime.state.investmentLoadingModalOwner !== owner) return;
         if (
-            !Number.isInteger(completed) || !Number.isInteger(total)
+            !Number.isSafeInteger(completed) || !Number.isSafeInteger(total)
             || total <= 0 || completed < 0 || completed > total
         ) return;
         const copy = `${completed} of ${total} loading steps complete. ${label}`;
@@ -1360,7 +1373,7 @@ function updateInvestmentLoadingProgress({completed, total, label, owner = null}
         }
         window.WORTHWARD_LOADING_INDICATOR?.setProgress(runtime.workspaceModalOverlayIcon, {
             determinate: true,
-            value: completed / total * 100,
+            value: completed === total ? 100 : Math.min(99.9, completed / total * 100),
             label: `${runtime.INVESTMENT_LOADING_MODAL_TITLE}. ${copy}`,
         });
         runtime.workspaceModalOverlayIcon?.setAttribute('aria-valuetext', copy);

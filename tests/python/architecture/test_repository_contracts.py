@@ -1,6 +1,6 @@
 """Repository documentation, cache-version, and isolation contracts.
 
-Code version: v1.9.3
+Code version: v1.9.6
 """
 
 from __future__ import annotations
@@ -539,3 +539,10 @@ def test_investment_runtime_entry_version_matches_source() -> None:
     match = re.search(r"entry:\s*['\"](v\d+\.\d+\.\d+)['\"]", _read(path))
     assert match is not None
     assert match.group(1) == _code_version(path)
+
+
+def test_investment_exported_module_versions_match_source() -> None:
+    exports = re.compile(r"""export const (\w+_MODULE_VERSION) = ['"](v\d+\.\d+\.\d+)['"]""")
+    for path in (JAVASCRIPT_ROOT / "investment").glob("*.js"):
+        for name, version in exports.findall(_read(path)):
+            assert version == _code_version(path), f"Stale {name} in {path.name}"

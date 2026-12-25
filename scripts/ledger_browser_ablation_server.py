@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Serve the real Investment page from guarded disposable audit inputs.
 
-Code version: v1.0.0
+Code version: v1.1.0
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from app.core.store_paths import protected_store_paths  # noqa: E402
 from scripts.audit_investment_storage_ablation import path_is_within  # noqa: E402
 
 
@@ -42,7 +43,7 @@ def main() -> int:
     args = parser.parse_args()
     manifest = json.loads(args.manifest.read_text())
     protected = [
-        PROJECT_ROOT / "settings_store", PROJECT_ROOT / "market_store",
+        *protected_store_paths(PROJECT_ROOT),
         *[Path(value) for value in manifest.get("protected_roots", [])],
     ]
     protected = [path.resolve() for path in protected]

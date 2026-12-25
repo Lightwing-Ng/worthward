@@ -1,8 +1,10 @@
 /**
  * Authoritative snapshot, reconciliation, and transaction-state utilities.
  *
- * Code version: v1.8.1
+ * Code version: v1.9.0
  * - Fixed: Preserve evidenced per-lot transfer basis during scoped and boundary replay.
+ * - Added: Independently verified daily replay can resolve an undated performance total.
+ * - Added: Unresolved closed reports can expose separately identified daily ledger evidence.
  * - Added: Reuse evidenced net sell proceeds in portfolio lot attribution.
  * - Changed: Position-boundary helpers use a cohesive injected utility factory.
  * - Fixed: Omitted current positions retain scoped historical boundary evidence for P&L replay.
@@ -597,6 +599,8 @@ export function createInvestmentReconciliationUtils(runtime) {
         status,
         source,
         sourceCurrency,
+        realizedReplayComplete = false,
+        closedPositionActivityComplete = false,
         transactions = [],
     }) {
         const hasPerformance = Boolean(
@@ -652,17 +656,44 @@ export function createInvestmentReconciliationUtils(runtime) {
         const proposedRealizedPnlLocal = hasPerformance
             ? baselineRealizedPnlLocal + incrementalRealizedPnlLocal
             : Number(scopeState?.realizedPnl) || 0;
-        const baselineDate = transactions.filter((txn) => {
+        const baselineDisposalDates = transactions.filter((txn) => {
             const txnScope = getTransactionLotScope(txn);
             const date = normalizeLedgerDate(txn?.date);
             return txnScope.broker === scope?.broker && txnScope.accountToken === scope?.accountToken
                 && txnScope.ticker === scope?.ticker && txnScope.currency === scope?.currency
                 && ['sell', 'transfer_out'].includes(getNormalizedTransactionType(txn))
-                && date && (!normalizedPerformanceAsOf || date <= normalizedPerformanceAsOf);
-        }).map((txn) => normalizeLedgerDate(txn.date)).sort().at(-1) || normalizedPerformanceAsOf;
+                && date;
+        }).map((txn) => normalizeLedgerDate(txn.date)).sort();
+        const firstDisposalDate = normalizeLedgerDate(scopeState?.firstDisposalDate);
+        const lastDisposalDate = normalizeLedgerDate(scopeState?.lastDisposalDate);
+        const baselineDate = baselineDisposalDates.filter((date) => (
+            !normalizedPerformanceAsOf || date <= normalizedPerformanceAsOf
+        )).at(-1) || normalizedPerformanceAsOf;
+        const replayDailyEntries = Object.entries(scopeState?.realizedPnlByDate || {});
+        const replayDailyTotal = replayDailyEntries.reduce((total, [, amount]) => total + Number(amount), 0);
+        const sameCurrencyAmount = (left, right) => (
+            Number.isFinite(left) && Number.isFinite(right)
+            && Math.abs(left - right) <= 1e-9
+        );
+        const verifiedUndatedLedgerTimeline = Boolean(
+            hasPerformance && !normalizedPerformanceAsOf
+            && status === 'complete' && realizedReplayComplete
+            && sourceCurrency === scope?.currency
+            && replayDailyEntries.every(([date, amount]) => (
+                date === normalizeLedgerDate(date) && Boolean(date)
+                && typeof amount === 'number' && Number.isFinite(amount)
+            ))
+            && sameCurrencyAmount(replayDailyTotal, Number(scopeState?.realizedPnl))
+        );
+        const recoveredUndatedTimeline = verifiedUndatedLedgerTimeline
+            && sameCurrencyAmount(replayDailyTotal, proposedRealizedPnlLocal);
         const dailyRealizedPnlLocal = {};
         if (status === 'complete') {
-            if (hasPerformance) {
+            if (recoveredUndatedTimeline) {
+                replayDailyEntries.forEach(([date, amount]) => {
+                    addInvestmentRealizedPnlByDate(dailyRealizedPnlLocal, date, amount);
+                });
+            } else if (hasPerformance) {
                 if (normalizedPerformanceAsOf) {
                     addInvestmentRealizedPnlByDate(
                         dailyRealizedPnlLocal,
@@ -695,7 +726,7 @@ export function createInvestmentReconciliationUtils(runtime) {
         const arithmeticDifference = proposedRealizedPnlLocal - (
             baselineRealizedPnlLocal + incrementalRealizedPnlLocal
         );
-        const timelineDifference = hasPerformance && !normalizedPerformanceAsOf
+        const timelineDifference = hasPerformance && !normalizedPerformanceAsOf && !recoveredUndatedTimeline
             ? 0
             : sumInvestmentRealizedPnlByDate(dailyRealizedPnlLocal) - proposedRealizedPnlLocal;
         const arithmeticValid = (
@@ -719,9 +750,25 @@ export function createInvestmentReconciliationUtils(runtime) {
                 || seed?.replay?.reason
                 || 'realized_pnl_reconciliation_invariant_failed'
             );
+        // A closed-position bound identifies only the cumulative terminal amount.
+        // Independently verified ledger dates retain their own provenance when
+        // the broker report still has an unresolved monetary difference.
+        const closedPositionRealizedWindow = valid && hasPerformance && !normalizedPerformanceAsOf
+            && !recoveredUndatedTimeline && closedPositionActivityComplete
+            && firstDisposalDate && lastDisposalDate && isFlatPosition(scopeState?.shares)
+            ? {firstDisposalDate, lastDisposalDate}
+            : null;
         return {
             schemaVersion: 'v1',
             baselineDate,
+            firstDisposalDate,
+            lastDisposalDate,
+            // This bounds an unresolved closed-position cumulative balance;
+            // it does not date the calibration or assign a gain to the last sale.
+            closedPositionRealizedWindow,
+            ledgerRealizedPnlByDateLocal: closedPositionRealizedWindow && verifiedUndatedLedgerTimeline
+                ? Object.fromEntries(replayDailyEntries)
+                : null,
             broker: scope?.broker || '',
             account: scope?.accountId || scope?.accountToken || '',
             ticker: scope?.ticker || '',
@@ -761,7 +808,7 @@ export function createInvestmentReconciliationUtils(runtime) {
                     Number(Number(value).toFixed(12)),
                 ]))
                 : {},
-            timelineCoverage: hasPerformance && !normalizedPerformanceAsOf
+            timelineCoverage: hasPerformance && !normalizedPerformanceAsOf && !recoveredUndatedTimeline
                 ? 'latest_only'
                 : 'complete',
             arithmeticCheck: {
@@ -1061,6 +1108,7 @@ export function createInvestmentReconciliationUtils(runtime) {
                 realizedTotal,
                 currency: String(snapshot.currency || getTickerQuoteCurrency(normalizedTicker)).trim().toUpperCase(),
                 includesNonperformance: snapshot.realized_total_includes_nonperformance === true,
+                calibrationSource: String(snapshot.calibration_source || '').trim(),
             };
         });
         return normalizedSnapshot;

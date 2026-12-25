@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Preview, benchmark, and explicitly publish a lossless SQLite investment ledger.
 
-Code version: v1.0.0
+Code version: v1.1.0
 """
 
 from __future__ import annotations
@@ -24,6 +24,8 @@ from time import perf_counter
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
+
+from app.core.store_paths import protected_store_paths, resolve_store_paths  # noqa: E402
 
 
 def _hash_file(path: Path) -> str:
@@ -97,8 +99,9 @@ def _benchmark(storage, sqlite_store, root: Path, parquet: Path, sqlite: Path, r
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--source", type=Path, default=PROJECT_ROOT / "settings_store/investment.parquet")
-    parser.add_argument("--target", type=Path, default=PROJECT_ROOT / "settings_store/investment.sqlite3")
+    stores = resolve_store_paths(PROJECT_ROOT)
+    parser.add_argument("--source", type=Path, default=stores.settings / "investment.parquet")
+    parser.add_argument("--target", type=Path, default=stores.settings / "investment.sqlite3")
     parser.add_argument("--apply", action="store_true", help="Publish only after full validation; retain the source.")
     parser.add_argument("--benchmark-runs", type=int, default=7)
     parser.add_argument("--report", type=Path, help="Write local JSON evidence outside protected stores.")
@@ -110,7 +113,7 @@ def main() -> int:
         parser.error("--benchmark-runs must be between 1 and 100.")
     report_path = args.report.expanduser().resolve() if args.report else None
     if report_path:
-        protected = [source.parent, target.parent, PROJECT_ROOT / "settings_store", PROJECT_ROOT / "market_store"]
+        protected = [source.parent, target.parent, *protected_store_paths(PROJECT_ROOT)]
         report_key = str(report_path).casefold()
         if any(
             report_key == str(path.resolve()).casefold()

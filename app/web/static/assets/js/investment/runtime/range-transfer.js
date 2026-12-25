@@ -1,8 +1,9 @@
 /**
  * Range controls and internal-transfer matching.
  *
- * Code version: v1.3.0
+ * Code version: v1.3.1
  * - Changed: Keep each quote at its observed minute and record valuation time separately.
+ * - Fixed: Let history use its daily-price fallback when intraday prices time out.
  * - Fixed: Measure the Overview range pill before its first visible frame.
  * - Fixed: Extended-hours equity connects one live endpoint to the completed regular curve.
  * - Fixed: A pill selection moves the pill in the click's own task and no longer hides
@@ -17,7 +18,7 @@
  * - Added: Extracted from the Investment workspace composition root.
  */
 
-import {createHoldingsComparison} from './holdings-comparison.js?v=investment-holdings-comparison-v1.0.0';
+import {createHoldingsComparison} from './holdings-comparison.js?v=investment-holdings-comparison-v1.0.1';
 
 export function createInvestmentRangeTransferRuntime(runtime) {
     const comparison = createHoldingsComparison(runtime);
@@ -585,7 +586,9 @@ async function loadInvestmentOverviewIntradayRows(ticker, dayKeys = [], range = 
         const requestPromise = (async () => {
             const abortController = new AbortController();
             const timeoutId = window.setTimeout(
-                () => abortController.abort(),
+                () => abortController.abort(new DOMException(
+                    `Timed out loading intraday prices for ${normalizedTicker}.`, 'TimeoutError',
+                )),
                 runtime.INVESTMENT_OVERVIEW_INTRADAY_REQUEST_TIMEOUT_MS,
             );
             const dayQuery = requestedDays ? `&days=${encodeURIComponent(requestedDays)}` : '';

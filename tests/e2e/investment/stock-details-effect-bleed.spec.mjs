@@ -1,9 +1,14 @@
-/* Code version: v1.4.1
+/* Code version: v1.4.11
  * The inline Holdings share drawer follows its owning row.
  */
 import {expect, test} from '@playwright/test';
 import {expectFrostedBackdrop, glassPattern} from '../support/frosted-glass.mjs';
 import {mockInvestmentReadApis, setSidebarExpanded} from '../critical_flows/support.mjs';
+
+async function expectHoldingsReady(page) {
+    await expect(page.locator('#investment_startup')).toHaveJSProperty('hidden', true);
+    await expect(page.locator('#investment_holdings_panel .investment-holdings-summary-row')).toBeVisible();
+}
 
 const mockStockDetails = async (page, extraTickers = []) => {
     await mockInvestmentReadApis(page, {
@@ -39,7 +44,7 @@ for (const colorScheme of ['light', 'dark']) {
         await mockStockDetails(page, Array.from({length: 28}, (_, i) => `POS${i + 1}`));
         await page.goto('/trade/investment?view=holdings&ticker=DRAM&range=ytd');
         await setSidebarExpanded(page, false);
-        await expect(page.locator('#investment_holdings_panel .investment-holdings-summary-row')).toBeVisible();
+        await expectHoldingsReady(page);
         await expect(page.locator('[data-investment-holding-detail="DRAM"]')).toHaveCount(1);
         await page.evaluate(() => document.fonts.ready);
         const holdings = '#investment_holdings_panel .investment-holdings-table-shell';
@@ -57,7 +62,7 @@ for (const colorScheme of ['light', 'dark']) {
         for (const selector of [holdings, '.investment-stock-details-table-shell', '#history_table_wrap']) {
             if (selector === '#history_table_wrap') {
                 await page.goto('/trade/investment?view=holdings');
-                await expect(page.locator('#investment_holdings_panel .investment-holdings-summary-row')).toBeVisible();
+                await expectHoldingsReady(page);
             }
             const shell = page.locator(selector);
             const header = shell.locator(':scope > [data-table-header]');
@@ -88,7 +93,8 @@ for (const colorScheme of ['light', 'dark']) {
                 await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
                 return Math.abs(node.lastElementChild.getBoundingClientRect().top - node.getBoundingClientRect().top);
             }), {message: selector}).toBeLessThanOrEqual(1);
-            await expectFrostedBackdrop(header, `${selector} > [data-table-header]`);
+            const target = selector === holdings ? header.locator('.investment-holdings-summary-table') : header;
+            await expectFrostedBackdrop(target, `${selector} > [data-table-header]`);
         }
     });
 
@@ -99,10 +105,10 @@ for (const colorScheme of ['light', 'dark']) {
         await page.goto('/trade/investment?view=holdings&summary=expanded&summary-range=3m');
         await setSidebarExpanded(page, false);
 
-        const summary = page.locator('.investment-holdings-table[data-table-header] .investment-holdings-summary-row');
+        const summary = page.locator('.investment-holdings-summary-table .investment-holdings-summary-row');
         const overview = page.locator('.investment-holdings-overview-content');
         await expect(overview.locator('#investmentEquityChart')).toHaveAttribute('data-investment-chart-ready', '1');
-        await expect(page.locator('#investment_holdings_panel .investment-holdings-summary-row')).toBeVisible();
+        await expectHoldingsReady(page);
         await page.evaluate(() => document.fonts.ready);
         await overview.waitFor({state: 'visible'});
         const [row, chart] = await Promise.all([summary.boundingBox(), overview.boundingBox()]);
@@ -131,6 +137,41 @@ for (const colorScheme of ['light', 'dark']) {
     });
 }
 
+for (const [width, colorScheme] of [[885, 'light'], [1_280, 'dark'], [390, 'dark']]) {
+    test(`matches the fixed Holdings and ticker collapse buttons at ${width}px`, async ({page}) => {
+        await page.setViewportSize({width, height: 1_060});
+        await page.emulateMedia({colorScheme, reducedMotion: 'reduce'});
+        await mockStockDetails(page);
+        await page.goto('/trade/investment?view=holdings&summary=expanded&ticker=DRAM&range=ytd');
+        await setSidebarExpanded(page, false);
+        await expectHoldingsReady(page);
+        const summary = page.getByRole('button', {name: 'Portfolio overview', exact: true});
+        const ticker = page.getByRole('button', {name: 'Collapse DRAM details', exact: true});
+        const style = button => button.evaluate(node => {
+            const box = node.getBoundingClientRect();
+            const base = getComputedStyle(node);
+            const icon = getComputedStyle(node, '::before');
+            return {
+                center: box.left + box.width / 2,
+                paint: [base.width, base.height, base.borderRadius, base.background, base.boxShadow,
+                    base.backdropFilter, base.color, icon.width, icon.height, icon.maskImage, icon.transform],
+            };
+        });
+        await expect(summary).toHaveAttribute('aria-expanded', 'true');
+        await expect(ticker).toBeVisible();
+        await expect.poll(async () => {
+            const upper = await style(summary);
+            const lower = await style(ticker);
+            return Math.abs(upper.center - lower.center);
+        }).toBeLessThanOrEqual(1);
+        const upper = await style(summary);
+        expect(upper.paint.slice(0, 3)).toEqual(['24px', '24px', '50%']);
+        expect(upper.paint.slice(4, 6)).toEqual(['none', 'none']);
+        expect(upper.paint.slice(7, 9)).toEqual(['10px', '6px']);
+        expect((await style(ticker)).paint).toEqual(upper.paint);
+    });
+}
+
 test('opens the Holdings summary independently of the single expanded ticker', async ({page}) => {
     await page.setViewportSize({width: 836, height: 1_230});
     await page.emulateMedia({reducedMotion: 'reduce'});
@@ -140,9 +181,10 @@ test('opens the Holdings summary independently of the single expanded ticker', a
 
     const panel = page.locator('#investment_holdings_panel');
     const scroll = panel.locator('.investment-holdings-table-scroll');
+    const summaryGroup = panel.locator('table[data-table-header] > thead > .investment-holdings-summary-group');
     const summary = panel.locator('table[data-table-header] .investment-holdings-summary-row');
     const summaryValue = summary.locator('[data-investment-live-field="summary_market_value"]');
-    const summaryDetails = panel.locator('table[data-table-header] > thead > tr[data-investment-holdings-overview-row]');
+    const summaryDetails = summaryGroup.locator(':scope > td > .investment-holdings-summary-table + [data-investment-holdings-overview-row]');
     const tickerDetails = scroll.locator('tr[data-investment-holding-detail]');
     const euv = tickerDetails.filter({has: page.locator('#stock_panel .investment-stock-details-price-chart-card')});
     const dramRow = scroll.locator('tr[data-investment-holdings-ticker="DRAM"]');
@@ -163,11 +205,28 @@ test('opens the Holdings summary independently of the single expanded ticker', a
         await expect(host).toHaveCSS('pointer-events', 'none', before);
         await expect(host).toHaveCSS('transform', /^matrix\(-1, 0, 0, -1,/, before);
     };
+    const expectAlignedPlotAxes = () => expect.poll(() => panel.evaluate((element) => {
+        const selectors = [
+            '#investment_equity_chart canvas',
+            '#stock_panel .investment-stock-details-price-chart-canvas',
+        ];
+        const plots = selectors.map((selector) => {
+            const canvas = element.querySelector(selector);
+            const chart = canvas && window.Chart?.getChart(canvas);
+            if (!chart?.chartArea || !chart.scales?.y) return null;
+            const bounds = canvas.getBoundingClientRect();
+            const scale = bounds.width / chart.width;
+            return [chart.chartArea.left, chart.chartArea.right, chart.scales.y.right]
+                .map((position) => bounds.left + position * scale);
+        });
+        if (plots.some((plot) => !plot)) return Number.POSITIVE_INFINITY;
+        return Math.max(...plots[0].map((position, index) => Math.abs(position - plots[1][index])));
+    })).toBeLessThanOrEqual(1);
 
     await expect(page.locator('#investment_view_chart')).toHaveCount(0);
     await expect(summaryDetails).toBeHidden();
     await expect(euv).toHaveAttribute('data-investment-holding-detail', 'EUV');
-    await expectNoChevron(summaryIndicator);
+    await expectNoChevron(overviewButton);
     await overviewButton.press('Enter');
     await expect(overviewButton).toHaveAttribute('aria-expanded', 'true');
     await expect(summaryDetails).toBeVisible();
@@ -181,13 +240,27 @@ test('opens the Holdings summary independently of the single expanded ticker', a
     await expectExpandedChevron(euvCollapse);
     await summaryValue.click();
     await expect(summaryDetails).toBeVisible();
-    await expectExpandedChevron(summaryIndicator);
+    await expectExpandedChevron(overviewButton);
     await expect(summaryDetails.locator('#investment_equity_chart canvas')).toBeVisible();
     await expect(summaryDetails.locator('#investment_dummy_chart')).toBeVisible();
     await expect(scroll.locator('[data-investment-holdings-overview-row]')).toHaveCount(0);
-    await expect(summaryDetails.locator(':scope > td')).toHaveAttribute('colspan', '9');
-    await expect(summary).toHaveJSProperty('sectionRowIndex', 1);
-    await expect(summaryDetails).toHaveJSProperty('sectionRowIndex', 2);
+    await expect(summaryGroup).toHaveJSProperty('sectionRowIndex', 1);
+    await expect(summaryGroup.locator(':scope > td')).toHaveAttribute('colspan', '9');
+    await expect(summaryGroup.locator('.investment-holdings-summary-table > tbody > tr > td')).toHaveCount(9);
+    expect(await summaryGroup.evaluate((group) => {
+        const groupBounds = group.getBoundingClientRect();
+        const detailBounds = group.querySelector('[data-investment-holdings-overview-row]').getBoundingClientRect();
+        return detailBounds.top >= groupBounds.top && detailBounds.bottom <= groupBounds.bottom + 1;
+    })).toBe(true);
+    await summaryDetails.locator('label[for="investment_equity_range_3m"]').click();
+    await expect(summaryDetails.locator('#investment_equity_range_3m')).toBeChecked();
+    await expect(summary.locator('[data-investment-holdings-overview-toggle]')).toHaveAttribute('aria-expanded', 'true');
+    await expect(summaryDetails).toBeVisible();
+    await expectAlignedPlotAxes();
+    await page.setViewportSize({width: 1_024, height: 1_230});
+    await expectAlignedPlotAxes();
+    await page.setViewportSize({width: 836, height: 1_230});
+    await expectAlignedPlotAxes();
     await expect(tickerDetails).toHaveCount(1);
     await expect(tickerDetails).toHaveAttribute('data-investment-holding-detail', 'EUV');
     await expect.poll(() => panel.evaluate((element) => {
@@ -210,13 +283,15 @@ test('opens the Holdings summary independently of the single expanded ticker', a
     await expect(dramCollapse).toHaveAttribute('aria-controls', 'stock_panel');
     await expectExpandedChevron(dramCollapse);
     await expect(summaryDetails).toBeVisible();
+    await expectAlignedPlotAxes();
     await summaryValue.click();
     await expect(summaryDetails).toBeHidden();
-    await expectNoChevron(summaryIndicator);
+    await expectNoChevron(overviewButton);
     await expect(tickerDetails).toHaveAttribute('data-investment-holding-detail', 'DRAM');
 
     await summaryValue.click();
     await expect(summaryDetails).toBeVisible();
+    await expectAlignedPlotAxes();
     const expectDramCollapsed = async () => {
         await expect(tickerDetails).toHaveCount(0);
         await expect(dramCollapse).toBeHidden();
@@ -258,7 +333,7 @@ test('keeps both Holdings plots aligned while the narrow table scrolls horizonta
         return Math.max(...plots[0].map((value, index) => Math.abs(value - plots[1][index])));
     })).toBeLessThanOrEqual(0.5);
     await assertAligned();
-    const summary = panel.locator('[data-investment-holdings-overview-row]');
+    const summary = panel.locator('.investment-holdings-summary-group');
     await expect(summary.locator('#investment_equity_chart canvas')).toBeVisible();
     const initialLeft = await summary.locator('.investment-holdings-overview-content').evaluate(
         (element) => element.getBoundingClientRect().left,
@@ -327,6 +402,11 @@ test('moves adjacent Holdings rows during expansion and collapse without horizon
     ))).toBe(0);
 
     await expect(ticker).toBeVisible();
+    await expect(page.locator('#workspace_modal_overlay')).toBeHidden();
+    await expect.poll(() => page.locator('#investment_view_surface').evaluate((surface) => ({
+        height: surface.style.height,
+        overflow: surface.style.overflow,
+    }))).toEqual({height: '', overflow: ''});
     await expect.poll(() => scroll.evaluate((element) => (
         element.scrollHeight - element.clientHeight
     ))).toBeGreaterThan(0);
@@ -486,7 +566,7 @@ test('keeps the clicked ticker visible when switching after scrolling past an ex
     const aaplLink = aaplRow.locator('[data-investment-stock-link]');
     await expect(scroll.locator('[data-investment-holding-detail="DRAM"]')).toBeVisible();
     // The first visible detail can still be replaced by the final startup render.
-    await expect(page.locator('#investment_holdings_panel .investment-holdings-summary-row')).toBeVisible();
+    await expectHoldingsReady(page);
     await expect(page.locator('#workspace_modal_overlay')).toBeHidden();
     await page.evaluate(() => document.fonts.ready);
     await aaplRow.evaluate((row) => {

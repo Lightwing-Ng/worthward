@@ -1,6 +1,6 @@
 """Investment import domain: records.
 
-Code version: v0.2.0
+Code version: v0.2.1
 """
 
 from __future__ import annotations

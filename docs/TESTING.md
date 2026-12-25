@@ -1,6 +1,6 @@
 # Testing guide
 
-Documentation version: `v1.105.0`
+Documentation version: `v1.105.4`
 
 ## Historical test copies
 
@@ -57,6 +57,15 @@ Investment helper extractions and module-version changes include
 JavaScript and browser tests. The architecture checks enforce the 100 KiB
 first-party code limit and verify every imported-module, template, and browser
 resource cache key against its source version.
+
+Investment checks compare each exported module version with its source header.
+The Stock details hover test sends 24 pointer events in one frame and requires
+exactly one draw, zero full chart updates, and the final pointer position.
+A second assertion moves the chart 12 pixels with its dimensions unchanged.
+The guide must remain within one pixel of the pointer before and after the move.
+Overview checks include a Hong Kong live value outside the previous scale,
+immediate P&L for indexed dates, and deferred replay for dates whose quantities
+can change after a later split.
 
 Price comparison range changes replace canvases before the scheduled chart
 initialization frame. Before inspecting chart internals, browser tests wait for
@@ -133,6 +142,9 @@ tests; it does not start a browser or tagged local-model integration.
 # Explicitly run real model integration tests.
 ./scripts/check.sh --group python --group e2e --ml only
 
+# Run the task progress boundary regressions selected by the Quality gate.
+./scripts/check.sh --group e2e --ml include --e2e-grep '@task-progress\b'
+
 # Complete validation, including real models and global coverage floors.
 ./scripts/check.sh --full
 ```
@@ -147,6 +159,11 @@ ordinary checks, as do small deterministic classic-indicator and neighbor
 calculations. A browser test that renders a forecasting model remains tagged even
 when it intercepts the separate training-history API. New tests must classify
 actual computation rather than relying on names or elapsed time.
+
+The Quality gate also runs `@task-progress` directly through the isolated
+Playwright runner, which includes any matching `@ml` tests. It requires the
+LSTM, neural Price Field, and Holdings boundary cases to appear in the run
+report and fails if any selected case is skipped.
 
 `critical_flows/*.mjs` are imported by `critical-flows.spec.mjs` and are not
 independent Playwright entrypoints. Selecting only `tests/e2e/investment`
@@ -1263,7 +1280,9 @@ assets that still exist in the working tree, then builds fixed daily,
 one-minute, profile, and market-cap fixtures inside
 `test-results/runtime-store`. It points the market store, settings store, and
 `WORTHWARD_COMPUTE_ROOT` at that isolated runtime, overriding any inherited
-compute root, and disables remote market access for the process. Both LSTM and
+compute root, and disables remote market access for the process. The test-only
+app entrypoint supplies explicit disabled results for the external Network
+self-check probes. Both LSTM and
 neural Price Field training histories therefore stay outside the user's compute
 workspace. Browser checks
 therefore use the same deterministic history on local machines and clean GitHub
@@ -1366,19 +1385,23 @@ with `verify=False`, an unverified SSL context, or a process-wide TLS patch.
 
 - Current CLI OAuth and supported SDK response shapes are covered without
   making a real broker request.
-- A regular-session CLI quote remains usable when the provider omits a quote
-  timestamp. The timestamp stays explicitly unknown while the independently
-  known New York session date is retained.
+- An untimed regular-session CLI quote requires a timestamped trade lookup
+  or a verified provider fallback. Neither receipt time nor the trading date
+  supplies an observation time.
 - Provider timestamps are converted to New York display time before reaching
   the Investment frontend.
 - Overnight, pre-market, regular, and post-market selection, transport failure,
   non-US and off-session short circuits, per-ticker yfinance fallback, and mixed
   provider provenance are deterministic regressions.
 - Overnight regressions preserve the next NYSE trading date across the 20:00
-  boundary and reject Friday and Saturday windows. Longbridge provenance is
-  required for an overnight pulse; when Longbridge is unavailable, Holdings
-  may retain the latest yfinance post-market quote without displaying a live
-  overnight marker.
+  boundary and reject Friday and Saturday evening windows. A zero-volume
+  Longbridge reset cannot displace a timestamped post-market observation.
+  A live marker requires a verified, current observation from a supported
+  source.
+- Holdings browser checks cross the Sunday open while a secondary response
+  is pending. Verify the live row and aggregate value, the last available
+  state on failure, and recovery after a cached page is restored. Prices
+  also rechecks the session on restoration while a history request is pending.
 - Browser coverage verifies the actual loaded `stock-details.js` resource URL
   and module version, preventing a stale cache key from passing source-only
   assertions.

@@ -1,7 +1,7 @@
 /**
  * Position lots, split adjustment, ranges, and valuation utilities.
  *
- * Code version: v1.3.8
+ * Code version: v1.3.9
  * - Fixed: Closing all inventory clears obsolete open-position cost uncertainty.
  * - Fixed: Flat transfers clear residual basis; evidenced split factors apply
  *   to security transfers as well as fills.
@@ -1500,14 +1500,26 @@ export function createInvestmentPositionValuationUtils(runtime) {
         return filteredLabels.length ? filteredLabels : orderedLabels;
     }
 
+    const tickerPriceIndexCache = new WeakMap();
+
     function buildTickerPriceIndex(tickerClosePrices) {
+        if (!tickerClosePrices || typeof tickerClosePrices !== 'object') return {};
+        const entries = Object.entries(tickerClosePrices);
+        const cached = tickerPriceIndexCache.get(tickerClosePrices);
+        if (cached && cached.keyCount === entries.length) {
+            return cached.index;
+        }
         const priceIndex = {};
-        Object.entries(tickerClosePrices || {}).forEach(([ticker, dateMap]) => {
+        entries.forEach(([ticker, dateMap]) => {
             const dates = Object.keys(dateMap || {}).sort();
             priceIndex[ticker] = {
                 dates,
                 closes: { ...(dateMap || {}) },
             };
+        });
+        tickerPriceIndexCache.set(tickerClosePrices, {
+            keyCount: entries.length,
+            index: priceIndex,
         });
         return priceIndex;
     }

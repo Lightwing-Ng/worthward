@@ -1,6 +1,6 @@
 """Mixed-provider daily bars, optional adjustments, and field-level repairs.
 
-Code version: v1.0.0
+Code version: v1.0.1
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ import pytest
 from app.core.markets.identity import PRICE_QUOTE_CURRENCY_ATTR
 from app.infrastructure import storage, yahoo_chart
 from app.services.market import market_data as market
-from app.services.market.daily_adjustments import fill_daily_fields
+from app.services.market.daily_adjustments import fill_daily_fields, merge_daily_history
 from app.services.market.date_constraints import build_date_constraint_payload
 from tests.factories.market import close_frame_for_dates, ohlc_frame_for_dates
 
@@ -191,7 +191,18 @@ def test_reference_cannot_supply_fields_without_an_unambiguous_match(issue):
         reference = pd.concat([reference, reference], ignore_index=True)
     else:
         reference["Close"] = float("nan")
-    assert fill_daily_fields(history, reference) is history
+    assert fill_daily_fields("ABCD", history, reference) is history
+
+
+def test_london_quote_unit_conflict_identifies_the_listing_without_provider_metadata():
+    history = mixed_history()
+    del history.attrs[PRICE_QUOTE_CURRENCY_ATTR]
+    reference = reference_history()
+    reference.attrs[PRICE_QUOTE_CURRENCY_ATTR] = "GBP"
+
+    assert fill_daily_fields("HSBA.L", history, reference) is history
+    with pytest.raises(ValueError, match=r"HSBA\.L.*different quote units"):
+        merge_daily_history("HSBA.L", history, reference, replace_overlap=True)
 
 
 def test_reference_skips_invalid_values_and_preserves_observed_actions():
@@ -201,7 +212,7 @@ def test_reference_skips_invalid_values_and_preserves_observed_actions():
     reference = reference_history()
     reference["Adj Close"] = [0, float("inf"), 103.25]
     reference.loc[3, "Dividends"] = -1.0
-    filled = fill_daily_fields(original, reference)
+    filled = fill_daily_fields("ABCD", original, reference)
     assert filled.loc[2:3, "Adj Close"].isna().all()
     assert filled.loc[4, "Adj Close"] == 103.25
     assert pd.isna(filled.loc[3, "Dividends"])
@@ -217,7 +228,7 @@ def test_field_repair_accepts_fractional_values_in_nullable_integer_columns():
     reference = reference_history()
     reference.loc[2, "Adj Close"] = 101.75
     reference.loc[3, "Dividends"] = 0.55
-    filled = fill_daily_fields(history, reference)
+    filled = fill_daily_fields("ABCD", history, reference)
     assert filled["Adj Close"].tolist() == [98, 99, 101.75, 103, 104]
     assert filled["Dividends"].tolist() == [0, 0, 0, 0.55, 0]
     assert history["Dividends"].isna().sum() == 3

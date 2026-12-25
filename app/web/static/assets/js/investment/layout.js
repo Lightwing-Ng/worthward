@@ -1,7 +1,7 @@
 /**
  * Shared investment and workspace split-layout and resizer helpers.
  *
- * Code version: v1.8.1
+ * Code version: v1.8.2
  * - Fixed: Size paired Holdings charts from their minimum heights without a resize loop.
  * - Fixed: Keep rows and expanded charts clear of the overlaid table header.
  * - Fixed: Keep the expanded Overview within the Holdings split at its chart minimum.
@@ -10,7 +10,7 @@
  * - Fixed: Keep Stock-details effects visible until real workspace scrolling is required.
  */
 
-export const INVESTMENT_LAYOUT_MODULE_VERSION = 'v1.8.1';
+export const INVESTMENT_LAYOUT_MODULE_VERSION = 'v1.8.2';
 
 export function getInvestmentTableViewport(scroll) {
     // The real rows scroll behind the header. Only the area below it is readable.
@@ -425,7 +425,7 @@ export function bindInvestmentSectionResizer({
         const overviewMinimum = Math.max(getOverviewMinimumHeight(baselineMinimum), stockDetailsMinimum);
         const historyMinimum = getHistoryMinimumHeight(baselineMinimum);
         const overviewExpanded = isVisibleElement(
-            reportCard.querySelector('[data-investment-holdings-overview-row] .investment-holdings-overview-content'),
+            reportCard.querySelector('.investment-holdings-summary-group .investment-holdings-overview-content'),
         );
         const chartMinimumActive = stockDetailsActive || overviewExpanded;
         const needsWorkspaceScroll = chartMinimumActive
@@ -529,7 +529,7 @@ export function bindInvestmentSectionResizer({
         if (isStackedLayout()) {
             overviewRatio = Number.NaN;
             clearInlineSplitLayoutStyles();
-            if (reportCard.querySelector('[data-investment-holdings-overview-row]')) {
+            if (reportCard.querySelector('.investment-holdings-summary-group [data-investment-holdings-overview-row]')) {
                 const minimum = Math.max(
                     getHoldingsMinimumHeight(getBaselineMinimumHeight()),
                     getStockDetailsMinimumHeight(getInlineHoldingsDetail()),
