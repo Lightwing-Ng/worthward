@@ -1,4 +1,4 @@
-/* Code version: v1.1.0 */
+/* Code version: v1.1.1 */
 import {expect, test} from '@playwright/test';
 import {mockInvestmentReadApis, setSidebarExpanded} from '../critical_flows/support.mjs';
 
@@ -133,22 +133,31 @@ test('recomputes the ticker window when a newer portfolio date joins or leaves t
     await expect.poll(firstQuote).toBe('2026-05-18');
 });
 
-test('keeps both Holdings charts stable after resizing a short desktop', async ({page}) => {
-    const panel = await openDailyCharts(page);
-    await page.setViewportSize({width: 1_280, height: 1_000});
-    await setSidebarExpanded(page, true);
-    await expectCalendarPixels(panel, '2026-05-13', historyDates.DRAM.slice(1));
+const expectStableChartSizes = async (panel) => {
     await expect.poll(() => panel.evaluate(async (element, selectors) => {
         const canvases = selectors.map((selector) => element.querySelector(selector));
         const frames = new Set();
         for (let i = 0; i < 12; i++) {
             await new Promise(requestAnimationFrame);
-            const heights = canvases.map((canvas) => [canvas.clientHeight, window.Chart.getChart(canvas)?.height]);
-            if (heights.some(([box, plot]) => !plot || Math.abs(box - plot) > 1)) return false;
-            frames.add(JSON.stringify(heights));
+            const sizes = canvases.map((canvas) => {
+                const chart = window.Chart.getChart(canvas);
+                const {width, height} = canvas.getBoundingClientRect();
+                return [width, height, chart?.width, chart?.height];
+            });
+            if (sizes.some(([width, height, plotWidth, plotHeight]) => !plotWidth || !plotHeight
+                || Math.abs(width - plotWidth) > 1 || Math.abs(height - plotHeight) > 1)) return false;
+            frames.add(JSON.stringify(sizes));
         }
         return frames.size === 1;
     }, [equityCanvas, priceCanvas])).toBe(true);
+};
+
+test('keeps both Holdings charts stable after resizing a short desktop', async ({page}) => {
+    const panel = await openDailyCharts(page);
+    await page.setViewportSize({width: 1_280, height: 1_000});
+    await setSidebarExpanded(page, true);
+    await expectCalendarPixels(panel, '2026-05-13', historyDates.DRAM.slice(1));
+    await expectStableChartSizes(panel);
 });
 
 test('links both Holdings tooltips in either direction and preserves the last quote on Saturday', async ({page}) => {
@@ -178,8 +187,9 @@ test('links both Holdings tooltips in either direction and preserves the last qu
 
     const hover = async (selector, date, equityDate, priceDate = equityDate) => {
         const source = panel.locator(selector);
-        // A responsive canvas can still be changing height as the sidebar settles.
         await source.hover({trial: true});
+        // A trial hover can succeed before the canvas and Chart.js agree on the resized plot.
+        await expectStableChartSizes(panel);
         const position = await source.evaluate((canvas, date) => {
             const chart = window.Chart.getChart(canvas);
             const index = chart.data.rawLabels.indexOf(date);
