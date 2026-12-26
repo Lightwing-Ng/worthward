@@ -1,4 +1,4 @@
-{# Code version: v1.1.0 #}
+{# Code version: v1.1.1 #}
 {% macro path_control(name, help_ids, action) -%}
     <div class="storage-path-control">
         <input id="storage_{{ name }}" name="{{ name }}" class="settings-form-control" type="text" required disabled
@@ -27,7 +27,7 @@
         <button type="button" class="settings-inline-button settings-inline-button-secondary-token" data-storage-refresh disabled>{{ translate_ui('Refresh') }}</button>
     </div>
     <p class="settings-language-feedback" role="status" aria-live="polite" data-storage-feedback>{{ translate_ui('Loading') }}</p>
-    <section class="settings-action-package settings-callout-card-primary" aria-labelledby="storage_summary_title">
+    <section class="settings-action-package settings-callout-card-primary" aria-labelledby="storage_summary_title" data-storage-inventory hidden>
         <span class="settings-nav-icon-shell settings-action-package-icon-shell" aria-hidden="true"><span class="icon icon-settings-encrypted"></span></span>
         <div class="settings-action-package-copy">
             <h2 id="storage_summary_title" class="settings-service-name">{{ translate_ui('Encrypted backups') }} <span data-storage-count>—</span></h2>

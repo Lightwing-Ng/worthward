@@ -1,6 +1,6 @@
 # Local SQLite persistence
 
-Documentation version: `v1.4.1`
+Documentation version: `v1.4.2`
 
 This document owns the default persistence format for local structured runtime
 data. The [Architecture guide](ARCHITECTURE.md) owns financial and market-data
@@ -24,8 +24,15 @@ updating the checkout's ignored path pointers. It never copies data or
 switches open databases. Restart Worthward manually to use the new folder.
 
 Use the folder buttons to browse or enter an absolute path. Choosing a
-folder only edits the form. Save paths accepts an existing writable backup
-folder separate from the checkout and local data. Its selection is kept in
+folder only edits the form. A missing or inaccessible path cannot be selected.
+Use Home folder to start again. When the backup path changes, the summary
+for the saved location is hidden until the original path is restored or a
+new location is saved.
+
+Save paths accepts an existing writable backup folder separate from the
+checkout, both active stores, and the saved and proposed local roots. This
+also applies when launch overrides redirect either store. Ancestors and
+subfolders of protected locations cannot be used. The selection is kept in
 `.worthward-backup-root`. Refresh reads the current settings and inspects
 locally visible encrypted Worthward snapshot filenames at the selected
 location and in dated subdirectories. The count and latest entry provide

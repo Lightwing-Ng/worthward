@@ -1,6 +1,6 @@
 """Read bounded public distribution histories through the verified network client.
 
-Code version: v1.1.0
+Code version: v1.1.1
 """
 
 from __future__ import annotations
@@ -66,8 +66,8 @@ def nasdaq_dividend_history(symbol: str) -> dict:
 
     # Nasdaq reports an unknown symbol in this asset class inside HTTP 200.
     # Empty histories, outages and unrelated errors do not establish a class.
-    match payload.get("status"):
-        case {"rCode": 400, "bCodeMessage": [{"code": 1001}]} if payload.get("data") is None:
+    match payload:
+        case {"data": None, "status": {"rCode": 400, "bCodeMessage": [{"code": 1001}]}}:
             return _nasdaq_payload(symbol, "stocks")
     return payload
 

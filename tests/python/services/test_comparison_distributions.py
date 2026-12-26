@@ -1,6 +1,6 @@
 """Return comparison entitlement, price integrity, and supplemental distributions.
 
-Code version: v1.2.0
+Code version: v1.2.1
 """
 
 from __future__ import annotations
@@ -540,3 +540,11 @@ def test_shorter_cached_window_cannot_certify_a_newer_cutoff(history, events, on
         extended = distributions.check_distributions({"XYZ": history})["XYZ"]
         assert extended.source == "digrin" and not extended.provisional
         assert extended.history["Dividends"].iloc[-1] == 0.5566
+
+
+def test_incomplete_nasdaq_error_envelope_does_not_change_asset_class():
+    response = _nasdaq_response("XYZ", {"status": {"rCode": 400, "bCodeMessage": [{"code": 1001}]}})
+    with patch.object(dividend_history, "open_scoped_network_url", side_effect=[response]) as provider:
+        assert distributions._nasdaq_events("XYZ") == {}
+    provider.assert_called_once()
+    assert response.closed

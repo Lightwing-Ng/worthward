@@ -1,6 +1,6 @@
 # Architecture guide
 
-Documentation version: `v1.158.0`
+Documentation version: `v1.158.1`
 
 ## Canonical SQLite persistence
 
@@ -1322,10 +1322,10 @@ cash distributions by the last available daily close through the comparison
 end. Distributions can include a return of capital.
 
 Return comparison checks each instrument independently. For eligible USD
-symbols it queries Nasdaq's ETF feed first. A second Nasdaq request is
+symbols it queries Nasdaq's ETF feed first. A second Nasdaq lookup is
 allowed only for a connection or send timeout, or to check the same symbol
-as a stock after an explicit ETF lookup miss (provider status 400 and code
-1001). A stalled response goes straight to Digrin's ex-dividend table, as
+as a stock after an explicit ETF lookup miss (null `data`, provider status
+400 and code 1001). A stalled response goes straight to Digrin's ex-dividend table, as
 does a failed or unverified feed. Other supported symbols can use that table
 in their native quote unit. Both providers use a Worthward user agent, the
 configured proxy and verified TLS client, per-operation timeouts, byte limits

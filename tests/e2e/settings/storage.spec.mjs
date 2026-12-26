@@ -1,4 +1,4 @@
-/* Inspect the Storage controls with browser-local responses. Code version: v1.2.0 */
+/* Inspect the Storage controls with browser-local responses. Code version: v1.2.1 */
 import {expect, test} from '@playwright/test';
 
 const initial = {
@@ -36,17 +36,33 @@ test('Storage survives navigation, validates edits, and refreshes the saved path
     await expect(form.locator('[data-storage-date]')).toHaveText('14 Dec 2026');
     await expect(form.locator('[data-storage-latest]')).toHaveText('worthward.tar.zst.gpg');
     await local.fill('/bad');
+    await expect(form.locator('[data-storage-count]')).toBeVisible();
+    await backup.fill('/Volumes/Draft');
+    await expect(form.locator('[data-storage-count]')).toBeHidden();
+    await expect(form.locator('[data-storage-latest]')).toBeHidden();
     await form.getByRole('button', {name: 'Save paths'}).click();
     await expect(form.getByRole('status')).toHaveText('<b>Invalid folder</b>');
     await expect(form.locator('b')).toHaveCount(0);
+    await expect(backup).toHaveValue('/Volumes/Draft');
+    await expect(form.locator('[data-storage-inventory]')).toBeHidden();
+    await backup.fill(initial.backup_root);
+    await expect(form.locator('[data-storage-count]')).toBeVisible();
+    await expect(form.locator('[data-storage-count]')).toHaveText('1,200');
+    await expect(form.getByRole('status')).toHaveText('Unsaved changes.');
+    await local.fill(initial.local_root);
+    await expect(form.locator('[data-storage-feedback]')).toBeHidden();
     await local.fill('/Private/New');
     await local.press('Enter');
     await expect(form.getByRole('status')).toHaveText('Paths saved.');
     await expect(form.locator('[data-storage-local-state]')).toContainText('/Private/Current');
     expect(posts).toHaveLength(2);
     expect(posts[1]).toEqual({local_root: '/Private/New', backup_root: initial.backup_root});
+    await backup.fill('/Volumes/Draft');
+    await expect(form.locator('[data-storage-inventory]')).toBeHidden();
     data = {...initial, local_editable: false, backup_available: false, snapshot_count: 0, latest_snapshot: ''};
     await form.getByRole('button', {name: 'Refresh'}).click();
+    await expect(backup).toHaveValue(initial.backup_root);
+    await expect(form.locator('[data-storage-empty]')).toBeVisible();
     await expect(form.locator('[data-storage-empty]')).toHaveText('Backup folder unavailable.');
     await expect(local).not.toBeEditable();
     await expect(backup).toBeEditable();
@@ -75,7 +91,7 @@ test('Browse folders, cancel or select without saving, then submit both paths ex
             return route.fulfill({json: {path, parent, directories}});
         }
         saves.push(payload);
-        return route.fulfill({json: {...initial, ...payload}});
+        return route.fulfill({json: {...initial, ...payload, snapshot_count: 0, latest_snapshot: ''}});
     });
     await page.goto('/settings/storage');
     const form = page.locator('[data-project-storage]');
@@ -91,6 +107,8 @@ test('Browse folders, cancel or select without saving, then submit both paths ex
     await picker.getByRole('button', {name: 'Select current folder'}).click();
     await expect(backup).toHaveValue('/Volumes/USB');
     await expect(openBackup).toBeFocused();
+    await expect(form.locator('[data-storage-count]')).toBeHidden();
+    await expect(form.locator('[data-storage-latest]')).toBeHidden();
     await expect(form.getByRole('status')).toHaveText('Unsaved changes.');
     await local.fill('/missing');
     await form.getByRole('button', {name: 'Choose local data folder'}).click();
@@ -100,12 +118,26 @@ test('Browse folders, cancel or select without saving, then submit both paths ex
     await expect(picker.getByRole('status')).toHaveText('/Home');
     await picker.getByRole('button', {name: 'Cancel'}).click();
     await expect(local).toHaveValue('/missing');
+    await expect(form.locator('[data-storage-inventory]')).toBeHidden();
     expect(browsed).toEqual([initial.backup_root, '/Volumes', '/Volumes/USB', '/missing', '']);
     expect(saves).toHaveLength(0);
     await local.fill(initial.local_root);
     await form.getByRole('button', {name: 'Save paths'}).click();
     await expect(form.getByRole('status')).toHaveText('Paths saved.');
     expect(saves).toEqual([{local_root: initial.local_root, backup_root: '/Volumes/USB'}]);
+    await expect(form.locator('[data-storage-count]')).toHaveText('0');
+    await expect(form.locator('[data-storage-empty]')).toHaveText('No encrypted snapshots found.');
+    await openBackup.click();
+    await picker.getByRole('button', {name: 'Up', exact: true}).click();
+    await expect(picker.getByRole('status')).toHaveText('/Volumes');
+    await picker.getByRole('button', {name: 'Cancel'}).click();
+    await expect(backup).toHaveValue('/Volumes/USB');
+    await expect(form.locator('[data-storage-empty]')).toBeVisible();
+    await backup.fill(initial.backup_root);
+    await expect(form.locator('[data-storage-empty]')).toBeHidden();
+    await backup.fill('/Volumes/USB');
+    await expect(form.locator('[data-storage-empty]')).toBeVisible();
+    await expect(form.locator('[data-storage-feedback]')).toBeHidden();
 });
 
 for (const width of [1280, 820, 390]) {

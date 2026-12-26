@@ -1,4 +1,4 @@
-/* Code version: v1.1.0 */
+/* Code version: v1.1.1 */
 
 export function attachStorageSettings(translateUi) {
     const form = document.querySelector("[data-project-storage]");
@@ -10,6 +10,7 @@ export function attachStorageSettings(translateUi) {
     const refresh = form.querySelector("[data-storage-refresh]");
     const feedback = form.querySelector("[data-storage-feedback]");
     const localState = form.querySelector("[data-storage-local-state]");
+    const inventory = form.querySelector("[data-storage-inventory]");
     const summary = form.querySelector("[data-storage-summary]");
     const choices = form.querySelectorAll("[data-storage-choose]");
     const dialog = form.querySelector("#storage_picker");
@@ -21,7 +22,7 @@ export function attachStorageSettings(translateUi) {
     let target = null;
     let listing = null;
     let pending = null;
-    let loaded = false;
+    let savedPaths = null;
     let busy = false;
 
     function render(data) {
@@ -46,6 +47,8 @@ export function attachStorageSettings(translateUi) {
         form.querySelector("[data-storage-empty]").textContent = !data.backup_available
             ? translateUi("Backup folder unavailable.")
             : latest ? "" : translateUi("No encrypted snapshots found.");
+        savedPaths = {local: local.value, backup: backup.value};
+        inventory.hidden = false;
     }
 
     function fetchStorage(body, signal) {
@@ -80,15 +83,17 @@ export function attachStorageSettings(translateUi) {
                 path.textContent = translateUi(data.error || "Cannot browse this folder.");
                 return;
             }
-            const buttons = data.directories.map((entry) => {
+            const buttons = document.createDocumentFragment();
+            const icon = form.querySelector(".icon-settings-storage");
+            for (const entry of data.directories) {
                 const button = document.createElement("button");
                 button.type = "button";
                 button.textContent = entry.name;
-                button.prepend(form.querySelector(".icon-settings-storage").cloneNode());
+                button.prepend(icon.cloneNode());
                 button.addEventListener("click", () => void browse(entry.path));
-                return button;
-            });
-            if (buttons.length) folders.replaceChildren(...buttons);
+                buttons.append(button);
+            }
+            if (buttons.childElementCount) folders.replaceChildren(buttons);
             else folders.textContent = translateUi("No subfolders.");
             folders.scrollTop = 0;
             listing = data;
@@ -129,13 +134,17 @@ export function attachStorageSettings(translateUi) {
         target = listing = null;
     });
     form.addEventListener("input", () => {
-        feedback.hidden = false;
+        if (!savedPaths) return;
+        const backupChanged = backup.value !== savedPaths.backup;
+        const dirty = backupChanged || local.value !== savedPaths.local;
+        inventory.hidden = backupChanged;
+        feedback.hidden = !dirty;
         feedback.classList.remove("is-error", "is-success");
-        feedback.textContent = translateUi("Unsaved changes.");
+        feedback.textContent = dirty ? translateUi("Unsaved changes.") : "";
     });
 
     async function request(saving) {
-        if (busy || (saving && !loaded)) return;
+        if (busy || (saving && !savedPaths)) return;
         busy = true;
         form.setAttribute("aria-busy", "true");
         save.disabled = refresh.disabled = local.disabled = backup.disabled = true;
@@ -152,7 +161,6 @@ export function attachStorageSettings(translateUi) {
                 return;
             }
             render(data);
-            loaded = true;
             feedback.classList.add("is-success");
             feedback.textContent = saving ? translateUi("Paths saved.") : "";
             feedback.hidden = !saving;
@@ -163,9 +171,9 @@ export function attachStorageSettings(translateUi) {
             busy = false;
             form.removeAttribute("aria-busy");
             refresh.disabled = false;
-            save.disabled = local.disabled = backup.disabled = !loaded;
+            save.disabled = local.disabled = backup.disabled = !savedPaths;
             for (const button of choices) {
-                button.disabled = !loaded || form.elements.namedItem(button.dataset.storageChoose).readOnly;
+                button.disabled = !savedPaths || form.elements.namedItem(button.dataset.storageChoose).readOnly;
             }
         }
     }

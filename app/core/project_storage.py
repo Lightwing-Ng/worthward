@@ -1,6 +1,6 @@
 """Local runtime pointers and metadata-only backup discovery.
 
-Code version: v1.1.0
+Code version: v1.2.0
 This module is shipped with each application so every checkout works independently.
 """
 
@@ -237,11 +237,15 @@ def _verify_copy(active: Path, target: Path, project: str) -> None:
 class StorageSettings:
     """A saved path affects future launches and never swaps a live database."""
 
-    def __init__(self, project: str, checkout: Path, active_root: Path, *, local_editable: bool = True):
+    def __init__(
+        self, project: str, checkout: Path, active_root: Path, *,
+        local_editable: bool = True, protected_paths: tuple[Path, ...] = (),
+    ):
         self.project = project
         self.checkout = Path(checkout).resolve()
         self.active = Path(active_root).resolve()
         self.editable = local_editable
+        self.protected_paths = protected_paths
         self.local_file = self.checkout / _POINTERS[project]
         self.backup_file = self.checkout / f".{project.lower()}-backup-root"
 
@@ -251,13 +255,16 @@ class StorageSettings:
         return local, _pointer(self.backup_file, fallback / "Backups/ProjectStorage")
 
     def _backup_available(self, folder: Path, local: Path) -> bool:
-        protected = [self.checkout, self.active, local]
-        return (
-            _usable(folder)
-            and folder.resolve() == folder
-            and not any(root.is_relative_to(folder) for root in protected)
-            and not _inside_protected_tree(folder, protected)
-        )
+        if not _usable(folder) or folder.resolve() != folder:
+            return False
+        # Launch overrides must not unprotect the next normal launch's data.
+        saved = _pointer(self.local_file, self.active)
+        protected = {self.checkout, self.active, local, saved, *self.protected_paths}
+        if _inside_protected_tree(folder, list(protected)):
+            return False
+        # Check the reverse direction too, including case aliases on macOS.
+        parents = {parent for root in protected for parent in root.resolve().parents}
+        return not any(parent.exists() and folder.samefile(parent) for parent in parents)
 
     def _validate_local(self, folder: Path, roots: list[Path]) -> None:
         if not self.editable:
@@ -287,14 +294,8 @@ class StorageSettings:
     def browse(value: str) -> dict:
         """Return one level of directory names without opening files or saving a path."""
         try:
-            try:
-                folder = _absolute(value)
-            except StorageError:
-                folder = Path.home()
-            while not folder.is_dir() and folder != folder.parent:
-                folder = folder.parent
-            if not folder.is_dir():
-                folder = Path.home()
+            # Only the explicit Home action may change the requested destination.
+            folder = Path.home() if value == "" else _absolute(value)
             folder = folder.resolve(strict=True)
             items = [
                 {"name": child.name, "path": str(child)}
@@ -306,7 +307,7 @@ class StorageSettings:
                 "parent": str(folder.parent) if folder.parent != folder else "",
                 "directories": sorted(items, key=lambda item: item["name"].casefold()),
             }
-        except OSError as exc:
+        except (OSError, StorageError) as exc:
             raise StorageError("Cannot browse this folder.") from exc
 
     def read(self) -> dict:

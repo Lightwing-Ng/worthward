@@ -1,10 +1,10 @@
-/* Code version: v0.29.2 */
+/* Code version: v0.29.3 */
 
 import {
     buildSettingsUrl,
     parseSettingsUrlState,
 } from './settings/url-state.js?v=settings-url-state-v0.3.0';
-import {attachStorageSettings} from './settings/storage.js?v=storage-v1.1.0';
+import {attachStorageSettings} from './settings/storage.js?v=storage-v1.1.1';
 import {
     createSettingsStyleTokenController,
 } from './settings/style-token-controller.js?v=settings-style-token-controller-v1.4.5';
