@@ -1,6 +1,6 @@
 # Compatibility routes and reserved source
 
-Documentation version: `v1.4.0`
+Documentation version: `v1.5.0`
 
 This document separates supported compatibility behavior from obsolete
 renderers. Compatibility is a tested redirect or normalization contract, not a
@@ -8,9 +8,10 @@ license to revive an independent page.
 
 ## Explicit legacy storage compatibility
 
-The optional browser-ablation tool and its unit tests require Node.js 22.16 or
-newer for the built-in [`node:sqlite` transaction API](https://nodejs.org/download/release/v22.23.0/docs/api/sqlite.html#databaseistransaction).
-This does not add an npm runtime dependency to the application.
+The browser-ablation tool and its tests use the built-in `node:sqlite`
+transaction API. Use the [project Node.js toolchain](TESTING.md) for this
+tool and the mock timer tests. The Python application has no npm runtime
+dependency.
 
 Canonical structured runtime paths use SQLite. Explicit Parquet/JSON paths
 remain available for controlled migration, interchange, and isolated fixtures;

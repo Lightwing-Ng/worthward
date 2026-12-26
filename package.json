@@ -1,9 +1,12 @@
 {
   "name": "worthward-quality",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "type": "module",
   "description": "Browser quality checks for the Worthward Flask application.",
+  "engines": {
+    "node": ">=24.21.0 <25"
+  },
   "scripts": {
     "test:js": "./scripts/test_js.sh",
     "test:e2e": "./scripts/test_e2e.sh",

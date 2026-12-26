@@ -1,6 +1,6 @@
 """Regression tests for Longbridge SG file imports.
 
-Code version: v0.5.2
+Code version: v0.5.3
 """
 
 from __future__ import annotations
@@ -8,11 +8,10 @@ from __future__ import annotations
 import unittest
 from decimal import Decimal
 from io import BytesIO
-from pathlib import Path
 from unittest.mock import patch
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 
 import app.services.investment_import as investment_import_service
 from app.services.investment_import import (
@@ -27,11 +26,9 @@ from app.services.investment_import import (
     _replay_holdings,
     build_investment_payload_from_longbridge_sg_files,
 )
+from tests.support.investment_import.private_broker_files import longbridge_files
 
 
-SOURCE_DIR = Path("/Users/example/Desktop/IBKR/Longbridge SG")
-FUND_DETAILS_PATH = SOURCE_DIR / "SG99999999 Fund Details.txt"
-HISTORY_ORDERS_PATH = SOURCE_DIR / "SG99999999 Historyorders.xlsx"
 LONGBRIDGE_SG_EXPECTED_REALIZED_PNL = {
     "NVDA": "2.34",
     "TQQQ": "-1.11",
@@ -50,7 +47,7 @@ class LongbridgeSgImportTests(unittest.TestCase):
             "_load_local_private_investment_evidence",
             return_value=SYNTHETIC_PRIVATE_INVESTMENT_EVIDENCE,
         )
-        self.private_evidence_patcher.start()
+        self.private_evidence = self.private_evidence_patcher.start()
         self.addCleanup(self.private_evidence_patcher.stop)
 
     def test_account_performance_calibrations_are_scoped_to_longbridge_sg(self) -> None:
@@ -119,16 +116,32 @@ class LongbridgeSgImportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, r"must not contain macros"):
             _parse_longbridge_sg_history_orders_xlsx(output.getvalue())
 
-    def test_source_files_replay_flat_tqqq_and_nvda_positions(self) -> None:
-        if not FUND_DETAILS_PATH.is_file() or not HISTORY_ORDERS_PATH.is_file():
-            self.skipTest("Longbridge (SG) source fixtures are unavailable on this machine.")
-
-        payload = build_investment_payload_from_longbridge_sg_files(
-            fund_details_text=FUND_DETAILS_PATH.read_text(encoding="utf-8"),
-            history_orders_xlsx_bytes=HISTORY_ORDERS_PATH.read_bytes(),
-            fund_details_filename=FUND_DETAILS_PATH.name,
-            history_orders_filename=HISTORY_ORDERS_PATH.name,
+    def test_reference_orders_identify_filled_and_expired_rows(self) -> None:
+        self.assertEqual(
+            _reference_order_ids(_build_history_orders_workbook_bytes()),
+            ("TEST-ORDER-SG-001", "TEST-ORDER-SG-002"),
         )
+
+    def _source_replay(self) -> tuple[dict, str, bytes]:
+        fund, orders = longbridge_files("SG")
+        fund_text = fund.read_text(encoding="utf-8")
+        workbook = orders.read_bytes()
+        account = fund.name.partition(" ")[0]
+        self.private_evidence.return_value = {
+            "longbridge_sg_performance_calibrations": {
+                account: LONGBRIDGE_SG_EXPECTED_REALIZED_PNL,
+            },
+        }
+        payload = build_investment_payload_from_longbridge_sg_files(
+            fund_details_text=fund_text,
+            history_orders_xlsx_bytes=workbook,
+            fund_details_filename=fund.name,
+            history_orders_filename=orders.name,
+        )
+        return payload, fund_text, workbook
+
+    def test_source_files_replay_flat_tqqq_and_nvda_positions(self) -> None:
+        payload, fund_text, workbook = self._source_replay()
         replayed = _replay_holdings(payload["transactions"])
         for ticker in LONGBRIDGE_SG_FLAT_HOLDING_TICKERS:
             self.assertEqual(
@@ -142,13 +155,11 @@ class LongbridgeSgImportTests(unittest.TestCase):
             for txn in payload["transactions"]
             if txn.get("type") in {"buy", "sell"}
         }
-        self.assertNotIn("TEST-ORDER-SG-002", order_ids)
+        filled, expired = _reference_order_ids(workbook)
+        self.assertTrue(filled in order_ids, "Missing filled source order.")
+        self.assertFalse(expired in order_ids, "Expired source order was replayed.")
 
-        fund_entry_count = len(
-            _parse_longbridge_sg_fund_details_entries(
-                FUND_DETAILS_PATH.read_text(encoding="utf-8")
-            )
-        )
+        fund_entry_count = len(_parse_longbridge_sg_fund_details_entries(fund_text))
         self.assertEqual(fund_entry_count, 56)
         self.assertEqual(payload["generator"]["fund_details_entry_count"], 56)
         self.assertEqual(payload["generator"]["version"], LONGBRIDGE_SG_IMPORTER_VERSION)
@@ -198,10 +209,11 @@ class LongbridgeSgImportTests(unittest.TestCase):
         order = next(
             txn
             for txn in payload["transactions"]
-            if txn.get("source", {}).get("order_id") == "TEST-ORDER-SG-001"
+            if txn.get("source", {}).get("order_id") == filled
         )
         self.assertEqual(order["date"], "2024-11-15")
-        self.assertEqual(order["datetime"], "2024-11-15 20:00:00")
+        # The ledger uses 20:00 in New York, while datetime is stored in UTC.
+        self.assertEqual(order["datetime"], "2024-11-16 01:00:00")
         self.assertEqual(order["source"]["history_order_datetime"], "2024-11-15 06:12:24")
         self.assertEqual(order["source"]["fund_details_booking_date"], "2024-11-15")
 
@@ -241,15 +253,7 @@ class LongbridgeSgImportTests(unittest.TestCase):
             self.assertTrue(str(row["time"]))
 
     def test_fund_details_booking_date_uses_new_york_convention_without_splitting_fx_legs(self) -> None:
-        if not FUND_DETAILS_PATH.is_file() or not HISTORY_ORDERS_PATH.is_file():
-            self.skipTest("Longbridge (SG) source fixtures are unavailable on this machine.")
-
-        payload = build_investment_payload_from_longbridge_sg_files(
-            fund_details_text=FUND_DETAILS_PATH.read_text(encoding="utf-8"),
-            history_orders_xlsx_bytes=HISTORY_ORDERS_PATH.read_bytes(),
-            fund_details_filename=FUND_DETAILS_PATH.name,
-            history_orders_filename=HISTORY_ORDERS_PATH.name,
-        )
+        payload, _, _ = self._source_replay()
         target_amounts = {"-600.00", "76.62", "79.24", "-103.90"}
         fx_rows = [
             txn
@@ -264,6 +268,38 @@ class LongbridgeSgImportTests(unittest.TestCase):
                 "2024-09-04",
                 msg=f"FX row {txn.get('currency')} should keep booking date 2024-09-04, got {txn.get('date')}",
             )
+
+
+def _reference_order_ids(workbook: bytes) -> tuple[str, str]:
+    """Identify the two source orders independently of the importer."""
+    book = load_workbook(BytesIO(workbook), read_only=True, data_only=True)
+    try:
+        rows = book["Orders"].values
+        headers = next(rows)
+        orders = [dict(zip(headers, row, strict=True)) for row in rows]
+    finally:
+        book.close()
+
+    def order_id(symbol: str, side: str, time: str, status: str) -> str:
+        matches = [
+            row for row in orders
+            if row["Symbol"] == symbol
+            and row["Direction"] == side
+            and row["Order Time"] == time
+            and row["Order Status"] == status
+        ]
+        if len(matches) != 1 or not matches[0]["Order No."]:
+            raise AssertionError(f"Expected one identifiable {status} order.")
+        row = matches[0]
+        quantity = Decimal(str(row["Executed Qty"]))
+        if (status == "Filled" and quantity <= 0) or (status == "Expired" and quantity != 0):
+            raise AssertionError(f"Unexpected executed quantity for {status} order.")
+        return str(row["Order No."])
+
+    return (
+        order_id("TQQQ", "Buy", "2024-11-15 00:57:36 ET", "Filled"),
+        order_id("NVDA", "Sell", "2025-02-19 09:00:38 ET", "Expired"),
+    )
 
 
 def _build_history_orders_workbook_bytes() -> bytes:

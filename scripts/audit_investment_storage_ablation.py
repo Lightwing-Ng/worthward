@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Measure ledger input dependence in cold, source-preserving isolated copies.
 
-Code version: v1.3.0
+Code version: v1.3.1
 """
 
 from __future__ import annotations
@@ -926,8 +926,11 @@ def main() -> int:
             result["browser_replay"] = {"status": "pending", "complete": False}
         report_sha = write_json_checkpoint(report_path, result)
         if browser_report:
-            browser_command = ["node", str(PROJECT_ROOT / "scripts/ledger_browser_ablation.mjs"),
-                               "--manifest", str(manifest_path), "--report", str(browser_report)]
+            browser_command = [
+                "bash", str(PROJECT_ROOT / "scripts/node_toolchain.sh"),
+                "node", str(PROJECT_ROOT / "scripts/ledger_browser_ablation.mjs"),
+                "--manifest", str(manifest_path), "--report", str(browser_report),
+            ]
             if not os.environ.get("WORTHWARD_E2E_LOCK_TOKEN"):
                 browser_command = [sys.executable, str(PROJECT_ROOT / "scripts/e2e_lock.py"),
                                    "run", "--root", str(PROJECT_ROOT), "--", *browser_command]
