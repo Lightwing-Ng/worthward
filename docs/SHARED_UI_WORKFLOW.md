@@ -1,6 +1,6 @@
 # Shared UI workflow
 
-Documentation version: `v1.5.4`
+Documentation version: `v1.5.5`
 
 This is the public entrypoint for shared visual and interaction work. A private
 sibling synchronization ledger may exist in a maintainer checkout, but it is not
@@ -45,7 +45,7 @@ required to build, run, test, or contribute to Worthward.
   applicable ledger row to `Pending` and include the exact synchronization
   reminders in the handoff.
 - Never declare parity from source text, one green test, or visual similarity alone.
-- The central shared layout contract at `v1.24.1` retains responsibility for
+- The central shared layout contract at `v1.24.2` retains responsibility for
   geometry and hit regions. Worthward's `--motion-spring-080` and
   `WorthwardMotion.springState` implement the motion contract without changing
   clamped model values. The resizer applies release velocity to its decorative
@@ -61,6 +61,11 @@ to test the outer panel and its open menu independently. In the
 [Period menu regression](../tests/e2e/shared/shared-select-parity.spec.mjs),
 the panel transmits broad colors while softening stripes. The menu must also
 blur the actual Interval label beneath it when the panel becomes an overlay.
+
+Run [tablet coverage](../tests/e2e/shared/tablet-layers.spec.mjs) in a touch
+context. Verify both orientations with WebKit as well as Chromium. On coarse
+WebKit pointers only, glass panels, notices and menus share a 97% base tint
+to protect foreground text if compositing skips the live blur.
 
 ## Shared select keyboard controller
 
@@ -85,7 +90,7 @@ least 36 px high. An in-flow dropdown stays within both its parent and the
 384 px shared control width. The trigger and standard dropdown use the semantic Shared select Frosted
 Glass material tokens. The closed chevron points right and the open chevron points
 down through the shared -90-degree and zero-degree rotation tokens. The menu uses
-the approved 62%-opacity theme-adaptive base and 56%-to-16% highlight gradient;
+the default 62%-opacity theme-adaptive base and 56%-to-16% highlight gradient;
 `--shared-select-dropdown-surface-opacity` owns its opacity without changing the
 general Frosted Glass or trigger material. Reduced-motion behavior is preserved.
 

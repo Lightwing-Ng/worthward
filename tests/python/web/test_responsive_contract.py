@@ -1,4 +1,4 @@
-"""Tests for the unified responsive breakpoint contract. Code version: v0.3.3."""
+"""Tests for the unified responsive breakpoint contract. Code version: v0.3.4."""
 
 from __future__ import annotations
 
@@ -125,7 +125,7 @@ def test_sidebar_overlay_keeps_touch_toggle_above_its_backdrop() -> None:
         "--sidebar-overlay-inset-bottom",
         "--sidebar-overlay-inset-left",
         "--sidebar-overlay-available-inline-size",
-        "--layer-sidebar-toggle: 220",
+        "--layer-sidebar-toggle: 150",
     ):
         assert token in token_source
 

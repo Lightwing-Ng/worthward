@@ -1,4 +1,4 @@
-/* Code version: v1.2.3 */
+/* Code version: v1.2.4 */
 (() => {
     const create = (context) => {
         const {
@@ -1447,8 +1447,12 @@
             const sidebar = $(".sidebar");
             const dock = $(".sidebar-dock");
             if (!sidebar || !dock || mobileSidebarMedia.matches) return {dock, left: ""};
-            const rect = sidebar.getBoundingClientRect();
-            return {dock, left: `${Math.round(rect.left + rect.width / 2)}px`};
+            // A rotation can interrupt the overlay's offscreen transform. Use
+            // the expanded layout slot, never the sidebar's animated bounds.
+            const shell = sidebar.closest(".app-shell");
+            if (!shell) return {dock, left: ""};
+            const center = shell.getBoundingClientRect().left + sidebar.offsetWidth / 2;
+            return {dock, left: `${Math.round(center)}px`};
         };
 
         const positionSidebarDock = ({dock, left} = {}) => {

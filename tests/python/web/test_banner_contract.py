@@ -1,4 +1,4 @@
-"""Regression tests for the shared floating-banner presentation contract. Code version: v0.3.2."""
+"""Regression tests for the shared floating-banner presentation contract. Code version: v0.3.3."""
 
 from pathlib import Path
 
@@ -99,7 +99,9 @@ def test_approved_waiting_material_is_scoped_to_notification_consumers() -> None
     assert "--frosted-glass-notice-background:" in tokens
     assert "rgba(255, 255, 255, 0.24)" in tokens
     assert "rgba(248, 249, 250, 0.18)" in tokens
-    assert "rgba(10, 14, 20, 0.06)" in tokens
+    assert "rgba(10, 14, 20, var(--touch-glass-opacity, 0.06))" in tokens
+    assert "rgba(255, 255, 255, var(--touch-glass-opacity, 0.08))" in tokens
+    assert "--touch-glass-opacity: 97%;" in tokens
     for source, selector in (
         (workspace, ".workspace-modal-dialog"),
         (workspace, ".notice-floating"),

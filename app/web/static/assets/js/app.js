@@ -1,4 +1,4 @@
-/* Code version: v0.74.25 */
+/* Code version: v0.74.26 */
 (async () => {
     const state = window.WORTHWARD_APP;
     if (!state) return;
@@ -415,8 +415,19 @@
         sidebar.style.display = "";
         sidebar.setAttribute("aria-hidden", String(!isSidebarOpen));
         if ("inert" in sidebar) sidebar.inert = !isSidebarOpen;
+        const shouldShowBackdrop = mobileSidebarMedia.matches && isSidebarOpen;
+        const workspace = shell.querySelector("#workspace_panel");
+        const dock = shell.parentElement?.querySelector(".sidebar-dock");
+        if (dock) {
+            dock.inert = !isSidebarOpen;
+            dock.setAttribute("aria-hidden", String(!isSidebarOpen));
+        }
+        if (workspace) {
+            // A menu portaled to body no longer inherits the panel's inert state.
+            if (shouldShowBackdrop && !workspace.inert) appContext.closeSharedSelectDropdowns?.();
+            workspace.inert = shouldShowBackdrop;
+        }
         if (backdrop) {
-            const shouldShowBackdrop = mobileSidebarMedia.matches && isSidebarOpen;
             backdrop.hidden = !shouldShowBackdrop;
             backdrop.setAttribute("aria-hidden", String(!shouldShowBackdrop));
             if ("inert" in backdrop) backdrop.inert = !shouldShowBackdrop;
@@ -508,6 +519,7 @@
         }
 
         const overlayMedia = responsive.media("sidebarOverlayMax");
+        const results = shell.querySelector(".workspace-mode-main");
         const storageKey = String(shell.dataset.workspaceControlsStorageKey || "").trim();
         let isOpen = false;
 
@@ -533,7 +545,10 @@
         const applyState = (requestedOpen, {remember = false, returnFocus = false} = {}) => {
             const isOverlay = overlayMedia.matches;
             const isToggleAvailable = isOverlay && !isGlobalSidebarOpen();
-            isOpen = isToggleAvailable && Boolean(requestedOpen);
+            const nextOpen = isToggleAvailable && Boolean(requestedOpen);
+            if (isOpen && !nextOpen) appContext.closeSharedSelectDropdowns?.();
+            isOpen = nextOpen;
+            if (results) results.inert = isOpen;
             shell.classList.toggle("is-controls-overlay-open", isOpen);
             toggle.hidden = !isToggleAvailable;
             toggle.setAttribute("aria-hidden", String(!isToggleAvailable));
@@ -635,7 +650,7 @@
         ["WORTHWARD_APP_NAVIGATION", "app/navigation.js", "app-navigation-v1.4.0"],
         ["WORTHWARD_APP_WORKSPACE_ENHANCEMENTS", "app/workspace-enhancements.js", "app-workspace-enhancements-v1.0.1"],
         ["WORTHWARD_APP_WORKSPACE_HYDRATION", "app/workspace-hydration.js", "app-workspace-hydration-v1.5.0"],
-        ["WORTHWARD_APP_TICKER_CONTROLS", "app/ticker-controls.js", "app-ticker-controls-v1.2.3"],
+        ["WORTHWARD_APP_TICKER_CONTROLS", "app/ticker-controls.js", "app-ticker-controls-v1.2.4"],
         ["WORTHWARD_APP_SELECT_CONTROLS", "app/select-controls.js", "app-select-controls-v1.3.3"],
         ["WORTHWARD_APP_DATE_CONTROLS", "app/date-controls.js", "app-date-controls-v1.2.1"],
         ["WORTHWARD_APP_RANGE_CONTROLS", "app/range-controls.js", "app-range-controls-v1.0.2"],
@@ -760,6 +775,21 @@
         workspaceUrlState,
         writeSidebarMemory,
     });
+
+    // The shared dialog lives outside the page. Keep its own controls available
+    // while suspending all background navigation, including global actions.
+    if (workspaceModalOverlay && appShell) {
+        const page = appShell.closest(".page");
+        const syncDialog = () => {
+            if (!workspaceModalOverlay.hidden) appContext.closeSharedSelectDropdowns?.();
+            if (page) page.inert = !workspaceModalOverlay.hidden;
+        };
+        new MutationObserver(syncDialog).observe(workspaceModalOverlay, {
+            attributes: true,
+            attributeFilter: ["hidden"],
+        });
+        syncDialog();
+    }
 
     const installAppModule = (namespace) => {
         const moduleFactory = window[namespace];
