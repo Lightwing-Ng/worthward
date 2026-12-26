@@ -1,4 +1,5 @@
-/* Code version: v1.1.5 */
+/* Code version: v1.1.6 */
+import {unlockTradingFixture} from '../support/live-trading.mjs';
 import {
     expect,
     test,
@@ -576,10 +577,7 @@ test('aligns the trade title with the shared desktop title rail', async ({page})
 
     await page.locator('#sidebar_toggle').click();
     await expect(page.locator('#sidebar_toggle')).toHaveAttribute('aria-expanded', 'true');
-    const unlockResponse = await page.context().request.post('/trade/live-trading/unlock', {
-        form: {pin: process.env.WORTHWARD_LIVE_TRADING_PIN || '123456'},
-    });
-    expect(unlockResponse.status()).toBe(200);
+    await unlockTradingFixture(page);
     await page.goto('/trade/live-trading');
     await expect(page.locator(
         '.investment-workspace-header > .workspace-summary-card .report-heading'

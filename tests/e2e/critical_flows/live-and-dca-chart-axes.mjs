@@ -1,4 +1,5 @@
-/* Code version: v1.0.0 */
+/* Code version: v1.0.1 */
+import {unlockTradingFixture} from '../support/live-trading.mjs';
 import {expect, test} from './support.mjs';
 
 const intradayRows = [
@@ -91,15 +92,6 @@ const hasSegment = (segments, from, to) => segments.some((segment) => (
 test('live trading chart axes keep intraday minutes and clear both hover guides', async ({page}) => {
     await page.setViewportSize({width: 1_024, height: 900});
     const intradayRequests = [];
-    const orderRequests = [];
-    await page.route('**/api/live-trading/orders**', async (route) => {
-        orderRequests.push(route.request().url());
-        await route.abort();
-    });
-    await page.route('**/api/live-trading/positions**', (route) => route.fulfill({
-        contentType: 'application/json',
-        body: JSON.stringify({success: true, account_balances: [], positions: []}),
-    }));
     await page.route('**/api/symbol-search**', (route) => route.fulfill({
         contentType: 'application/json',
         body: JSON.stringify([{source: 'local', symbol: 'QQQ', name: 'Chart axis fixture', logo_url: ''}]),
@@ -119,10 +111,7 @@ test('live trading chart axes keep intraday minutes and clear both hover guides'
             }),
         });
     });
-    const unlock = await page.context().request.post('/trade/live-trading/unlock', {
-        form: {pin: process.env.WORTHWARD_LIVE_TRADING_PIN || '123456'},
-    });
-    expect(unlock.status()).toBe(200);
+    const orderRequests = await unlockTradingFixture(page);
     await page.goto('/trade/live-trading');
     await page.locator('#live_trading_ticker').fill('QQQ');
     await expect(page.locator('#live_trading_ticker_suggestions .suggestion-item').first()).toBeVisible();

@@ -1,4 +1,4 @@
-# Code version: v1.2.0
+# Code version: v1.3.0
 
 name: Quality gate
 
@@ -71,8 +71,28 @@ jobs:
               ] - $tests) == [])
           ' "$PLAYWRIGHT_JSON_OUTPUT_FILE"
 
+      - name: Collect the full isolated UI regression inventory
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/worthward-inventory.json
+        run: WORTHWARD_PYTHON="$(command -v python)" ./scripts/test_e2e.sh --list
+
       - name: Run the complete quality gate
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/worthward-ui.json
         run: WORTHWARD_PYTHON="$(command -v python)" ./scripts/check.sh --full
+
+      - name: Require every collected UI regression to pass
+        run: |
+          jq -e -s '
+            def cases: .. | objects | .specs? // [] | .[] |
+              .id as $id | .tests[] | {key: [$id, .projectId], expectedStatus, results};
+            ([.[0] | cases | .key] | sort) as $inventory |
+            ([.[1] | cases]) as $executed |
+            ($inventory | length > 0) and
+            ($inventory == ($executed | map(.key) | sort)) and
+            all($executed[]; .expectedStatus == "passed" and
+              [.results[].status] == ["passed"])
+          ' "$RUNNER_TEMP/worthward-inventory.json" "$RUNNER_TEMP/worthward-ui.json"
 
       - name: Upload Python coverage data
         if: always()

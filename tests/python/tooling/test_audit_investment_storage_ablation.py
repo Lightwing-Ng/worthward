@@ -1,6 +1,6 @@
 """Keep ablation comparisons precise and source mutations inside disposable cases.
 
-Code version: v1.2.1
+Code version: v1.2.2
 """
 
 from __future__ import annotations
@@ -19,18 +19,32 @@ import pytest
 from scripts import audit_investment_storage_ablation as audit
 
 
+@pytest.fixture(autouse=True)
+def isolated_checkout(tmp_path, monkeypatch):
+    """Exercise the real protection logic without inspecting the developer's pointer."""
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    stores = tmp_path / "configured"
+    for name in ("settings_store", "market_store"):
+        (stores / name).mkdir(parents=True)
+    (checkout / ".worthward-data-root").write_text(str(stores), encoding="utf-8")
+    monkeypatch.setattr(audit, "PROJECT_ROOT", checkout)
+
+
 @pytest.mark.parametrize("report_flag", ["--report", "--browser-report"])
+@pytest.mark.parametrize("location", ["checkout", "configured"])
 @pytest.mark.parametrize("protected_name", ["settings_store", "market_store"])
 @pytest.mark.parametrize("case_alias", [False, True])
 def test_cli_rejects_production_report_paths_even_with_isolated_sources(
-    tmp_path, monkeypatch, report_flag, protected_name, case_alias,
+    tmp_path, monkeypatch, report_flag, protected_name, case_alias, location,
 ):
     arguments = [
         "audit", "--settings-root", str(tmp_path / "settings_store"),
         "--market-root", str(tmp_path / "market_store"),
         "--report", str(tmp_path / "safe-report.json"),
     ]
-    destination = audit.PROJECT_ROOT / (protected_name.upper() if case_alias else protected_name) / "never-write-ablation-report.json"
+    root = tmp_path / location
+    destination = root / (protected_name.upper() if case_alias else protected_name) / "never-write-ablation-report.json"
     if report_flag == "--report":
         arguments[-1] = str(destination)
     else:

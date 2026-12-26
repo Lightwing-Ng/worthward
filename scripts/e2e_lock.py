@@ -2,7 +2,7 @@
 
 """Run one command while holding the user- and port-scoped host E2E lock."""
 
-# Code version: v1.0.0
+# Code version: v1.1.1
 
 from __future__ import annotations
 
@@ -16,6 +16,11 @@ import subprocess
 import sys
 import tempfile
 from typing import Sequence
+
+if __package__:
+    from .ui_test_environment import isolate_test_environment
+else:
+    from ui_test_environment import isolate_test_environment
 
 
 LOCK_BUSY_EXIT = 73
@@ -83,13 +88,16 @@ def _write_owner(
     os.fsync(lock_handle.fileno())
 
 
-def _run_locked(root: Path, command: Sequence[str]) -> int:
+def _run_locked(root: Path, command: Sequence[str], *, ui_fixture: bool) -> int:
     if not command:
         raise ValueError("A command is required after --.")
 
     lock_path = e2e_lock_path(root)
     lock_path.parent.mkdir(parents=True, exist_ok=True)
-    with lock_path.open("a+", encoding="utf-8") as lock_handle:
+    with (
+        lock_path.open("a+", encoding="utf-8") as lock_handle,
+        tempfile.TemporaryDirectory(prefix="worthward-e2e-home-") as home,
+    ):
         try:
             fcntl.flock(lock_handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
@@ -106,6 +114,10 @@ def _run_locked(root: Path, command: Sequence[str]) -> int:
         lock_fd = lock_handle.fileno()
         os.set_inheritable(lock_fd, True)
         environment = os.environ.copy()
+        # The separate, operator-supplied ledger audit uses the same port lock.
+        if ui_fixture:
+            isolate_test_environment(environment, Path(home))
+            environment["WORTHWARD_UI_FIXTURE_HOME"] = home
         environment.update(
             {
                 "WORTHWARD_E2E_LOCK_FD": str(lock_fd),
@@ -207,6 +219,7 @@ def _parse_args(argv: Sequence[str]) -> argparse.Namespace:
 
     run_parser = subparsers.add_parser("run")
     run_parser.add_argument("--root", required=True)
+    run_parser.add_argument("--ui-fixture", action="store_true")
     run_parser.add_argument("command", nargs=argparse.REMAINDER)
 
     verify_parser = subparsers.add_parser("verify")
@@ -223,7 +236,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     command = args.command
     if command and command[0] == "--":
         command = command[1:]
-    return _run_locked(root, command)
+    return _run_locked(root, command, ui_fixture=args.ui_fixture)
 
 
 if __name__ == "__main__":
