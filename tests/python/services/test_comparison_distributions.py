@@ -1,6 +1,6 @@
 """Return comparison entitlement, price integrity, and supplemental distributions.
 
-Code version: v1.1.1
+Code version: v1.2.0
 """
 
 from __future__ import annotations
@@ -8,7 +8,7 @@ from __future__ import annotations
 from io import BytesIO
 import json
 from unittest.mock import patch
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.response import addinfourl
 
 import pandas as pd
@@ -77,19 +77,61 @@ def isolated_snapshots():
     distributions._snapshot.cache_clear()
 
 
-def test_nasdaq_feed_uses_a_bounded_request_and_retries_timeout() -> None:
+def _nasdaq_response(symbol, payload, asset_class="etf"):
+    url = f"https://api.nasdaq.com/api/quote/{symbol}/dividends?assetclass={asset_class}"
+    raw = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
+    return addinfourl(BytesIO(raw), {}, url)
+
+
+@pytest.mark.parametrize("symbol", ["QQQ", "QQQI", "A", "ABCDE"])
+def test_nasdaq_identifies_the_application_on_both_connection_attempts(symbol):
     rows = [{"exOrEffDate": "03/18/2026", "type": "Cash", "currency": "USD", "amount": "$0.5566"}]
-    raw = json.dumps({"status": {"rCode": 200}, "data": {"dividends": {"rows": rows}}}).encode()
-    with patch.object(distributions, "open_scoped_network_url", side_effect=[
-        URLError(TimeoutError()), BytesIO(raw),
+    response = _nasdaq_response(symbol, {"status": {"rCode": 200}, "data": {"dividends": {"rows": rows}}})
+    with patch.object(dividend_history, "open_scoped_network_url", side_effect=[
+        URLError(TimeoutError()), response,
     ]) as provider:
-        assert distributions._nasdaq_events("QQQI") == {pd.Timestamp("2026-03-18"): 0.5566}
-        assert provider.call_count == 2
-        assert provider.call_args.args[0].full_url == "https://api.nasdaq.com/api/quote/QQQI/dividends?assetclass=etf"
-        assert provider.call_args.kwargs["timeout"] == 3.0
-    with patch.object(distributions, "open_scoped_network_url", return_value=BytesIO(b" " * (256 * 1024 + 1))):
-        with pytest.raises(ValueError, match="size limit"):
-            distributions._nasdaq_events("QQQI")
+        assert distributions._nasdaq_events(symbol) == {pd.Timestamp("2026-03-18"): 0.5566}
+    assert response.closed
+    assert provider.call_count == 2
+    for call in provider.call_args_list:
+        request = call.args[0]
+        assert request.full_url == response.geturl()
+        assert request.get_header("User-agent") == "Worthward/1.0"
+        assert request.get_header("Accept") == "application/json"
+        assert call.kwargs["timeout"] == 3.0
+
+
+@pytest.mark.parametrize("payload, message", [
+    (b" " * (256 * 1024 + 1), "size limit"),
+    ({"data": {"symbol": "OTHER"}}, "symbol mismatch"),
+    ([], "Invalid Nasdaq"),
+])
+def test_rejected_nasdaq_payload_never_retries_or_changes_class(payload, message):
+    response = _nasdaq_response("XYZ", payload)
+    with patch.object(dividend_history, "open_scoped_network_url", return_value=response) as provider:
+        with pytest.raises(ValueError, match=message):
+            distributions._nasdaq_events("XYZ")
+    provider.assert_called_once()
+    assert response.closed
+
+
+def test_nasdaq_requires_original_url_even_if_the_body_omits_the_symbol():
+    response = _nasdaq_response("OTHER", {"data": {"dividends": {"rows": []}}})
+    with patch.object(dividend_history, "open_scoped_network_url", return_value=response) as provider:
+        with pytest.raises(ValueError, match="destination"):
+            distributions._nasdaq_events("XYZ")
+    provider.assert_called_once()
+    assert response.closed
+
+
+def test_http_failure_does_not_trigger_a_second_nasdaq_request():
+    body = BytesIO()
+    error = HTTPError("https://api.nasdaq.com/", 429, "Too Many Requests", {}, body)
+    with patch.object(dividend_history, "open_scoped_network_url", side_effect=error) as provider:
+        with pytest.raises(HTTPError):
+            distributions._nasdaq_events("XYZ")
+    provider.assert_called_once()
+    assert body.closed
 
 
 @pytest.fixture()
@@ -164,6 +206,69 @@ def online(monkeypatch):
     monkeypatch.setattr(distributions, "is_remote_market_access_disabled", lambda: False)
 
 
+@pytest.fixture()
+def etf_miss():
+    return _nasdaq_response("XYZ", {"data": None, "status": {"rCode": 400, "bCodeMessage": [{"code": 1001}]}})
+
+
+@pytest.mark.parametrize("timeout_first", [True, False])
+def test_connection_retry_and_asset_class_lookup_share_one_budget(etf_miss, timeout_first):
+    timeout = URLError(TimeoutError())
+    replies = [timeout, etf_miss] if timeout_first else [etf_miss, timeout]
+    with patch.object(dividend_history, "open_scoped_network_url", side_effect=replies) as provider:
+        if timeout_first:
+            assert distributions._nasdaq_events("XYZ") == {}
+        else:
+            with pytest.raises(URLError):
+                distributions._nasdaq_events("XYZ")
+    assert provider.call_count == 2
+    assert etf_miss.closed
+
+
+def test_nasdaq_body_timeout_closes_the_response_without_repeating_the_request():
+    response = _nasdaq_response("XYZ", b"")
+    with (
+        patch.object(response, "read", side_effect=TimeoutError()) as read,
+        patch.object(dividend_history, "open_scoped_network_url", return_value=response) as provider,
+    ):
+        with pytest.raises(TimeoutError):
+            distributions._nasdaq_events("XYZ")
+    read.assert_called_once_with(256 * 1024 + 1)
+    provider.assert_called_once()
+    assert response.closed
+
+
+def test_explicit_etf_miss_checks_the_same_us_stock_before_falling_back(history, online, events, etf_miss):
+    rows = [
+        {"exOrEffDate": day.strftime("%m/%d/%Y"), "type": "Cash", "currency": "USD", "amount": amount}
+        for day, amount in events.items()
+    ]
+    stock = _nasdaq_response("XYZ", {"data": {"symbol": "XYZ", "dividends": {"rows": rows}}}, "stocks")
+    with (
+        patch.object(dividend_history, "open_scoped_network_url", side_effect=[etf_miss, stock]) as provider,
+        patch.object(distributions, "digrin_cash_events", side_effect=TimeoutError()) as alternate,
+    ):
+        result = distributions.check_distributions({"xyz.US": history})["xyz.US"]
+    assert [call.args[0].full_url for call in provider.call_args_list] == [etf_miss.geturl(), stock.geturl()]
+    assert all(call.args[0].get_header("User-agent") == "Worthward/1.0" for call in provider.call_args_list)
+    assert etf_miss.closed and stock.closed
+    alternate.assert_not_called()
+    assert not result.provisional and result.source == "nasdaq"
+    assert result.history["Dividends"].iloc[-1] == 0.5566
+    assert history["Dividends"].iloc[-1] == 0
+
+
+@pytest.mark.parametrize("status", [
+    {"rCode": 200}, {"rCode": 400, "bCodeMessage": [{"code": 1007}]},
+    {"rCode": 429, "bCodeMessage": [{"code": 1001}]}, {"rCode": 400, "bCodeMessage": None},
+])
+def test_empty_and_unrelated_responses_do_not_switch_asset_class(status):
+    response = _nasdaq_response("XYZ", {"data": None, "status": status})
+    with patch.object(dividend_history, "open_scoped_network_url", return_value=response) as provider:
+        assert distributions._nasdaq_events("XYZ") == {}
+    provider.assert_called_once()
+
+
 def _table(symbol, cash="0.5566 USD", date="2026-03-18"):
     return f"""<title>Fund ({symbol}) dividends | Digrin</title>
     <table><thead><tr><th>Ex-dividend date</th><th>Payable date</th>
@@ -178,20 +283,19 @@ def _table(symbol, cash="0.5566 USD", date="2026-03-18"):
 def test_cold_timeout_uses_independent_verified_ex_dates(history, online, symbol):
     url = f"https://www.digrin.com/stocks/detail/{symbol}/"
     response = addinfourl(BytesIO(_table(symbol)), {}, url)
-    with (
-        patch.object(distributions, "open_scoped_network_url", side_effect=TimeoutError()) as primary,
-        patch.object(dividend_history, "open_scoped_network_url", return_value=response) as fallback,
-    ):
+    with patch.object(dividend_history, "open_scoped_network_url", side_effect=[TimeoutError(), response]) as fetch:
         for _ in range(2):
             check = distributions.check_distributions({symbol: history})[symbol]
             assert not check.provisional and check.source == "digrin"
             assert check.history.attrs["digrin_distribution_dates"] == ["2026-03-18"]
             assert check.history["Dividends"].tolist() == [0.635, 0.584, 0, 0.5566]
             assert history["Dividends"].iloc[-1] == 0
-        assert primary.call_count == 2
-        fallback.assert_called_once()
-        assert fallback.call_args.args[0].full_url == url
-        assert fallback.call_args.kwargs["timeout"] == 5
+        primary, fallback = fetch.call_args_list
+        assert primary.args[0].full_url == f"https://api.nasdaq.com/api/quote/{symbol}/dividends?assetclass=etf"
+        assert fallback.args[0].full_url == url
+        assert fallback.args[0].get_header("User-agent") == "Worthward/1.0"
+        assert fallback.args[0].get_header("Accept") == "text/html"
+        assert fallback.kwargs["timeout"] == 5
         assert response.closed
 
 
@@ -337,9 +441,9 @@ def test_cold_primary_stops_at_local_payments(history, events, online, last_amou
         rows.pop()
     else:
         rows[-1]["amount"] = last_amount
-    raw = json.dumps({"data": {"symbol": "XYZ", "dividends": {"rows": rows}}}).encode()
+    response = _nasdaq_response("XYZ", {"data": {"symbol": "XYZ", "dividends": {"rows": rows}}})
     with (
-        patch.object(distributions, "open_scoped_network_url", return_value=BytesIO(raw)),
+        patch.object(dividend_history, "open_scoped_network_url", return_value=response),
         patch.object(distributions, "digrin_cash_events", return_value=events) as alternate,
     ):
         check = distributions.check_distributions({"XYZ": history})["XYZ"]
@@ -358,17 +462,16 @@ def test_ambiguous_date_breaks_consecutive_matches(history, events, online, sour
             for day, amount in [*events.items(), (pd.Timestamp(duplicate), 0.4), (pd.Timestamp(duplicate), 0.6)]
         ]
         data = {"data": {"symbol": "XYZ", "dividends": {"rows": rows}}}
-        primary = BytesIO(json.dumps(data).encode())
+        primary = _nasdaq_response("XYZ", data)
         secondary = None
     else:
         extra = b"<tr><td>2026-03-04</td><td>2026-03-06</td><td>0.4 USD</td></tr>"
         raw = _table("XYZ").replace(b"</tbody>", extra + extra + b"</tbody>")
         primary = None
         secondary = addinfourl(BytesIO(raw), {}, "https://www.digrin.com/stocks/detail/XYZ/")
-    with (
-        patch.object(distributions, "open_scoped_network_url", side_effect=[primary] if primary else ValueError()),
-        patch.object(dividend_history, "open_scoped_network_url", side_effect=[secondary] if secondary else ValueError()),
-    ):
+    with patch.object(dividend_history, "open_scoped_network_url", side_effect=[
+        primary or ValueError(), secondary or ValueError(),
+    ]):
         check = distributions.check_distributions({"XYZ": history})["XYZ"]
         assert check.provisional
         assert check.history is history

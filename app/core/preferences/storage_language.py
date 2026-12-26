@@ -1,9 +1,18 @@
-"""Language rows for private storage controls. Code version: v1.1.0."""
+"""Language rows for private storage controls. Code version: v1.2.0."""
 
 STORAGE_TRANSLATIONS = (
     ("Storage", "儲存空間", "存储空间"),
     ("Local data folder", "本機資料夾", "本地数据文件夹"),
-    ("OneDrive backup folder", "OneDrive 備份資料夾", "OneDrive 备份文件夹"),
+    ("Backup folder", "備份資料夾", "备份文件夹"),
+    ("Choose local data folder", "選擇本機資料夾", "选择本地数据文件夹"),
+    ("Choose backup folder", "選擇備份資料夾", "选择备份文件夹"),
+    ("Up", "上一層", "上一级"),
+    ("Home folder", "個人專屬資料夾", "主文件夹"),
+    ("Cancel", "取消", "取消"),
+    ("Select current folder", "選擇目前資料夾", "选择当前文件夹"),
+    ("No subfolders.", "沒有子資料夾。", "没有子文件夹。"),
+    ("Unsaved changes.", "尚未儲存變更。", "更改尚未保存。"),
+    ("Cannot browse this folder.", "無法瀏覽此資料夾。", "无法浏览该文件夹。"),
     ("Save paths", "儲存路徑", "保存路径"),
     ("Refresh", "重新整理", "刷新"),
     ("Encrypted backups", "加密備份", "加密备份"),
@@ -18,9 +27,9 @@ STORAGE_TRANSLATIONS = (
         "请先复制并核对数据，再更改路径。手动重启 Worthward 后才会使用新文件夹。保存路径不会移动文件。",
     ),
     (
-        "Choose an existing writable folder in OneDrive for encrypted backups.",
-        "請在 OneDrive 中選取現有且可寫入的資料夾以儲存加密備份。",
-        "请在 OneDrive 中选择现有且可写入的文件夹来存放加密备份。",
+        "Choose an existing writable folder for encrypted backups. Saving paths does not create a backup.",
+        "請選取現有且可寫入的資料夾以儲存加密備份。儲存路徑不會建立備份。",
+        "请选择现有且可写入的文件夹来存放加密备份。保存路径不会创建备份。",
     ),
     (
         "Only encrypted snapshots visible on this device are listed. Upload status is unverified.",
@@ -80,6 +89,10 @@ STORAGE_TRANSLATIONS = (
         "核對期間有檔案變更。請暫停寫入程式，重新複製並核對。",
         "核对期间有文件发生变化。请暂停写入程序，重新复制并核对。",
     ),
-    ("Choose an existing writable folder inside OneDrive.", "請在 OneDrive 內選擇現有且可寫入的資料夾。", "请在 OneDrive 内选择现有且可写入的文件夹。"),
+    (
+        "Choose a writable backup folder separate from the project and local data.",
+        "請選擇與專案及本機資料分開的可寫入備份資料夾。",
+        "请选择与项目和本地数据分开存放的可写入备份文件夹。",
+    ),
     ("Cannot save storage paths. Check folder access and try again.", "無法儲存路徑。請檢查資料夾權限再試。", "无法保存路径。请检查文件夹权限后重试。"),
 )

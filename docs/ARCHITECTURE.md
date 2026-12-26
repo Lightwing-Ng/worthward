@@ -1,6 +1,6 @@
 # Architecture guide
 
-Documentation version: `v1.157.1`
+Documentation version: `v1.158.0`
 
 ## Canonical SQLite persistence
 
@@ -1322,11 +1322,16 @@ cash distributions by the last available daily close through the comparison
 end. Distributions can include a return of capital.
 
 Return comparison checks each instrument independently. For eligible USD
-symbols it tries Nasdaq's ETF feed and retries a timeout once. If that feed
-fails validation or is unavailable, it checks Digrin's ex-dividend table.
-Other supported symbols can use the same table in their native quote unit.
-Both requests have timeouts and byte limits. Disabled remote access prevents
-all requests. Two consecutive matching prior ex-dates and amounts after the
+symbols it queries Nasdaq's ETF feed first. A second Nasdaq request is
+allowed only for a connection or send timeout, or to check the same symbol
+as a stock after an explicit ETF lookup miss (provider status 400 and code
+1001). A stalled response goes straight to Digrin's ex-dividend table, as
+does a failed or unverified feed. Other supported symbols can use that table
+in their native quote unit. Both providers use a Worthward user agent, the
+configured proxy and verified TLS client, per-operation timeouts, byte limits
+and an exact final URL check. Disabled remote access prevents all requests.
+
+Two consecutive matching prior ex-dates and amounts after the
 last split establish the share basis, allowing for three-decimal rounding.
 Only empty amounts on existing daily rows qualify. A conflicting ex-date
 breaks the chain of matches. Earlier payments cannot justify a later addition

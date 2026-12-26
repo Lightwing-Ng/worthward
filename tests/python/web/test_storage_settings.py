@@ -1,4 +1,4 @@
-"""Check private folder changes with isolated stores and a temporary home. Code version: v1.2.0."""
+"""Check private folder changes with isolated stores and a temporary home. Code version: v1.3.0."""
 
 import json
 from pathlib import Path
@@ -199,6 +199,28 @@ def test_save_requires_prepared_stores_and_never_moves_active_data(client, priva
         assert {path.name: path.read_bytes() for path in folder.iterdir()} == original_bytes
     assert market.read_bytes() == copied.read_bytes() == b"active"
     assert client.get(API, headers=HEADERS).json == response.json
+
+
+def test_browse_and_save_an_independent_backup_folder(client, private_paths):
+    checkout, active, _ = private_paths
+    external = active.with_name("External storage")
+    external.mkdir()
+    (external / "worthward.tar.zst.gpg").write_bytes(b"opaque")
+    folder = external / "Archive"
+    folder.mkdir()
+    assert client.post(API, json={"browse": str(external)}).status_code == 403
+    response = client.post(API, headers=HEADERS, json={"browse": str(external)})
+    assert response.status_code == 200 and response.cache_control.no_store
+    assert response.json == {
+        "path": str(external), "parent": str(external.parent),
+        "directories": [{"name": folder.name, "path": str(folder)}],
+    }
+    assert not list(checkout.iterdir())
+    paths = {"local_root": str(active), "backup_root": str(external)}
+    saved = client.post(API, json=paths, headers=HEADERS)
+    assert saved.status_code == 200 and saved.json["snapshot_count"] == 1
+    assert saved.json["backup_available"] and saved.json["backup_root"] == str(external)
+    assert client.get(API, headers=HEADERS).json == saved.json
 
 
 def test_launch_overrides_make_local_folder_read_only(client, private_paths, monkeypatch):

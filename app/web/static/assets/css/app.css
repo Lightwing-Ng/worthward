@@ -1,4 +1,4 @@
-/* Code version: v0.117.34 */
+/* Code version: v0.117.35 */
 @import url("./foundation/fonts.css?v=1.1.0");
 @import url("./foundation/tokens.css?v=0.54.2");
 @import url("./layout/shell.css?v=3.35.1");
@@ -10,7 +10,7 @@
 @import url("./components/tables.css?v=0.1.1");
 @import url("./components/animated-number.css?v=1.0.0");
 @import url("./views/workspace.css?v=1.35.4");
-@import url("./views/settings.css?v=0.41.2");
+@import url("./views/settings.css?v=0.42.0");
 @import url("./views/settings-sections.css?v=1.4.2");
 @import url("./views/trade.css?v=3.80.3");
 @import url("./views/investment-live-trading.css?v=1.0.0");

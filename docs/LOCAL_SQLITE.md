@@ -1,6 +1,6 @@
 # Local SQLite persistence
 
-Documentation version: `v1.4.0`
+Documentation version: `v1.4.1`
 
 This document owns the default persistence format for local structured runtime
 data. The [Architecture guide](ARCHITECTURE.md) owns financial and market-data
@@ -23,7 +23,9 @@ and compares each current data file against its copy with SHA-256 before
 updating the checkout's ignored path pointers. It never copies data or
 switches open databases. Restart Worthward manually to use the new folder.
 
-The OneDrive folder must exist and be writable. Its selection is kept in
+Use the folder buttons to browse or enter an absolute path. Choosing a
+folder only edits the form. Save paths accepts an existing writable backup
+folder separate from the checkout and local data. Its selection is kept in
 `.worthward-backup-root`. Refresh reads the current settings and inspects
 locally visible encrypted Worthward snapshot filenames at the selected
 location and in dated subdirectories. The count and latest entry provide

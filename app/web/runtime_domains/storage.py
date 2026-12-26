@@ -1,4 +1,4 @@
-"""Private folder selection for the local Settings workspace. Code version: v1.0.1."""
+"""Private folder selection for the local Settings workspace. Code version: v1.1.0."""
 
 import os
 
@@ -32,10 +32,12 @@ def project_storage_api():
         data = request.get_json(silent=True)
         if (
             not isinstance(data, dict)
-            or set(data) != {"local_root", "backup_root"}
+            or set(data) not in ({"local_root", "backup_root"}, {"browse"})
             or not all(isinstance(value, str) for value in data.values())
         ):
             return reply({"error": "Provide both folder paths as JSON strings."}, 400)
+        if "browse" in data:
+            return reply(storage.browse(data["browse"]))
         return reply(storage.save(data["local_root"], data["backup_root"]))
     except StorageError as exc:
         return reply({"error": str(exc)}, 400)

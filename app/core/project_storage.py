@@ -1,6 +1,6 @@
-"""Local runtime pointers and metadata-only OneDrive discovery.
+"""Local runtime pointers and metadata-only backup discovery.
 
-Code version: v1.0.0
+Code version: v1.1.0
 This module is shipped with each application so every checkout works independently.
 """
 
@@ -136,11 +136,6 @@ def _usable(path: Path) -> bool:
             and os.access(path, os.R_OK | os.W_OK | os.X_OK))
 
 
-def _in_onedrive(folder: Path, roots: list[Path]) -> bool:
-    return (any(folder.is_relative_to(root) for root in roots)
-            and folder.resolve() == folder and _usable(folder))
-
-
 def _archives(root: Path, project: str) -> list[str]:
     """Only inspect this product's archive names at the root and in dated folders."""
     folders = [root]
@@ -252,8 +247,17 @@ class StorageSettings:
 
     def _paths(self, roots: list[Path]) -> tuple[Path, Path]:
         local = _pointer(self.local_file, self.active) if self.editable else self.active
-        fallback = roots[0] if roots else Path.home() / "Library/CloudStorage/OneDrive-Personal"
+        fallback = roots[0] if roots else Path.home()
         return local, _pointer(self.backup_file, fallback / "Backups/ProjectStorage")
+
+    def _backup_available(self, folder: Path, local: Path) -> bool:
+        protected = [self.checkout, self.active, local]
+        return (
+            _usable(folder)
+            and folder.resolve() == folder
+            and not any(root.is_relative_to(folder) for root in protected)
+            and not _inside_protected_tree(folder, protected)
+        )
 
     def _validate_local(self, folder: Path, roots: list[Path]) -> None:
         if not self.editable:
@@ -279,13 +283,39 @@ class StorageSettings:
         ):
             raise StorageError("Select a populated local store.")
 
+    @staticmethod
+    def browse(value: str) -> dict:
+        """Return one level of directory names without opening files or saving a path."""
+        try:
+            try:
+                folder = _absolute(value)
+            except StorageError:
+                folder = Path.home()
+            while not folder.is_dir() and folder != folder.parent:
+                folder = folder.parent
+            if not folder.is_dir():
+                folder = Path.home()
+            folder = folder.resolve(strict=True)
+            items = [
+                {"name": child.name, "path": str(child)}
+                for child in folder.iterdir()
+                if not child.is_symlink() and child.is_dir()
+            ]
+            return {
+                "path": str(folder),
+                "parent": str(folder.parent) if folder.parent != folder else "",
+                "directories": sorted(items, key=lambda item: item["name"].casefold()),
+            }
+        except OSError as exc:
+            raise StorageError("Cannot browse this folder.") from exc
+
     def read(self) -> dict:
         try:
             with _LOCK:
                 roots = _onedrive_roots()
                 local, backup = self._paths(roots)
                 try:
-                    available = _in_onedrive(backup, roots)
+                    available = self._backup_available(backup, local)
                     files = _archives(backup, self.project) if available else []
                 except OSError:
                     available, files = False, []
@@ -310,8 +340,10 @@ class StorageSettings:
                 prior, old_backup = self._paths(roots)
                 if local != self.active:
                     self._validate_local(local, roots)
-                if not _in_onedrive(backup, roots):
-                    raise StorageError("Choose an existing writable folder inside OneDrive.")
+                if not self._backup_available(backup, local):
+                    raise StorageError(
+                        "Choose a writable backup folder separate from the project and local data."
+                    )
                 if local != self.active:
                     _verify_copy(self.active, local, self.project)
                 changes = {}

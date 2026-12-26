@@ -1,4 +1,4 @@
-/* Code version: v0.41.2 */
+/* Code version: v0.42.0 */
 
 .icon-settings-storage {
     mask: url("/static/images/folder.fill.svg") center/contain no-repeat;
@@ -23,6 +23,84 @@
 [data-project-storage] .field > label,
 [data-project-storage] .settings-service-meta {
     margin: 0;
+}
+
+[data-project-storage] .storage-path-control {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) var(--circular-icon-button-size);
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    width: min(100%, var(--layout-control-width));
+}
+
+.storage-path-control input:not(:focus) {
+    direction: rtl;
+    text-align: left;
+    text-overflow: ellipsis;
+}
+
+.storage-path-control button:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.storage-picker[open] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    width: min(var(--layout-control-width), calc(100vw - 32px));
+    max-height: calc(100dvh - 32px);
+    padding: var(--workspace-modal-pad-block) var(--workspace-modal-pad-inline);
+    border: var(--frosted-glass-notice-border);
+    border-radius: var(--workspace-modal-radius);
+    corner-shape: var(--corner-shape-continuous);
+    background: var(--workspace-modal-material);
+    color: var(--text);
+    box-shadow: var(--frosted-glass-notice-shadow);
+    backdrop-filter: var(--frosted-glass-notice-blur);
+    -webkit-backdrop-filter: var(--frosted-glass-notice-blur);
+}
+
+.storage-picker::backdrop {
+    background: var(--glass-surface-background-soft);
+}
+
+.storage-picker [data-storage-folders] {
+    max-height: 42dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+.storage-picker [data-storage-folders] button {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-height: var(--primary-button-min-height);
+    padding: 6px 8px;
+    border: 0;
+    border-radius: var(--radius-control);
+    corner-shape: var(--corner-shape-continuous);
+    color: var(--text);
+    background: transparent;
+    text-align: left;
+    font-weight: var(--font-weight-regular);
+    overflow-wrap: anywhere;
+}
+
+.storage-picker [data-storage-folders] button:is(:hover, :focus-visible) {
+    background: var(--frosted-glass-background-hover);
+    color: var(--accent-text);
+}
+
+.storage-picker [data-storage-folders] .icon {
+    flex: none;
+    color: var(--accent-text);
+}
+
+.storage-picker .settings-form-actions:last-child {
+    justify-content: flex-end;
 }
 
 [data-project-storage] .settings-form-actions {
