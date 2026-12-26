@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-# Code version: v1.3.0
+# Code version: v1.3.1
 
 set -uo pipefail
 
@@ -17,11 +17,15 @@ fi
 
 if [[ -z "${WORTHWARD_E2E_LOCK_TOKEN:-}" ]]; then
 	exec "$PYTHON_BIN" "$ROOT_DIR/scripts/e2e_lock.py" run \
-		--root "$ROOT_DIR" -- "$ROOT_DIR/scripts/test_e2e.sh" "$@"
+		--root "$ROOT_DIR" --ui-fixture -- "$ROOT_DIR/scripts/test_e2e.sh" "$@"
 fi
 
 if ! "$PYTHON_BIN" "$ROOT_DIR/scripts/e2e_lock.py" verify --root "$ROOT_DIR"; then
 	exit 73
+fi
+if [[ -z "${WORTHWARD_UI_FIXTURE_HOME:-}" || "$WORTHWARD_UI_FIXTURE_HOME" != "$HOME" ]]; then
+    echo "The E2E launcher requires an isolated test home." >&2
+    exit 73
 fi
 
 PATH="$(bash "$ROOT_DIR/scripts/node_toolchain.sh")" || exit 1

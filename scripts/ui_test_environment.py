@@ -1,6 +1,6 @@
 """Keep the test process independent of local accounts and application state.
 
-Code version: v1.0.0
+Code version: v1.0.1
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ def isolate_test_environment(environment: MutableMapping[str, str], home: Path) 
         cache = Path(environment.get("XDG_CACHE_HOME", Path.home() / ".cache"))
     environment.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(cache / "ms-playwright"))
     for key in list(environment):
-        if key.startswith(("LONGBRIDGE_", "LONGPORT_", "LB_")):
+        if key.startswith(("LONGBRIDGE_", "LONGPORT_", "LB_")) or key.upper().startswith("ONEDRIVE"):
             del environment[key]
         elif key.startswith(("WORTHWARD_", "ANTIGRAVITY_")) and key.partition("_")[2] not in {
             "PYTHON", "E2E_LOCK_FILE_OVERRIDE", "ANIMATED_NUMBER_DEMO",

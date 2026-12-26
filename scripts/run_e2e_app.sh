@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-# Code version: v1.8.0
+# Code version: v1.8.1
 
 set -euo pipefail
 
@@ -18,11 +18,15 @@ fi
 
 if [[ -z "${WORTHWARD_E2E_LOCK_TOKEN:-}" ]]; then
 	exec "$PYTHON_BIN" "$ROOT_DIR/scripts/e2e_lock.py" run \
-		--root "$ROOT_DIR" -- "$ROOT_DIR/scripts/run_e2e_app.sh" "$@"
+		--root "$ROOT_DIR" --ui-fixture -- "$ROOT_DIR/scripts/run_e2e_app.sh" "$@"
 fi
 
 if ! "$PYTHON_BIN" "$ROOT_DIR/scripts/e2e_lock.py" verify --root "$ROOT_DIR"; then
 	exit 73
+fi
+if [[ -z "${WORTHWARD_UI_FIXTURE_HOME:-}" || "$WORTHWARD_UI_FIXTURE_HOME" != "$HOME" ]]; then
+    echo "The E2E launcher requires an isolated test home." >&2
+    exit 73
 fi
 
 # A lexical path check alone cannot keep find inside the checkout.
