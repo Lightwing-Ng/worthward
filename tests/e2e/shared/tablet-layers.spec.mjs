@@ -1,5 +1,5 @@
-/* Code version: v1.0.1 */
-import {expect, mockInvestmentReadApis, test} from '../critical_flows/support.mjs';
+/* Code version: v1.0.2 */
+import {expect, expectInvestmentReady, mockInvestmentReadApis, test} from '../critical_flows/support.mjs';
 
 test.use({isMobile: true, hasTouch: true, deviceScaleFactor: 2, reducedMotion: 'reduce'});
 
@@ -13,7 +13,7 @@ async function openHoldings(page) {
     await mockInvestmentReadApis(page, {transactions: []});
     await page.goto('/trade/investment?view=holdings');
     await expect(page.locator('#toggle_form_button')).toBeVisible();
-    await expect(page.locator('#workspace_modal_overlay')).toBeHidden();
+    await expectInvestmentReady(page);
 }
 
 test('tablet rotation preserves sidebar ownership, safe areas and modal hit targets', async ({page}) => {
@@ -28,7 +28,10 @@ test('tablet rotation preserves sidebar ownership, safe areas and modal hit targ
     const dock = page.locator('.sidebar-dock');
     const workspace = page.locator('#workspace_panel');
     const backdrop = page.locator('#sidebar_backdrop');
-    const dialog = page.locator('#workspace_modal_overlay');
+    const setDialogVisible = visible => page.evaluate(open => {
+        window.WORTHWARD_BOOTSTRAP.setWorkspaceModalVisible(open);
+        return document.querySelector('main.page').inert;
+    }, visible);
     const add = page.locator('#toggle_form_button');
 
     for (const [width, height] of [[768, 1024], [1024, 768], [820, 1180], [1194, 834], [834, 1194]]) {
@@ -49,11 +52,11 @@ test('tablet rotation preserves sidebar ownership, safe areas and modal hit targ
         if (overlay) expect(await ownsCenter(add, '#sidebar_backdrop')).toBe(true);
 
         // Show the real waiting card without initiating a remote refresh.
-        await dialog.evaluate(el => { el.hidden = false; });
+        expect(await setDialogVisible(true)).toBe(true);
         for (const control of [toggle, theme, dock]) {
             expect(await ownsCenter(control, '#workspace_modal_overlay')).toBe(true);
         }
-        await dialog.evaluate(el => { el.hidden = true; });
+        expect(await setDialogVisible(false)).toBe(false);
         if (overlay) await page.touchscreen.tap(width - 75, height / 2);
         else await toggle.tap();
         await expect(toggle).toHaveAttribute('aria-expanded', 'false');
@@ -171,9 +174,9 @@ for (const colorScheme of ['dark', 'light']) {
             await expect.poll(() => sidebar.evaluate(node => node.getBoundingClientRect().x)).toBe(10);
             await check(sidebar, 9, 18);
             const modal = page.locator('#workspace_modal_overlay');
-            await modal.evaluate(node => { node.hidden = false; });
+            await page.evaluate(() => window.WORTHWARD_BOOTSTRAP.setWorkspaceModalVisible(true));
             await check(modal.locator('.workspace-modal-dialog'), 8, 18);
-            await modal.evaluate(node => { node.hidden = true; });
+            await page.evaluate(() => window.WORTHWARD_BOOTSTRAP.setWorkspaceModalVisible(false));
             await pattern.evaluate(node => node.remove());
             await toggle.tap();
             const trigger = page.locator('[data-style-token-card="shared-select-dropdown"] [data-shared-select-trigger]');

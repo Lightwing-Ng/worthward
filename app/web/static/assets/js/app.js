@@ -1,4 +1,4 @@
-/* Code version: v0.74.26 */
+/* Code version: v0.74.27 */
 (async () => {
     const state = window.WORTHWARD_APP;
     if (!state) return;
@@ -650,7 +650,7 @@
         ["WORTHWARD_APP_NAVIGATION", "app/navigation.js", "app-navigation-v1.4.0"],
         ["WORTHWARD_APP_WORKSPACE_ENHANCEMENTS", "app/workspace-enhancements.js", "app-workspace-enhancements-v1.0.1"],
         ["WORTHWARD_APP_WORKSPACE_HYDRATION", "app/workspace-hydration.js", "app-workspace-hydration-v1.5.0"],
-        ["WORTHWARD_APP_TICKER_CONTROLS", "app/ticker-controls.js", "app-ticker-controls-v1.2.4"],
+        ["WORTHWARD_APP_TICKER_CONTROLS", "app/ticker-controls.js", "app-ticker-controls-v1.2.5"],
         ["WORTHWARD_APP_SELECT_CONTROLS", "app/select-controls.js", "app-select-controls-v1.3.3"],
         ["WORTHWARD_APP_DATE_CONTROLS", "app/date-controls.js", "app-date-controls-v1.2.1"],
         ["WORTHWARD_APP_RANGE_CONTROLS", "app/range-controls.js", "app-range-controls-v1.0.2"],
@@ -776,20 +776,15 @@
         writeSidebarMemory,
     });
 
-    // The shared dialog lives outside the page. Keep its own controls available
-    // while suspending all background navigation, including global actions.
-    if (workspaceModalOverlay && appShell) {
-        const page = appShell.closest(".page");
-        const syncDialog = () => {
-            if (!workspaceModalOverlay.hidden) appContext.closeSharedSelectDropdowns?.();
-            if (page) page.inert = !workspaceModalOverlay.hidden;
-        };
-        new MutationObserver(syncDialog).observe(workspaceModalOverlay, {
-            attributes: true,
-            attributeFilter: ["hidden"],
-        });
-        syncDialog();
-    }
+    // Save handlers restore focus in the same task that dismisses the dialog.
+    // Update the background synchronously so that focus is already available.
+    const page = appShell?.closest(".page");
+    bootstrap.setWorkspaceModalVisible = (visible) => {
+        if (!workspaceModalOverlay) return;
+        if (visible) appContext.closeSharedSelectDropdowns?.();
+        workspaceModalOverlay.hidden = !visible;
+        if (page) page.inert = visible;
+    };
 
     const installAppModule = (namespace) => {
         const moduleFactory = window[namespace];

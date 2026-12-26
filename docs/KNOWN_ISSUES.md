@@ -7,6 +7,10 @@ filtered layer. Cards and menus use a denser tint there while keeping
 the backdrop filter. A sidebar over the workspace blocks controls beneath
 it until dismissal. The waiting dialog also covers the sidebar toggle.
 Investment import continues to offer the theme button after rotation.
+The waiting dialog releases the background synchronously on dismissal so
+that a saved dividend selection can restore keyboard focus immediately.
+Holdings can paint before its last progress frame. Wait for Investment
+startup to finish before operating the sidebar or Rewards by keyboard.
 
 ## Comparing Holdings charts, 24 Dec 2026
 

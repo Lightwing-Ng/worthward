@@ -1,4 +1,4 @@
-/* Code version: v1.2.4 */
+/* Code version: v1.2.5 */
 (() => {
     const create = (context) => {
         const {
@@ -1765,7 +1765,7 @@
                     label: options.title || 'Loading',
                 });
             }
-            workspaceModalOverlay.hidden = false;
+            bootstrap.setWorkspaceModalVisible(true);
         };
 
         const showImmediateRangeLoadingDialog = () => {
@@ -1803,7 +1803,7 @@
                 window.clearTimeout(compareOverlayTimer);
                 compareOverlayTimer = null;
             }
-            workspaceModalOverlay.hidden = true;
+            bootstrap.setWorkspaceModalVisible(false);
             window.WORTHWARD_LOADING_INDICATOR?.setProgress(workspaceModalOverlayIcon, {determinate: false});
         };
 
