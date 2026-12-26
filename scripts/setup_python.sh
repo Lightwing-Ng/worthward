@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-# Code version: v0.8.0
+# Code version: v0.9.0
 
 set -euo pipefail
 
@@ -43,17 +43,14 @@ fi
 "$PYTHON_BIN" -m pip install "${PIP_INSTALL_ARGS[@]}" \
 	-r "$ROOT_DIR/requirements.txt"
 
-if ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then
-	echo "Node.js/npm is required for JavaScript and browser tests." >&2
+PATH="$(bash "$ROOT_DIR/scripts/node_toolchain.sh")"
+export PATH
+if ! command -v npm >/dev/null 2>&1 || ! command -v npx >/dev/null 2>&1; then
+	echo "npm and npx are required for JavaScript and browser tests." >&2
 	exit 1
 fi
 
-NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]')"
-if [[ "$NODE_MAJOR" != "22" ]]; then
-	echo "Expected Node.js 22 for the quality gate, but got $(node --version)." >&2
-	exit 1
-fi
-
+echo "Using Node.js $(node --version) from $(command -v node)"
 (cd "$ROOT_DIR" && npm ci)
 (cd "$ROOT_DIR" && npx playwright install chromium)
 

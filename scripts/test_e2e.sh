@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-# Code version: v1.1.0
+# Code version: v1.2.0
 
 set -uo pipefail
 
@@ -23,6 +23,9 @@ fi
 if ! "$PYTHON_BIN" "$ROOT_DIR/scripts/e2e_lock.py" verify --root "$ROOT_DIR"; then
 	exit 73
 fi
+
+PATH="$(bash "$ROOT_DIR/scripts/node_toolchain.sh")" || exit 1
+export PATH
 
 cleanup() {
 	case "$RUNTIME_ROOT" in

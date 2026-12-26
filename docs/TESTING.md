@@ -1,6 +1,6 @@
 # Testing guide
 
-Documentation version: `v1.105.5`
+Documentation version: `v1.106.0`
 
 ## Warnings and environment-dependent checks
 
@@ -19,6 +19,39 @@ documents. The independent SG booking-date check runs without those documents.
 The [animated number preview](../tests/e2e/shared/animated-number.spec.mjs)
 verifies automatic updates and stopping in the browser suite. Only the
 interactive pause requires the preview flag.
+
+## Local broker file replays
+
+The six private checks read only the original files in explicitly selected
+directories. Set these variables for a local test process only. Keep the
+directories, shell configuration, and any failure output outside the repository
+and CI.
+
+| Directory variable | Required files for one account | Checks |
+| --- | --- | --- |
+| `WORTHWARD_TEST_FUTU_HK_DIR` | February and March 2023 statements named `<account>-2-202302-*.pdf` and `<account>-2-202303-*.pdf` | 1 |
+| `WORTHWARD_TEST_LONGBRIDGE_HK_DIR` | `<account> Fund Details.txt` and `<account> Historyorders.xlsx` for HK | 3 |
+| `WORTHWARD_TEST_LONGBRIDGE_SG_DIR` | The corresponding SG export pair | 2 |
+
+Use absolute directory paths. An unset variable skips only its own group.
+An invalid directory, missing file, symbolic link to a file, ambiguous
+selection, or mismatched account fails the configured replay. The Futu checks require `pdftotext`.
+With the variables set, run the six checks locally with private failure
+details hidden.
+
+```bash
+./scripts/test.sh --tb=no --show-capture=no -W error \
+  tests/python/services/test_investment_import.py::InvestmentImportIntegrationTests::test_futuhk_statement_pdf_import_parses_trades_and_cash_flows \
+  tests/python/services/test_longbridge_import.py::LongbridgeHkImportTest \
+  tests/python/services/test_longbridge_sg_import.py::LongbridgeSgImportTests::test_source_files_replay_flat_tqqq_and_nvda_positions \
+  tests/python/services/test_longbridge_sg_import.py::LongbridgeSgImportTests::test_fund_details_booking_date_uses_new_york_convention_without_splitting_fx_legs
+```
+
+The tests compare imported trades and cash flows with the regression
+expectations. Longbridge calibration amounts remain synthetic and scoped to
+the selected account in memory. These checks do not verify personal profit
+or loss. The SG checks identify the filled and expired orders from the raw
+workbook and distinguish the local booking date from the UTC timestamp.
 
 ## Historical test copies
 
@@ -896,9 +929,13 @@ packages found by the dependency audit. The setup command upgrades the selected
 environment to those pins. When that interpreter is PEP 668 externally managed,
 the script uses its user package site instead of writing into the managed base.
 
-The JavaScript toolchain requires Node.js `22`. The setup script validates the
-major version, installs the exact lockfile with `npm ci`, and installs the
-Playwright Chromium runtime.
+Use Node.js 24.x starting at 24.21.0. CI reads the exact version from
+[`.node-version`](../.node-version). The project scripts use a compatible
+`node` on `PATH` first, then check Homebrew's `node@24` on macOS. They
+leave the system default unchanged. To run a direct command with this
+selection, use `bash scripts/node_toolchain.sh node --version`.
+The setup script installs the lockfile with `npm ci` and the Playwright
+Chromium runtime. Mock timers and `node:sqlite` run with warnings enabled.
 
 Run Python tests only:
 
@@ -923,7 +960,7 @@ Run the complete quality gate explicitly:
 Run the OpenAI Site tools contract, Flask rendering, and random-port disposable-browser layers:
 
 ```bash
-node --test tests/js/shared/test_agent_optimization.mjs
+bash scripts/node_toolchain.sh node --test tests/js/shared/test_agent_optimization.mjs
 ./scripts/test.sh \
   tests/python/web/test_agent_optimization.py \
   tests/python/web/test_agent_optimization_browser.py
@@ -940,10 +977,10 @@ The complete gate runs, in order:
 5. Playwright Chromium E2E tests.
 
 GitHub Actions runs this explicit `--full` command on every push and pull request through
-`.github/workflows/quality.yml`. The workflow uses Node.js 22 for first-party
-tests and Node.js 24-based `v7` releases of the official checkout, setup, and
+`.github/workflows/quality.yml`. The workflow uses the project Node.js version for
+first-party tests and Node.js 24-based `v7` releases of the official checkout, setup, and
 artifact actions.
-Each Python matrix job has a 60-minute budget for dependency installation and
+Each Python matrix job has a 90-minute budget for dependency installation and
 the complete gate. On 15 Sep 2026, the former 30-minute limit cancelled both
 matrix jobs after only 333 and 353 of 420 browser cases had completed; the
 GitHub check annotation explicitly reported the maximum execution time. The

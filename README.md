@@ -1,6 +1,6 @@
 # Worthward
 
-Documentation version: `v3.51.0`
+Documentation version: `v3.52.0`
 
 `Worthward` is a local-first Flask web app for comparing supported-market stock tickers and historical market caps, building weighted portfolios, simulating dollar-cost averaging, running single- and multi-ticker strategy backtests, and inspecting locally imported investment records from a server-rendered workspace backed by on-disk caches. Optional Longbridge connectivity powers protected live-trading workflows, while IBKR remains file-import-only.
 
@@ -48,7 +48,7 @@ read-compatible interfaces; the application writes only the Worthward names.
 - Python `3.13` or newer
 - Dependencies from `requirements.txt`
 - `pyarrow` for typed Arrow frames and explicit legacy Parquet interchange
-- Node.js `22` for the JavaScript and browser quality gate
+- Node.js `24.x` (at least `24.21.0`) for the JavaScript and browser quality gate
 - Optional Longbridge credentials for broker-backed market-data fallback
 - Yahoo Mail app password for SMTP alerts
 

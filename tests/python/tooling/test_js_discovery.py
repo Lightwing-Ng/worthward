@@ -1,6 +1,6 @@
 """Behavioral checks for hierarchical JavaScript test discovery.
 
-Code version: v1.0.0
+Code version: v1.0.1
 """
 
 from __future__ import annotations
@@ -24,7 +24,8 @@ def _run_discovery(
     sandbox_root = tmp_path / "repository"
     scripts_root = sandbox_root / "scripts"
     scripts_root.mkdir(parents=True)
-    shutil.copy2(PROJECT_ROOT / "scripts/test_js.sh", scripts_root / "test_js.sh")
+    for name in (".node-version", "scripts/node_toolchain.sh", "scripts/test_js.sh"):
+        shutil.copy2(PROJECT_ROOT / name, sandbox_root / name)
     (sandbox_root / "tests/js").mkdir(parents=True)
     for filename in filenames:
         path = sandbox_root / filename
@@ -37,6 +38,8 @@ def _run_discovery(
     node.write_text(
         f"#!{sys.executable}\n"
         "import json, os, pathlib, sys\n"
+        "if '--version' in sys.argv:\n"
+        "    print('v24.21.0')\n"
         "if '--test' in sys.argv:\n"
         "    pathlib.Path(os.environ['DISCOVERY_ARGUMENTS']).write_text(json.dumps(sys.argv[1:]))\n",
         encoding="utf-8",

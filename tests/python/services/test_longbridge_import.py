@@ -1,7 +1,7 @@
 """
 Regression tests for Longbridge cash-flow matching.
 
-Code version: v0.9.1
+Code version: v0.9.2
 - Added: HSBC open-position tax-lot attestations retain exact DRAM and EUV
   trade counts, quantities, and expected ending shares.
 - Added: paired-file reconciliation zero is not treated as an authoritative
@@ -34,11 +34,9 @@ from app.services.investment_import import (
     build_investment_payload_from_longbridge_hk_files,
     merge_investment_payloads,
 )
+from tests.support.investment_import.private_broker_files import longbridge_files
 
 
-LONGBRIDGE_HK_SOURCE_DIR = Path("/Users/example/Desktop/IBKR/Longbridge HK")
-LONGBRIDGE_HK_FUND_DETAILS_PATH = LONGBRIDGE_HK_SOURCE_DIR / "H99999999 Fund Details.txt"
-LONGBRIDGE_HK_HISTORY_ORDERS_PATH = LONGBRIDGE_HK_SOURCE_DIR / "H99999999 Historyorders.xlsx"
 LONGBRIDGE_HK_EXPECTED_REALIZED_PNL = {
     "AAPL": "1.23",
     "NVDA": "-4.56",
@@ -475,23 +473,26 @@ class LongbridgeCashFlowMatchingTest(unittest.TestCase):
 class LongbridgeHkImportTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        if (
-            not LONGBRIDGE_HK_FUND_DETAILS_PATH.exists()
-            or not LONGBRIDGE_HK_HISTORY_ORDERS_PATH.exists()
-        ):
-            raise unittest.SkipTest("Longbridge HK source fixtures are unavailable on this machine.")
-        cls.fund_details_text = LONGBRIDGE_HK_FUND_DETAILS_PATH.read_text(encoding="utf-8")
-        with patch.object(
+        fund, orders = longbridge_files("HK")
+        cls.fund_details_text = fund.read_text(encoding="utf-8")
+        account = fund.name.partition(" ")[0]
+        evidence = patch.object(
             investment_import_service,
             "_load_local_private_investment_evidence",
-            return_value=SYNTHETIC_PRIVATE_INVESTMENT_EVIDENCE,
-        ):
-            cls.payload = build_investment_payload_from_longbridge_hk_files(
-                fund_details_text=cls.fund_details_text,
-                history_orders_xlsx_bytes=LONGBRIDGE_HK_HISTORY_ORDERS_PATH.read_bytes(),
-                fund_details_filename=LONGBRIDGE_HK_FUND_DETAILS_PATH.name,
-                history_orders_filename=LONGBRIDGE_HK_HISTORY_ORDERS_PATH.name,
-            )
+            return_value={
+                "longbridge_hk_performance_calibrations": {
+                    account: LONGBRIDGE_HK_EXPECTED_REALIZED_PNL,
+                },
+            },
+        )
+        evidence.start()
+        cls.addClassCleanup(evidence.stop)
+        cls.payload = build_investment_payload_from_longbridge_hk_files(
+            fund_details_text=cls.fund_details_text,
+            history_orders_xlsx_bytes=orders.read_bytes(),
+            fund_details_filename=fund.name,
+            history_orders_filename=orders.name,
+        )
 
     def test_applies_only_explicit_broker_performance_calibrations(self) -> None:
         snapshot = self.payload["performance_snapshot"]
@@ -540,6 +541,7 @@ class LongbridgeHkImportTest(unittest.TestCase):
             == "longbridge_fund_details_contract"
         ]
         self.assertGreater(len(contract_transactions), 3_000)
+        matched_count = 0
         for transaction in contract_transactions:
             source = transaction["source"]
             self.assertEqual(
@@ -547,7 +549,13 @@ class LongbridgeHkImportTest(unittest.TestCase):
                 booking_dates[int(source["row_number"])],
             )
             if source.get("history_order_matched"):
-                self.assertIn("history_order_datetime", source)
+                matched_count += 1
+                self.assertTrue(source["history_order_datetime"])
+        self.assertGreater(matched_count, 0)
+        self.assertEqual(
+            matched_count,
+            self.payload["generator"]["history_order_enriched_contract_count"],
+        )
 
 
 class LongbridgeFeeMatchingTest(unittest.TestCase):

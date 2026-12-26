@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-# Code version: v1.4.2
+# Code version: v1.5.0
 
 set -euo pipefail
 
@@ -17,6 +17,8 @@ for threshold in "$LINES_MINIMUM" "$BRANCHES_MINIMUM" "$FUNCTIONS_MINIMUM"; do
 done
 
 cd "$ROOT_DIR"
+PATH="$(bash "$ROOT_DIR/scripts/node_toolchain.sh")"
+export PATH
 for threshold in "$LINES_MINIMUM" "$BRANCHES_MINIMUM" "$FUNCTIONS_MINIMUM"; do
     node -e 'if (Number(process.argv[1]) > 100) process.exit(1)' "$threshold" || {
         echo "JavaScript coverage thresholds must be between 0 and 100." >&2

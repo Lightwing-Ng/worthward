@@ -1,13 +1,12 @@
 """Domain-focused investment-import regression mixin.
 
-Code version: v0.1.1
+Code version: v0.1.2
 """
 
 from __future__ import annotations
 
 from tests.support.investment_import.investment_import_test_support import (
     Decimal,
-    Path,
     build_investment_internal_transfer_binding_key,
     build_investment_payload_from_bochk_statement_pdfs,
     build_investment_payload_from_futuhk_statement_pdfs,
@@ -16,28 +15,22 @@ from tests.support.investment_import.investment_import_test_support import (
     normalize_investment_payload_tickers,
     validate_investment_internal_transfer_binding,
 )
+from tests.support.investment_import.private_broker_files import futu_hk_statements
 
 
 class StatementBrokerImportTestsMixin:
     def test_futuhk_statement_pdf_import_parses_trades_and_cash_flows(self) -> None:
-        feb_pdf = Path(
-            "/Users/example/Desktop/IBKR/FUTU-TEST-ACCOUNT-2-202302-1782351318670.pdf"
-        )
-        mar_pdf = Path(
-            "/Users/example/Desktop/IBKR/FUTU-TEST-ACCOUNT-2-202303-1782351300183.pdf"
-        )
-        if not feb_pdf.exists() or not mar_pdf.exists():
-            self.skipTest("Local Futu (HK) statement PDF fixtures are unavailable.")
+        paths = futu_hk_statements()
+        account = paths[0].name.partition("-")[0]
+        statements = [(pdf.read_bytes(), pdf.name) for pdf in paths]
+        for statement, month in zip(statements, ("2023-02", "2023-03"), strict=True):
+            single = build_investment_payload_from_futuhk_statement_pdfs([statement])
+            self.assertTrue(single["account"] == account)
+            self.assertEqual(single["generator"]["statement_period"], month)
 
-        payload = build_investment_payload_from_futuhk_statement_pdfs(
-            [
-                (feb_pdf.read_bytes(), feb_pdf.name),
-                (mar_pdf.read_bytes(), mar_pdf.name),
-            ]
-        )
-
+        payload = build_investment_payload_from_futuhk_statement_pdfs(statements)
         self.assertEqual(payload["broker"], "futuhk")
-        self.assertEqual(payload["account"], "FUTU-TEST-ACCOUNT")
+        self.assertTrue(payload["account"] == account)
         self.assertEqual(payload["summary"]["statement_count"], 2)
 
         trade_types = {
@@ -45,11 +38,11 @@ class StatementBrokerImportTestsMixin:
             for txn in payload["transactions"]
             if txn.get("type") in {"buy", "sell"}
         }
-        self.assertIn(("MSFT.US", "buy"), trade_types)
-        self.assertIn(("SPLG.US", "buy"), trade_types)
-        self.assertIn(("TSM.US", "buy"), trade_types)
-        self.assertIn(("MSFT.US", "sell"), trade_types)
-        self.assertIn(("SPLG.US", "sell"), trade_types)
+        self.assertIn(("MSFT", "buy"), trade_types)
+        self.assertIn(("SPLG", "buy"), trade_types)
+        self.assertIn(("TSM", "buy"), trade_types)
+        self.assertIn(("MSFT", "sell"), trade_types)
+        self.assertIn(("SPLG", "sell"), trade_types)
 
         transfer_rows = [
             txn

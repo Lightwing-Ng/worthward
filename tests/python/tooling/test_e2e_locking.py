@@ -1,6 +1,6 @@
 """Regression coverage for exclusive Playwright runtime ownership."""
 
-# Code version: v1.3.1
+# Code version: v1.3.2
 
 from __future__ import annotations
 
@@ -33,9 +33,11 @@ def _copy_e2e_launchers(tmp_path: Path, directory_name: str) -> Path:
     sandbox_root = tmp_path / directory_name
     scripts_root = sandbox_root / "scripts"
     scripts_root.mkdir(parents=True)
+    shutil.copy2(PROJECT_ROOT / ".node-version", sandbox_root / ".node-version")
     for relative_path in (
         "scripts/e2e_fixture_app.py",
         "scripts/e2e_lock.py",
+        "scripts/node_toolchain.sh",
         "scripts/resolve_python.sh",
         "scripts/run_e2e_app.sh",
         "scripts/test_e2e.sh",
@@ -49,6 +51,9 @@ def _copy_e2e_launchers(tmp_path: Path, directory_name: str) -> Path:
 
 def _fake_npx(fake_bin: Path) -> None:
     fake_bin.mkdir()
+    node = fake_bin / "node"
+    node.write_text('#!/bin/sh\n[ "$1" = "--version" ] && echo v24.21.0\n', encoding="utf-8")
+    node.chmod(0o755)
     executable = fake_bin / "npx"
     executable.write_text(
         """#!/usr/bin/env bash
