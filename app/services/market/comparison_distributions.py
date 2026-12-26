@@ -1,6 +1,6 @@
 """Read-only checks for missing cash distributions in Return comparison.
 
-Code version: v1.2.0
+Code version: v1.3.0
 """
 
 from __future__ import annotations
@@ -10,24 +10,19 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from functools import lru_cache
 from http.client import HTTPException
-import json
 import logging
 import math
 import re
 from threading import Lock
 from time import monotonic
-from urllib.error import HTTPError, URLError
-from urllib.request import Request
 
 import pandas as pd
 
 from app.core.markets.identity import PRICE_QUOTE_CURRENCY_ATTR, infer_ticker_market, resolve_quote_unit
 from app.infrastructure.connectivity import is_remote_market_access_disabled
-from app.infrastructure.dividend_history import digrin_cash_events
-from app.infrastructure.runtime_network import open_scoped_network_url
+from app.infrastructure.dividend_history import digrin_cash_events, nasdaq_dividend_history
 
 LOGGER = logging.getLogger(__name__)
-_RESPONSE_LIMIT = 256 * 1024
 _CACHE_SECONDS = 900
 _STALE_SECONDS = 24 * 60 * 60
 
@@ -71,32 +66,7 @@ def _cash_events(payload: dict) -> dict[pd.Timestamp, float]:
 
 
 def _nasdaq_events(ticker: str) -> dict[pd.Timestamp, float]:
-    request = Request(
-        f"https://api.nasdaq.com/api/quote/{ticker}/dividends?assetclass=etf",
-        headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"},
-    )
-    # urllib may wrap a connection timeout in URLError. Retry a timeout once,
-    # without retrying HTTP errors or rejected responses.
-    for attempt in range(2):
-        try:
-            with open_scoped_network_url(request, timeout=3.0) as response:
-                raw = response.read(_RESPONSE_LIMIT + 1)
-            break
-        except HTTPError as exc:
-            exc.close()
-            raise
-        except (TimeoutError, URLError) as exc:
-            if attempt or not isinstance(getattr(exc, "reason", exc), TimeoutError):
-                raise
-    if len(raw) > _RESPONSE_LIMIT:
-        raise ValueError("Nasdaq distribution response exceeds the size limit.")
-    payload = json.loads(raw)
-    if not isinstance(payload, dict):
-        raise ValueError("Invalid Nasdaq distribution response.")
-    data = payload.get("data")
-    if isinstance(data, dict) and data.get("symbol", ticker) != ticker:
-        raise ValueError("Nasdaq distribution symbol mismatch.")
-    return _cash_events(payload)
+    return _cash_events(nasdaq_dividend_history(ticker))
 
 
 @dataclass(frozen=True)
