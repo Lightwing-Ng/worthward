@@ -1,4 +1,4 @@
-/* Code version: v1.9.2 */
+/* Code version: v1.9.3 */
 
 .scrollable-data-table-shell,
 .investment-holdings-table-shell {
@@ -1137,6 +1137,12 @@ body.is-investment-import-modal-open #sidebar_toggle {
 body.is-investment-import-modal-open #investment_section_resizer {
     pointer-events: none;
     cursor: default;
+}
+
+/* The import form is portaled to body. Keep its theme control in the same
+   stacking context in both split and overlay layouts. */
+body.is-investment-import-modal-open .app-shell {
+    z-index: auto;
 }
 
 body.is-investment-import-modal-open #global_quick_actions {

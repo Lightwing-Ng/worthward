@@ -1,5 +1,13 @@
 # Known issues and operating constraints
 
+## Tablet overlays, 26 Dec 2026
+
+WebKit on touch devices can render underlying text sharply through a
+filtered layer. Cards and menus use a denser tint there while keeping
+the backdrop filter. A sidebar over the workspace blocks controls beneath
+it until dismissal. The waiting dialog also covers the sidebar toggle.
+Investment import continues to offer the theme button after rotation.
+
 ## Comparing Holdings charts, 24 Dec 2026
 
 Expand Portfolio overview and one ticker to compare equity with price.
