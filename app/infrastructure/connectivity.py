@@ -1,7 +1,7 @@
 """
 Remote connectivity helpers.
 
-Code version: v0.8.2
+Code version: v0.8.3
 - Added: parallel, transport-aware dependency self-checks for Settings.
 - Removed: The retired TradingView analysis and unused legacy connectivity
   cache accessors.
@@ -150,6 +150,8 @@ def _http_probe(
                 "latency_ms": max(0, round((monotonic() - started_at) * 1000)),
             }
     except HTTPError as exc:
+        # A failed urlopen still owns a response body. Diagnostics use only its status.
+        exc.close()
         return {
             "reachable": exc.code < 500,
             "usable": False,
@@ -633,6 +635,8 @@ def has_remote_market_access() -> bool:
             if probe():
                 _remote_market_access_cache = _cache_result(True)
                 return True
+        except HTTPError as exc:
+            exc.close()
         except Exception:
             continue
 
@@ -667,7 +671,9 @@ def has_remote_logo_access() -> bool:
                 if is_available:
                     _remote_logo_access_cache = _cache_result(True)
                     return True
-        except (HTTPError, URLError, TimeoutError, ValueError, RemoteDisconnected):
+        except HTTPError as exc:
+            exc.close()
+        except (URLError, TimeoutError, ValueError, RemoteDisconnected):
             continue
 
     _remote_logo_access_cache = _cache_result(False)

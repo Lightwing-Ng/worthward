@@ -1,6 +1,6 @@
 """Realtime investment quote endpoint boundary coverage.
 
-Code version: v1.1.0
+Code version: v1.1.1
 """
 
 from __future__ import annotations
@@ -184,8 +184,10 @@ class HoldingsChartRecoveryTests(unittest.TestCase):
         self.assertEqual(first | second, {"QQQ", "AAPL", "MSFT", "SPY", "NVDA", "IBM"})
 
     def test_chart_recovery_respects_its_own_rate_limit(self) -> None:
-        self.chart.side_effect = HTTPError("https://example.invalid", 429, "Too Many Requests", {}, None)
+        error = self.enterContext(HTTPError("https://example.invalid", 429, "Too Many Requests", {}, None))
+        self.chart.side_effect = error
         self.assertFalse(self.quotes("QQQ")["quotes"])
+        self.assertTrue(error.closed)
         self.assertFalse(self.quotes("QQQ")["quotes"])
         self.chart.assert_called_once()
 

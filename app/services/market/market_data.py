@@ -1,7 +1,7 @@
 """
 Market data retrieval services.
 
-Code version: v0.32.1
+Code version: v0.32.2
 
 - Fixed: Keep valid daily quotes through partial adjustment coverage and mixed-provider refreshes.
 - Added: Carry the previous trading day's regular close with verified Longbridge quotes.
@@ -1351,6 +1351,8 @@ def _read_chart_quote(ticker: str, now: pd.Timestamp) -> dict[str, object] | Non
             "source": "yahoo_chart",
         }
     except HTTPError as exc:
+        # HTTPError retains the status and Retry-After header after its body is closed.
+        exc.close()
         if exc.code == 429:
             retry_after = str((exc.headers or {}).get("Retry-After", ""))
             delay = float(retry_after) if retry_after.isdecimal() else 0.0

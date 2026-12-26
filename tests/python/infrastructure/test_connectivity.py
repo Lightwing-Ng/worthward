@@ -1,7 +1,7 @@
 """
 Tests for the network dependency self-checks.
 
-Code version: v0.3.1
+Code version: v0.3.2
 """
 
 from __future__ import annotations
@@ -27,21 +27,36 @@ def _result(key: str, *, state: str = "available", is_available: bool = True) ->
 
 def test_http_probe_distinguishes_reachable_auth_failure(monkeypatch) -> None:
     def raise_unauthorized(_request, *, timeout):
-        raise HTTPError(
-            "https://example.test/",
-            401,
-            "Unauthorized",
-            {},
-            None,
-        )
+        raise error
 
     monkeypatch.setattr(connectivity, "urlopen", raise_unauthorized)
 
-    outcome = connectivity._http_probe("https://example.test/")
+    with HTTPError("https://example.test/", 401, "Unauthorized", {}, None) as error:
+        outcome = connectivity._http_probe("https://example.test/")
+        assert error.closed
 
     assert outcome["reachable"] is True
     assert outcome["usable"] is False
     assert outcome["detail"] == "HTTP 401"
+
+
+def test_fallback_probes_close_http_errors_before_trying_another_provider(monkeypatch) -> None:
+    def unavailable(_request, *, timeout):
+        raise error
+
+    monkeypatch.setattr(connectivity, "urlopen", unavailable)
+    monkeypatch.setattr(connectivity, "_remote_market_access_cache", None)
+    monkeypatch.setattr(connectivity, "_remote_logo_access_cache", None)
+    monkeypatch.setattr(connectivity, "is_remote_market_access_disabled", lambda: False)
+    monkeypatch.setattr(connectivity, "_probe_yfinance_history", lambda: error.closed)
+    monkeypatch.setattr(connectivity, "FALLBACK_LOGO_PING_URLS", ())
+
+    with HTTPError("https://example.test/", 503, "Unavailable", {}, None) as error:
+        assert connectivity.has_remote_market_access()
+        assert error.closed
+    with HTTPError("https://example.test/", 404, "Not Found", {}, None) as error:
+        assert not connectivity.has_remote_logo_access()
+        assert error.closed
 
 
 def test_network_self_check_covers_all_fixed_external_dependencies(monkeypatch) -> None:
