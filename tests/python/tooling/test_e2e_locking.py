@@ -1,6 +1,6 @@
 """Regression coverage for exclusive Playwright runtime ownership."""
 
-# Code version: v1.4.0
+# Code version: v1.4.1
 
 from __future__ import annotations
 
@@ -19,6 +19,35 @@ from scripts.e2e_lock import E2E_PORT, e2e_lock_path
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
+
+
+@pytest.mark.parametrize("hosted", [False, True])
+def test_local_replay_paths_never_reach_ui_or_ci(tmp_path: Path, hosted: bool) -> None:
+    """Use a tiny synthetic checkout to exercise the real conftest import boundary."""
+    tests = tmp_path / "tests"
+    services = tests / "python/services"
+    web = tests / "python/web"
+    for folder in (services, web):
+        folder.mkdir(parents=True)
+    shutil.copy2(PROJECT_ROOT / "tests/conftest.py", tests)
+    key = "WORTHWARD_TEST_LONGBRIDGE_HK_DIR"
+    probe = f"import os\ndef test_account():\n    assert os.environ.get('{key}') is None\n"
+    (web / "test_page.py").write_text(probe, encoding="utf-8")
+    (services / "test_longbridge_sg_import.py").write_text(probe, encoding="utf-8")
+    (services / "test_longbridge_import.py").write_text(
+        probe if hosted else probe.replace(" is None", " == 'synthetic-source'"), encoding="utf-8",
+    )
+    result = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", str(services), str(web)],
+        cwd=tmp_path,
+        env={
+            **os.environ, "CI": "true" if hosted else "", key: "synthetic-source",
+            "PYTHONPATH": str(PROJECT_ROOT), "PYTEST_ADDOPTS": "",
+        },
+        text=True, capture_output=True, timeout=60,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "3 passed" in result.stdout
 
 
 def _wait_for(path: Path, *, timeout: float = 15.0) -> None:

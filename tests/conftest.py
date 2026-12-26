@@ -1,4 +1,4 @@
-"""Shared pytest fixtures for Flask integration tests. Code version: v1.4.0."""
+"""Shared pytest fixtures for Flask integration tests. Code version: v1.4.1."""
 
 from __future__ import annotations
 
@@ -15,6 +15,17 @@ from tests.support.archived_test_files import is_archived_test_copy
 
 # Configure the settings store before importing the application so every module-level
 # derived path remains isolated for the complete pytest process.
+# Preserve explicit local file replays only for the three service modules that
+# consume them. Neither browser subprocesses nor hosted checks inherit these paths.
+_BROKER_REPLAY_DIRS = {
+    Path(__file__).parent / "python/services" / module: (key, os.environ[key])
+    for module, key in (
+        ("test_investment_import.py", "WORTHWARD_TEST_FUTU_HK_DIR"),
+        ("test_longbridge_import.py", "WORTHWARD_TEST_LONGBRIDGE_HK_DIR"),
+        ("test_longbridge_sg_import.py", "WORTHWARD_TEST_LONGBRIDGE_SG_DIR"),
+    )
+    if key in os.environ and not os.environ.get("CI")
+}
 _PYTEST_HOME = TemporaryDirectory(prefix="worthward-pytest-home-")
 isolate_test_environment(os.environ, Path(_PYTEST_HOME.name))
 _PYTEST_SETTINGS_STORE = TemporaryDirectory(prefix="worthward-pytest-settings-")
@@ -23,6 +34,17 @@ _PYTEST_MARKET_STORE = TemporaryDirectory(prefix="worthward-pytest-market-")
 _PYTEST_COMPUTE_STORE = TemporaryDirectory(prefix="worthward-pytest-compute-")
 os.environ["WORTHWARD_MARKET_STORE_DIR"] = _PYTEST_MARKET_STORE.name
 os.environ["WORTHWARD_COMPUTE_ROOT"] = _PYTEST_COMPUTE_STORE.name
+
+
+@pytest.fixture(scope="module", autouse=True)
+def local_broker_replay_directories(request: pytest.FixtureRequest):
+    replay = _BROKER_REPLAY_DIRS.get(request.path)
+    if replay is None:
+        yield
+        return
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv(*replay)
+        yield
 
 
 def pytest_ignore_collect(collection_path: Path, config: pytest.Config) -> bool | None:
