@@ -17,7 +17,7 @@ click==8.5.1
 filelock==4.6.1
 idna==3.22
 Jinja2==3.1.6
-protobuf==7.37.0
+protobuf==7.37.1
 Pygments==2.21.0
 requests==2.34.2
 setuptools==84.2.1
