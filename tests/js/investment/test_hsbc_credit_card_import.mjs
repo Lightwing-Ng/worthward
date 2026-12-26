@@ -1,6 +1,7 @@
-/* Code version: v1.5.4 */
+/* Code version: v1.5.5 */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {testCardLast4, testCardNumber} from '../../e2e/support/hsbc-credit-card.mjs';
 import {createInvestmentImportWorkflowRuntime} from '../../../app/web/static/assets/js/investment/runtime/import-workflows.js';
 import {
     createHsbcCreditCardImportRuntime,
@@ -14,7 +15,7 @@ const cardPage = `Banking Card, loan & mortgage
 Selected account's details
 HSBC Red Credit Card
 Account number:
-4321-0000-0000-6789
+${testCardNumber}
 RewardCash balance:
 0
 Account balance:
@@ -29,7 +30,7 @@ Payment due date:
 Transactions
 10 Apr 2026
 TEST CARD HOLDER
-Card ending in 6789
+Card ending in ${testCardLast4}
 APPLEPAY SAMPLE ELECTRONICS
 2,450.00 HKD
 Pending`;
@@ -51,10 +52,10 @@ class Element {
     replaceChildren() { this.children = []; }
 }
 const fixture = () => {
-    const transactions = [{transaction_date: '2026-10-12', card_last4: '6789', description: '<img src=x onerror=alert(1)>', kind: 'purchase', status: 'pending', amount: '2450', currency: 'HKD'}];
+    const transactions = [{transaction_date: '2026-10-12', card_last4: testCardLast4, description: '<img src=x onerror=alert(1)>', kind: 'purchase', status: 'pending', amount: '2450', currency: 'HKD'}];
     return {
         success: true, ready: true, source_sha256: 'a'.repeat(64),
-        account: {last4: '6789', name: 'HSBC Red Credit Card', currency: 'HKD'},
+        account: {last4: testCardLast4, name: 'HSBC Red Credit Card', currency: 'HKD'},
         snapshot: {account_balance: '4850.50', current_amount_due: '0', minimum_payment: '0', payment_due_date: '2026-11-06', rewardcash_balance: '0'},
         transactions,
         preview_transactions: transactions,
@@ -567,7 +568,9 @@ test('a repeated card clip is deduplicated without another preview or import', a
 for (const [label, first, next] of [
     ['cash then card', cashPage, cardPage],
     ['card then cash', cardPage, cashPage],
-    ['two distinct cards', cardPage, cardPage.replaceAll('6789', '9876')],
+    ['two distinct cards', cardPage, cardPage
+        .replace(testCardNumber, '4000-0000-0000-0002')
+        .replaceAll(`Card ending in ${testCardLast4}`, 'Card ending in 0002')],
     ['unknown clip after card', cardPage, 'Unrecognized account capture'],
     ['unknown clip before card', 'Unrecognized account capture', cardPage],
 ]) {

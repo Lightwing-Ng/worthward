@@ -1,8 +1,9 @@
-/* Code version: v1.2.5
+/* Code version: v1.2.6
  * Reward detail columns retain their headline anchors across viewport changes.
  */
 import {expect, test} from '@playwright/test';
 import {mockInvestmentReadApis} from '../critical_flows/support.mjs';
+import {testCardLast4, testCardNumber} from '../support/hsbc-credit-card.mjs';
 
 const holdingsRewards = (page) => page.locator('#investment_holdings_panel .investment-holdings-table-scroll [data-investment-broker-rewards-row]');
 const holdingsRewardValue = (page) => holdingsRewards(page).locator('td').nth(6).locator('.trade-metric-value');
@@ -397,7 +398,7 @@ test(`card import refreshes expanded Rewards only after success without investme
     const accountText = `Selected account's details
 HSBC Red Credit Card
 Account number:
-4321-0000-0000-6789
+${testCardNumber}
 RewardCash balance:
 0
 Account balance:
@@ -410,11 +411,11 @@ Payment due date:
 06 Nov 2026
 Transactions
 13 Oct 2026
-Card ending in 6789
+Card ending in ${testCardLast4}
 PAY w/RC SAMPLE SHOP HK
 20.00 HKD`;
     const cardRow = {
-        transaction_date: '2026-10-13', card_last4: '6789', description: 'PAY w/RC SAMPLE SHOP HK',
+        transaction_date: '2026-10-13', card_last4: testCardLast4, description: 'PAY w/RC SAMPLE SHOP HK',
         kind: 'rewardcash', status: 'posted', currency: 'HKD', amount: '20.00',
     };
     const importedRewards = {

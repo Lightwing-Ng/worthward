@@ -1,12 +1,11 @@
 """Disposable-browser verification for OpenAI Site tools registration.
 
-Code version: v1.0.1
+Code version: v1.0.2
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterator
-from pathlib import Path
 from threading import Thread
 
 import pytest
@@ -53,10 +52,12 @@ def agent_optimization_server_url() -> Iterator[str]:
 def agent_optimization_browser() -> Iterator[Browser]:
     with sync_playwright() as playwright:
         browser_type = playwright.chromium
-        if Path(browser_type.executable_path).is_file():
+        try:
             browser = browser_type.launch(headless=True)
-        else:
-            errors = []
+        except PlaywrightError as exc:
+            if "Executable doesn't exist" not in str(exc):
+                raise
+            errors = [str(exc)]
             for channel in ("chrome", "msedge"):
                 try:
                     browser = browser_type.launch(channel=channel, headless=True)

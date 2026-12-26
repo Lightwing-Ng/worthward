@@ -1,4 +1,4 @@
-"""Build the isolated deterministic market store used by Playwright. Code version: v1.4.0."""
+"""Build the isolated deterministic market store used by Playwright. Code version: v1.5.0."""
 
 from __future__ import annotations
 
@@ -15,7 +15,9 @@ from app.infrastructure.storage import write_market_frame_atomic  # noqa: E402
 from tests.factories.market import ohlc_frame_for_dates  # noqa: E402
 
 
-EXPECTED_STORE_DIR = (ROOT_DIR / "test-results" / "runtime-store" / "market_store").resolve()
+# Resolve only the checkout. Following links in the expected path as well
+# as the supplied path would make an external destination look legitimate.
+EXPECTED_STORE_DIR = ROOT_DIR / "test-results" / "runtime-store" / "market_store"
 
 DAILY_TICKERS = (
     "000660.KS",
@@ -114,6 +116,9 @@ def seed_market_store(store_dir: Path) -> None:
     resolved_store = store_dir.resolve()
     if resolved_store != EXPECTED_STORE_DIR:
         raise ValueError(f"Refusing to seed unexpected E2E market-store path: {resolved_store}")
+
+    if any(child.is_symlink() for child in resolved_store.rglob("*")):
+        raise ValueError("Refusing to seed a linked E2E market-store entry.")
 
     # Every fixture ticker needs an asset to qualify for Local market store.
     # Use a bundled neutral icon only inside the validated isolated runtime.

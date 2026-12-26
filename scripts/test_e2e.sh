@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-# Code version: v1.2.0
+# Code version: v1.3.0
 
 set -uo pipefail
 
@@ -27,7 +27,18 @@ fi
 PATH="$(bash "$ROOT_DIR/scripts/node_toolchain.sh")" || exit 1
 export PATH
 
+# A lexical path check alone cannot keep find inside the checkout.
+require_local_runtime() {
+	if [[ -L "$ROOT_DIR/test-results" || -L "$RUNTIME_ROOT" ]]; then
+		echo "Refusing a symbolic link in the E2E runtime path." >&2
+		exit 1
+	fi
+}
+
+require_local_runtime
+
 cleanup() {
+	require_local_runtime
 	case "$RUNTIME_ROOT" in
 		"$ROOT_DIR"/test-results/runtime-store)
 			if [[ -d "$RUNTIME_ROOT" ]]; then
@@ -43,9 +54,6 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 cd "$ROOT_DIR"
-# Use a test-only PIN when the caller has not supplied one. Production config
-# intentionally does not contain a PIN or any other live-trading secret.
-export WORTHWARD_LIVE_TRADING_PIN="${WORTHWARD_LIVE_TRADING_PIN:-${ANTIGRAVITY_LIVE_TRADING_PIN:-123456}}"
 npx playwright test "$@"
 TEST_STATUS="$?"
 

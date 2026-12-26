@@ -1,4 +1,5 @@
-/* Code version: v1.0.1 */
+/* Code version: v1.0.2 */
+import {testTradingPin} from '../support/live-trading.mjs';
 import {
     expect,
     test,
@@ -91,7 +92,7 @@ test('uses the compact Apple-style Live trading PIN dialog geometry', async ({pa
         expect.objectContaining({width: 20, height: 1}),
     ]);
 
-    await dialog.locator('#live_trading_pin').fill('123456');
+    await dialog.locator('#live_trading_pin').fill(testTradingPin);
     await expect(unlock).toBeEnabled();
 });
 

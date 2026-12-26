@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-# Code version: v1.7.1
+# Code version: v1.8.0
 
 set -euo pipefail
 
@@ -25,11 +25,22 @@ if ! "$PYTHON_BIN" "$ROOT_DIR/scripts/e2e_lock.py" verify --root "$ROOT_DIR"; th
 	exit 73
 fi
 
+# A lexical path check alone cannot keep find inside the checkout.
+require_local_runtime() {
+	if [[ -L "$ROOT_DIR/test-results" || -L "$RUNTIME_ROOT" ]]; then
+		echo "Refusing a symbolic link in the E2E runtime path." >&2
+		exit 1
+	fi
+}
+
+require_local_runtime
+
 cleanup() {
 	if [[ -n "$APP_PID" ]] && kill -0 "$APP_PID" 2>/dev/null; then
 		kill "$APP_PID" 2>/dev/null || true
 		wait "$APP_PID" 2>/dev/null || true
 	fi
+	require_local_runtime
 	case "$RUNTIME_ROOT" in
 		"$ROOT_DIR"/test-results/runtime-store)
 			if [[ -d "$RUNTIME_ROOT" ]]; then
@@ -70,6 +81,8 @@ export WORTHWARD_SETTINGS_STORE_DIR="$RUNTIME_ROOT/settings_store"
 export WORTHWARD_COMPUTE_ROOT="$RUNTIME_ROOT/compute-jobs"
 export WORTHWARD_REMOTE_MARKET_ACCESS="disabled"
 export WORTHWARD_LONGBRIDGE_CLI_ACCESS="disabled"
+# Only the disposable Flask server needs this fixture credential.
+export WORTHWARD_LIVE_TRADING_PIN="123456"
 export WORTHWARD_HOST="127.0.0.1"
 export WORTHWARD_PORT="8699"
 export WORTHWARD_DEBUG="0"
