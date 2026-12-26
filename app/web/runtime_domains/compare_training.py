@@ -1,6 +1,6 @@
 """Build the compare training web-runtime context.
 
-Code version: v0.5.1
+Code version: v0.6.0
 """
 
 from __future__ import annotations
@@ -30,8 +30,6 @@ def build_compare_training_context(context: dict[str, object]) -> dict[str, obje
 
     PriceFieldTrainingConflict = context["PriceFieldTrainingConflict"]
 
-    SeriesPayload = context["SeriesPayload"]
-
     annotate_date_constraint_availability = context[
         "annotate_date_constraint_availability"
     ]
@@ -43,8 +41,6 @@ def build_compare_training_context(context: dict[str, object]) -> dict[str, obje
     apply_no_store_headers = context["apply_no_store_headers"]
 
     asdict = context["asdict"]
-
-    best_numeric_metric = context["best_numeric_metric"]
 
     build_return_comparison = context["build_return_comparison"]
 
@@ -710,7 +706,7 @@ def build_compare_training_context(context: dict[str, object]) -> dict[str, obje
                 display_range, rendered_range = format_compare_intraday_market_local_range(
                     aligned_datasets, validated_tickers
                 )
-                series, dividend_yield_map = build_return_comparison(
+                series, performance_items = build_return_comparison(
                     validated_tickers,
                     aligned_datasets,
                     colors,
@@ -718,41 +714,6 @@ def build_compare_training_context(context: dict[str, object]) -> dict[str, obje
                     dividend_mode=resolve_workspace_dividend_mode(*parse_workspace_return_flags()),
                 )
 
-                def last_valid_return(item: SeriesPayload) -> float | None:
-                    valid_returns = [
-                        value for value in item.normalized_returns if value is not None
-                    ]
-                    return valid_returns[-1] if valid_returns else None
-
-                valid_performance_returns = [
-                    value
-                    for value in (last_valid_return(item) for item in series)
-                    if value is not None
-                ]
-                best_return = (
-                    max(valid_performance_returns)
-                    if valid_performance_returns
-                    else None
-                )
-                best_dividend_yield = best_numeric_metric(
-                    [dividend_yield_map.get(ticker) for ticker in validated_tickers]
-                )
-                performance_items = [
-                    {
-                        "ticker": item.ticker,
-                        "ending_return": last_valid_return(item),
-                        "ttm_dividend_yield": dividend_yield_map.get(item.ticker),
-                        "color": item.color,
-                        "is_winner": best_return is not None
-                        and last_valid_return(item) == best_return,
-                        "is_dividend_yield_winner": (
-                            best_dividend_yield is not None
-                            and dividend_yield_map.get(item.ticker)
-                            == best_dividend_yield
-                        ),
-                    }
-                    for item in series
-                ]
                 response = jsonify(
                     {
                         "success": True,
@@ -883,46 +844,13 @@ def build_compare_training_context(context: dict[str, object]) -> dict[str, obje
                         mapped_live_datasets
                     )
                 )
-            series, dividend_yield_map = build_return_comparison(
+            series, performance_items = build_return_comparison(
                 validated_tickers,
                 mapped_live_datasets,
                 colors,
                 end_date=live_trading_date,
                 dividend_mode="price",
             )
-
-            def last_valid_return(item: SeriesPayload) -> float | None:
-                valid_returns = [
-                    value for value in item.normalized_returns if value is not None
-                ]
-                return valid_returns[-1] if valid_returns else None
-
-            valid_performance_returns = [
-                value
-                for value in (last_valid_return(item) for item in series)
-                if value is not None
-            ]
-            best_return = (
-                max(valid_performance_returns) if valid_performance_returns else None
-            )
-            best_dividend_yield = best_numeric_metric(
-                [dividend_yield_map.get(ticker) for ticker in validated_tickers]
-            )
-            performance_items = [
-                {
-                    "ticker": item.ticker,
-                    "ending_return": last_valid_return(item),
-                    "ttm_dividend_yield": dividend_yield_map.get(item.ticker),
-                    "color": item.color,
-                    "is_winner": best_return is not None
-                    and last_valid_return(item) == best_return,
-                    "is_dividend_yield_winner": (
-                        best_dividend_yield is not None
-                        and dividend_yield_map.get(item.ticker) == best_dividend_yield
-                    ),
-                }
-                for item in series
-            ]
 
             response = jsonify(
                 {

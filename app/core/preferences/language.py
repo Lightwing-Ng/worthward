@@ -1,7 +1,7 @@
 """
 Language preference persistence and translation helpers.
 
-Code version: v0.17.1
+Code version: v0.17.2
 """
 
 from __future__ import annotations
@@ -148,6 +148,16 @@ SETTINGS_TRANSLATION_ROWS = _build_translation_rows(
             "Cash distributions over the trailing 12 months divided by the closing price",
             "過去 12 個月的每股現金分派除以期末收市價",
             "过去 12 个月的每股现金分配除以期末收盘价",
+        ),
+        (
+            "Distribution history could not be verified. Returns and yields may be incomplete.",
+            "無法核實分派紀錄，回報及收益率可能未計入全部分派。",
+            "无法核实分红记录，收益和股息率可能未计入全部分红。",
+        ),
+        (
+            "Distribution history could not be verified. Yields may be incomplete.",
+            "無法核實分派紀錄，收益率可能未計入全部分派。",
+            "无法核实分红记录，股息率可能未计入全部分红。",
         ),
         ("Performance summary", "表現摘要", "表现摘要"),
         ("Stock return comparison", "股票回報比較", "股票收益比较"),

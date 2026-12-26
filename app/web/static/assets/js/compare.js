@@ -1,4 +1,4 @@
-/* Code version: v0.6.1 */
+/* Code version: v0.6.2 */
 (() => {
 	const bootstrap = window.WORTHWARD_BOOTSTRAP = window.WORTHWARD_BOOTSTRAP || {};
 	const appState = () => window.WORTHWARD_APP || {};
@@ -347,6 +347,13 @@
 
 	const syncCompareLiveSummary = (payload) => {
 		const items = Array.isArray(payload?.performanceItems) ? payload.performanceItems : [];
+		const notice = document.getElementById("compare_distribution_notice");
+		const symbols = notice?.querySelector("[data-distribution-tickers]");
+		if (symbols) {
+			const provisional = items.filter((item) => item.distribution_provisional);
+			symbols.textContent = provisional.map((item) => item.ticker).join(", ");
+			notice.hidden = provisional.length === 0;
+		}
 		items.forEach((item) => {
 			const ticker = normalizeTicker(item?.ticker);
 			if (!ticker) return;

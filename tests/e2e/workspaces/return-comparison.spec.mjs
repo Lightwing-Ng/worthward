@@ -1,4 +1,4 @@
-/* Return comparison regressions. Code version: v1.2.6 */
+/* Return comparison regressions. Code version: v1.2.7 */
 import {expect, test} from '@playwright/test';
 
 
@@ -859,6 +859,7 @@ test('starts and stops Return comparison live refresh after same-page hydration'
                 performanceItems: tickers.map((ticker, index) => ({
                     ticker,
                     ending_return: index,
+                    distribution_provisional: liveRequests.length === 1 && index === 1,
                     ttm_dividend_yield: null,
                     color: index === 0 ? '#0055cc' : '#ff2f92',
                     is_winner: index === tickers.length - 1,
@@ -885,6 +886,14 @@ test('starts and stops Return comparison live refresh after same-page hydration'
     await expect.poll(() => liveRequests.length, {timeout: 10_000}).toBe(1);
     expect(liveRequests[0].searchParams.get('period')).toBe('1d');
     expect(liveRequests[0].searchParams.has('live_date')).toBe(false);
+
+    const distributionNotice = page.locator('#compare_distribution_notice');
+    await expect(distributionNotice).toBeVisible();
+    await expect(distributionNotice).toContainText('AAPL');
+    await expect(distributionNotice).toContainText('Yields may be incomplete.');
+    await page.evaluate(() => window.WORTHWARD_BOOTSTRAP.syncCompareLiveRefresh());
+    await expect.poll(() => liveRequests.length, {timeout: 10_000}).toBe(2);
+    await expect(distributionNotice).toBeHidden();
 
     await page.evaluate(() => {
         const url = new URL(window.location.href);

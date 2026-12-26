@@ -1,4 +1,4 @@
-{# Code version: v0.5.1 #}
+{# Code version: v0.5.2 #}
 {% extends "base.html" %}
 {% from "_macros.html" import render_report_info, render_chart_surface, render_investment_share_actions with context %}
 {% set sidebar_title = "Workspaces" %}
@@ -41,6 +41,11 @@
                         {% if display_range %}
                         <p id="compare_summary_date_range" class="compare-summary-date-range">{{ display_range }}</p>
                         {% endif %}
+                        {% set provisional = performance_items | selectattr('distribution_provisional') | map(attribute='ticker') | list %}
+                        <p id="compare_distribution_notice" class="compare-summary-date-range" role="status"{% if not provisional %} hidden{% endif %}>
+                            <strong data-distribution-tickers>{{ provisional | join(', ') }}</strong> ·
+                            {{ translate_ui('Distribution history could not be verified. Yields may be incomplete.' if price_only or period == '1d' else 'Distribution history could not be verified. Returns and yields may be incomplete.') }}
+                        </p>
                         <div id="compare_summary_region" class="performance-grid" style="grid-template-columns: repeat({{ performance_items | length }}, minmax(0, 1fr));">
                         {% for item in performance_items %}
                         <section class="performance-item" data-ticker="{{ item.ticker }}">
@@ -97,5 +102,5 @@
 {% endblock %}
 
 {% block page_scripts %}
-<script src="{{ url_for('static', filename='assets/js/compare.js', v=version ~ '-compare-v0.6.1') }}"></script>
+<script src="{{ url_for('static', filename='assets/js/compare.js', v=version ~ '-compare-v0.6.2') }}"></script>
 {% endblock %}

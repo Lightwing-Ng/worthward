@@ -1,6 +1,6 @@
 """Explicit dependency contract for the workspace web-runtime namespace.
 
-Code version: v1.3.1
+Code version: v1.3.2
 """
 
 from __future__ import annotations
@@ -57,7 +57,6 @@ WORKSPACE_RUNTIME_DEPENDENCIES: tuple[str, ...] = (
     "append_live_compare_intraday_dataset",
     "apply_no_store_headers",
     "base_labels",
-    "best_numeric_metric",
     "build_benchmark_series_payloads",
     "build_color_token_rows",
     "build_compare_series_payload",

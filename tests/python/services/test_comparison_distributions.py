@@ -1,6 +1,6 @@
 """Return comparison entitlement, price integrity, and supplemental distributions.
 
-Code version: v1.0.0
+Code version: v1.1.0
 """
 
 from __future__ import annotations
@@ -9,11 +9,13 @@ from io import BytesIO
 import json
 from unittest.mock import patch
 from urllib.error import URLError
+from urllib.response import addinfourl
 
 import pandas as pd
 import pytest
 
 from app.core.markets.identity import PRICE_QUOTE_CURRENCY_ATTR
+from app.infrastructure import dividend_history
 from app.services.analysis.comparisons import build_series_payload, calculate_ttm_dividend_yield
 from app.services.market import comparison_distributions as distributions
 from tests.factories.market import close_frame_for_dates, ohlc_frame_for_dates
@@ -58,36 +60,36 @@ def test_only_unambiguous_positive_usd_cash_ex_dates_are_accepted() -> None:
         row, {}, None, {**row, "currency": "CAD"}, {**row, "type": "Stock"},
         {**row, "exOrEffDate": "bad date"}, {**row, "amount": "NaN"},
         {**row, "amount": "Infinity"}, {**row, "amount": "$0"},
-        {**row, "exOrEffDate": "03/18/2026"}, {**row, "exOrEffDate": "03/18/2026", "amount": "$0.5"},
+        {**row, "exOrEffDate": "01/18/2026"}, {**row, "exOrEffDate": "01/18/2026", "amount": "$0.5"},
     ]
     assert distributions._cash_events({"data": {"dividends": {"rows": rows}}}) == {
         pd.Timestamp("2026-02-18"): 0.5566,
     }
+    assert distributions._cash_events({"data": {"dividends": {"rows": [*rows, row]}}}) == {}
     assert distributions._cash_events({"data": None}) == {}
     assert distributions._cash_events({"status": {"rCode": 400}, "data": {"dividends": {"rows": rows}}}) == {}
 
 
-def test_nasdaq_feed_uses_a_bounded_cached_request() -> None:
+@pytest.fixture(autouse=True)
+def isolated_snapshots():
+    distributions._snapshot.cache_clear()
+    yield
+    distributions._snapshot.cache_clear()
+
+
+def test_nasdaq_feed_uses_a_bounded_request_and_retries_timeout() -> None:
     rows = [{"exOrEffDate": "03/18/2026", "type": "Cash", "currency": "USD", "amount": "$0.5566"}]
     raw = json.dumps({"status": {"rCode": 200}, "data": {"dividends": {"rows": rows}}}).encode()
-    distributions._nasdaq_events.cache_clear()
-    try:
-        with patch.object(distributions, "open_scoped_network_url", return_value=BytesIO(raw)) as provider:
-            for _ in range(2):
-                assert distributions._nasdaq_events("QQQI", 1) == {pd.Timestamp("2026-03-18"): 0.5566}
-            provider.assert_called_once()
-            assert provider.call_args.args[0].full_url == "https://api.nasdaq.com/api/quote/QQQI/dividends?assetclass=etf"
-            assert provider.call_args.kwargs["timeout"] == 3.0
-        with patch.object(distributions, "open_scoped_network_url", side_effect=[
-            URLError(TimeoutError()), BytesIO(raw)
-        ]) as provider:
-            assert distributions._nasdaq_events("QQQI", 2) == {pd.Timestamp("2026-03-18"): 0.5566}
-            assert provider.call_count == 2
-        with patch.object(distributions, "open_scoped_network_url", return_value=BytesIO(b" " * (256 * 1024 + 1))):
-            with pytest.raises(ValueError, match="size limit"):
-                distributions._nasdaq_events("QQQI", 3)
-    finally:
-        distributions._nasdaq_events.cache_clear()
+    with patch.object(distributions, "open_scoped_network_url", side_effect=[
+        URLError(TimeoutError()), BytesIO(raw),
+    ]) as provider:
+        assert distributions._nasdaq_events("QQQI") == {pd.Timestamp("2026-03-18"): 0.5566}
+        assert provider.call_count == 2
+        assert provider.call_args.args[0].full_url == "https://api.nasdaq.com/api/quote/QQQI/dividends?assetclass=etf"
+        assert provider.call_args.kwargs["timeout"] == 3.0
+    with patch.object(distributions, "open_scoped_network_url", return_value=BytesIO(b" " * (256 * 1024 + 1))):
+        with pytest.raises(ValueError, match="size limit"):
+            distributions._nasdaq_events("QQQI")
 
 
 @pytest.fixture()
@@ -107,8 +109,8 @@ def test_verified_gap_updates_returns_and_yield_without_mutating_source(history)
         patch.object(distributions, "is_remote_market_access_disabled", return_value=False),
         patch.object(distributions, "_nasdaq_events", return_value=events),
     ):
-        checked = distributions.supplement_etf_distributions({"QQQI": history})["QQQI"]
-        assert distributions.supplement_etf_distributions({"QQQI": checked})["QQQI"] is checked
+        checked = distributions.check_distributions({"QQQI": history})["QQQI"].history
+        assert distributions.check_distributions({"QQQI": checked})["QQQI"].history is checked
     pd.testing.assert_frame_equal(history, untouched)
     assert checked.attrs["nasdaq_distribution_dates"] == ["2026-03-18"]
     assert checked["Dividends"].tolist() == [0.635, 0.584, 0, 0.5566]
@@ -140,9 +142,185 @@ def test_supplement_preserves_local_evidence_when_unsafe(history, reason) -> Non
     with (
         patch.object(distributions, "is_remote_market_access_disabled", return_value=reason == "disabled"),
         patch.object(distributions, "_nasdaq_events", return_value=events) as fetch,
+        patch.object(distributions, "digrin_cash_events", side_effect=TimeoutError()) as fallback,
     ):
         if reason == "timeout":
             fetch.side_effect = TimeoutError()
-        assert distributions.supplement_etf_distributions({symbol: history})[symbol] is history
+        result = distributions.check_distributions({symbol: history})[symbol]
+        assert result.history is history
+        assert result.provisional
         if reason in {"disabled", "currency", "symbol", "unverified", "duplicate"}:
             fetch.assert_not_called()
+            fallback.assert_not_called()
+
+
+@pytest.fixture()
+def events(history):
+    return dict(zip(history["Date"].iloc[[0, 1, 3]], [0.6346, 0.5838, 0.5566], strict=True))
+
+
+@pytest.fixture()
+def online(monkeypatch):
+    monkeypatch.setattr(distributions, "is_remote_market_access_disabled", lambda: False)
+
+
+def _table(symbol, cash="0.5566 USD", date="2026-03-18"):
+    return f"""<title>Fund ({symbol}) dividends | Digrin</title>
+    <table><thead><tr><th>Ex-dividend date</th><th>Payable date</th>
+    <th>Dividend amount (change)</th></tr></thead><tbody>
+    <tr><td>{date}</td><td>2026-03-20</td><td>{cash} <span>(+1.01%)</span></td></tr>
+    <tr><td>2026-02-18</td><td>2026-02-20</td><td>0.5838 USD</td></tr>
+    <tr><td>2026-01-21</td><td>2026-01-23</td><td>0.6346 USD</td></tr>
+    </tbody></table>""".encode()
+
+
+@pytest.mark.parametrize("symbol", ["QQQI", "ABCD", "XYZ", "A"])
+def test_cold_timeout_uses_independent_verified_ex_dates(history, online, symbol):
+    url = f"https://www.digrin.com/stocks/detail/{symbol}/"
+    response = addinfourl(BytesIO(_table(symbol)), {}, url)
+    with (
+        patch.object(distributions, "open_scoped_network_url", side_effect=TimeoutError()) as primary,
+        patch.object(dividend_history, "open_scoped_network_url", return_value=response) as fallback,
+    ):
+        for _ in range(2):
+            check = distributions.check_distributions({symbol: history})[symbol]
+            assert not check.provisional and check.source == "digrin"
+            assert check.history.attrs["digrin_distribution_dates"] == ["2026-03-18"]
+            assert check.history["Dividends"].tolist() == [0.635, 0.584, 0, 0.5566]
+            assert history["Dividends"].iloc[-1] == 0
+        assert primary.call_count == 2
+        fallback.assert_called_once()
+        assert fallback.call_args.args[0].full_url == url
+        assert fallback.call_args.kwargs["timeout"] == 5
+        assert response.closed
+
+
+@pytest.mark.parametrize("raw", [
+    _table("OTHER"), _table("ABCD", "0.5566 CAD"), _table("ABCD", "nan USD"),
+    _table("ABCD", "-1 USD"), _table("ABCD", date="2026-02-18"), _table("ABCD", date="not a date"),
+    _table("ABCD").replace(b"Ex-dividend date", b"Payment date"), b"x" * (512 * 1024 + 1), b"offline",
+])
+def test_secondary_requires_exact_identity_ex_dates_currency_and_unique_amounts(raw):
+    url = "https://www.digrin.com/stocks/detail/ABCD/"
+    response = addinfourl(BytesIO(raw), {}, url)
+    with patch.object(dividend_history, "open_scoped_network_url", return_value=response):
+        with pytest.raises(ValueError):
+            dividend_history.digrin_cash_events("ABCD", "USD")
+    assert response.closed
+
+
+def test_snapshot_survives_timeout_but_expires_and_never_crosses_symbols(history, online, events):
+    def check(symbol="CASH"):
+        return distributions.check_distributions({symbol: history})[symbol]
+
+    with (
+        patch.object(distributions, "monotonic", return_value=899) as clock,
+        patch.object(distributions, "_nasdaq_events", return_value=events) as primary,
+        patch.object(distributions, "digrin_cash_events", side_effect=TimeoutError()) as fallback,
+    ):
+        assert check().source == "nasdaq"
+        clock.return_value += 2
+        assert check().history.Dividends.iloc[-1] == 0.5566
+        primary.assert_called_once()
+        fallback.assert_not_called()
+        primary.side_effect = TimeoutError()
+        clock.return_value += distributions._CACHE_SECONDS
+        stale = check()
+        assert stale.provisional and stale.source == "cached"
+        assert stale.history.Dividends.iloc[-1] == 0.5566
+        assert check("OTHER").history is history
+        clock.return_value += distributions._STALE_SECONDS
+        expired = check()
+        assert expired.history is history and expired.source == "local" and expired.provisional
+        primary.side_effect = None
+        assert not check().provisional
+
+
+@pytest.mark.parametrize("reply", [{}, None, "truncated"])
+def test_empty_partial_or_failed_refresh_cannot_erase_confirmed_event(history, online, events, reply):
+    with (
+        patch.object(distributions, "monotonic", return_value=0) as clock,
+        patch.object(distributions, "_nasdaq_events", return_value=events) as primary,
+        patch.object(distributions, "digrin_cash_events", side_effect=ValueError()),
+    ):
+        check = distributions.check_distributions({"XYZ": history})["XYZ"]
+        assert check.source == "nasdaq"
+        clock.return_value += distributions._CACHE_SECONDS
+        primary.return_value = dict(list(events.items())[:2]) if reply == "truncated" else reply
+        check = distributions.check_distributions({"XYZ": history})["XYZ"]
+        assert check.history.Dividends.iloc[-1] == 0.5566 and check.provisional
+
+
+def test_cache_is_rechecked_after_split_or_source_revision(history, online, events):
+    with (
+        patch.object(distributions, "_nasdaq_events", return_value=events),
+        patch.object(distributions, "digrin_cash_events", side_effect=TimeoutError()),
+    ):
+        assert distributions.check_distributions({"VTI": history})["VTI"].source == "nasdaq"
+        history.loc[1, "Stock Splits"] = 2
+        assert distributions.check_distributions({"VTI": history})["VTI"].history is history
+        history.loc[1, "Stock Splits"] = 0
+        history.loc[3, "Dividends"] = 0.7
+        assert distributions.check_distributions({"VTI": history})["VTI"].history is history
+
+
+def test_non_us_verified_currency_uses_own_symbol_and_no_us_feed(history, online, events):
+    history.attrs[PRICE_QUOTE_CURRENCY_ATTR] = "CAD"
+    with (
+        patch.object(distributions, "_nasdaq_events") as primary,
+        patch.object(distributions, "digrin_cash_events", return_value=events) as fallback,
+    ):
+        checked = distributions.check_distributions({"ABC.TO": history})["ABC.TO"]
+        assert not checked.provisional and checked.history.Dividends.iloc[-1] == 0.5566
+        primary.assert_not_called()
+        fallback.assert_called_once_with("ABC.TO", "CAD")
+
+
+def test_partial_history_with_a_later_payment_does_not_skip_a_local_ex_date(online):
+    history = close_frame_for_dates(
+        ["2026-01-07", "2026-02-04", "2026-03-04", "2026-04-08"],
+        [50, 51, 52, 53], dividends=[0.5, 0.6, 0.7, 0],
+    )
+    history["Stock Splits"] = 0.0
+    dates = history["Date"]
+    partial = {dates[0]: 0.5, dates[1]: 0.6, dates[3]: 0.8}
+    with (
+        patch.object(distributions, "_nasdaq_events", return_value=partial),
+        patch.object(distributions, "digrin_cash_events", return_value={**partial, dates[2]: 0.7}),
+    ):
+        result = distributions.check_distributions({"XYZ": history})["XYZ"]
+        assert result.source == "digrin" and not result.provisional
+        assert result.history["Dividends"].tolist() == [0.5, 0.6, 0.7, 0.8]
+
+
+def test_duplicate_older_dates_do_not_invalidate_recent_independent_evidence(history, events, online):
+    raw = _table("ABCD")
+    old = b"<tr><td>2019-01-01</td><td>2019-01-02</td><td>0.41 USD</td></tr>"
+    response = addinfourl(
+        BytesIO(raw.replace(b"</tbody>", old + old + b"</tbody>")), {}, "https://www.digrin.com/stocks/detail/ABCD/",
+    )
+    with (
+        patch.object(distributions, "_nasdaq_events", side_effect=TimeoutError()),
+        patch.object(dividend_history, "open_scoped_network_url", return_value=response),
+    ):
+        result = distributions.check_distributions({"ABCD": history})["ABCD"]
+    assert result.source == "digrin" and not result.provisional
+    assert distributions._snapshot("ABCD", "USD").events == events
+
+
+def test_absent_distribution_evidence_is_not_a_confirmed_zero(history, online):
+    zeros = history.assign(Dividends=0.0)
+    with (
+        patch.object(distributions, "_nasdaq_events") as primary,
+        patch.object(distributions, "digrin_cash_events") as fallback,
+    ):
+        results = distributions.check_distributions({
+            "AAA": zeros,
+            "BBB": zeros.drop(columns="Dividends"),
+            "CCC": zeros.assign(Dividends=float("nan")),
+            "DDD": history.iloc[:1],
+        })
+        assert not results["AAA"].provisional
+        assert all(results[symbol].provisional for symbol in ("BBB", "CCC", "DDD"))
+        primary.assert_not_called()
+        fallback.assert_not_called()

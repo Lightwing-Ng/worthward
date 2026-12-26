@@ -1,6 +1,6 @@
 """Build the comparison web-runtime context.
 
-Code version: v0.8.0
+Code version: v0.9.0
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from app.services.analysis.comparisons import (
     one_day_compare_exchange_windows,
     one_day_compare_market_windows,
 )
-from app.services.market.comparison_distributions import supplement_etf_distributions
+from app.services.market.comparison_distributions import check_distributions
 from app.services.market.logos import build_local_alias_search_items
 
 
@@ -1384,7 +1384,7 @@ def build_comparison_context(context: dict[str, object]) -> dict[str, object]:
         end_date: object,
         dividend_mode: str,
         daily_datasets: list[pd.DataFrame] | None = None,
-    ) -> tuple[list[SeriesPayload], dict[str, float | None]]:
+    ) -> tuple[list[SeriesPayload], list[dict[str, Any]]]:
         """Share one distribution history across the chart and trailing yield."""
         histories = {}
         for index, ticker in enumerate(tickers):
@@ -1398,18 +1398,43 @@ def build_comparison_context(context: dict[str, object]) -> dict[str, object]:
                     # Keep the last complete chart on screen when a poll loses its daily feed.
                     raise ValueError(f"Daily distributions are unavailable for {ticker}.") from exc
                 LOGGER.info("Daily history unavailable during live comparison for %s: %s", ticker, exc)
-        histories = supplement_etf_distributions(histories)
+        checks = check_distributions(histories)
         series = []
-        yields = {}
+        performance = []
         for ticker, dataset, color in zip(tickers, datasets, colors, strict=True):
-            history = histories.get(ticker)
-            series.append(build_compare_series_payload(
+            check = checks.get(ticker)
+            history = check.history if check else None
+            item = build_compare_series_payload(
                 ticker, dataset, color=color, daily_history=history, dividend_mode=dividend_mode,
-            ))
-            yields[ticker] = (
-                calculate_ttm_dividend_yield(history, end_date=end_date) if history is not None else None
             )
-        return series, yields
+            series.append(item)
+            returns = [value for value in item.normalized_returns if value is not None]
+            # A single daily close is only a baseline. Intraday bars start at the open.
+            minimum = 1 if daily_datasets is None or item.candlestick_returns is not None else 2
+            performance.append({
+                "ticker": ticker,
+                "color": item.color,
+                "ending_return": returns[-1] if len(returns) >= minimum else None,
+                "ttm_dividend_yield": (
+                    calculate_ttm_dividend_yield(history, end_date=end_date) if history is not None else None
+                ),
+                "distribution_source": check.source if check else "unavailable",
+                "distribution_provisional": check.provisional if check else True,
+            })
+
+        # An uncertain distribution can change both the leader and the runner-up.
+        provisional = any(row["distribution_provisional"] for row in performance)
+        best_return = best_numeric_metric([row["ending_return"] for row in performance])
+        best_yield = best_numeric_metric([row["ttm_dividend_yield"] for row in performance])
+        for row in performance:
+            row["is_winner"] = (
+                (not provisional or dividend_mode == "price")
+                and best_return is not None and row["ending_return"] == best_return
+            )
+            row["is_dividend_yield_winner"] = (
+                not provisional and best_yield is not None and row["ttm_dividend_yield"] == best_yield
+            )
+        return series, performance
 
     def best_numeric_metric(values: list[float | None]) -> float | None:
         numeric_values = [value for value in values if value is not None]
@@ -1664,7 +1689,6 @@ def build_comparison_context(context: dict[str, object]) -> dict[str, object]:
         "_redirect_with_settings_feedback": _redirect_with_settings_feedback,
         "append_live_compare_intraday_dataset": append_live_compare_intraday_dataset,
         "apply_market_close_anchor": apply_market_close_anchor,
-        "best_numeric_metric": best_numeric_metric,
         "build_benchmark_series_payloads": build_benchmark_series_payloads,
         "build_compare_series_payload": build_compare_series_payload,
         "build_current_compare_one_day_datasets": build_current_compare_one_day_datasets,
