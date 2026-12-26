@@ -1,6 +1,6 @@
 """Protect exact frame data, column projection, and transactional SQLite writes.
 
-Code version: v1.0.1
+Code version: v1.0.2
 """
 
 from __future__ import annotations
@@ -355,7 +355,7 @@ def test_corrupt_store_fails_closed_and_cannot_be_overwritten(tmp_path, corrupti
     path = tmp_path / "corrupt.sqlite3"
     frame = market_frame()
     frame_sqlite.write_frame(path, frame)
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection, connection:
         if corruption == "payload":
             connection.execute("UPDATE frame_blocks SET payload=? WHERE column_ordinal=0", (b"damaged IPC bytes",))
         elif corruption == "header":
@@ -402,7 +402,7 @@ def test_failed_transaction_rolls_back_and_releases_writer(tmp_path):
     path = tmp_path / "rollback.sqlite3"
     frame = market_frame()
     frame_sqlite.write_frame(path, frame)
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection, connection:
         connection.execute(
             "CREATE TRIGGER reject_frame_update BEFORE UPDATE ON frame_blocks "
             "BEGIN SELECT RAISE(ABORT,'isolated failure'); END"
@@ -412,7 +412,7 @@ def test_failed_transaction_rolls_back_and_releases_writer(tmp_path):
     with pytest.raises(RuntimeError):
         frame_sqlite.write_frame(path, changed)
     assert_frame_equal(frame_sqlite.read_frame(path), frame, check_exact=True)
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection, connection:
         connection.execute("DROP TRIGGER reject_frame_update")
     frame_sqlite.write_frame(path, changed)
     assert_frame_equal(frame_sqlite.read_frame(path), changed, check_exact=True)

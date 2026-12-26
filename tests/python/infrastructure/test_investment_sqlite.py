@@ -1,6 +1,6 @@
 """Verify lossless investment SQLite persistence on isolated ledgers.
 
-Code version: v1.1.0
+Code version: v1.1.1
 """
 
 from __future__ import annotations
@@ -113,7 +113,7 @@ def test_transaction_failure_keeps_previous_payload_and_releases_writer(tmp_path
     original = _payload()
     investment_sqlite.save_payload(path, original)
     trigger_names = []
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection, connection:
         for index, table in enumerate(_application_tables(connection)):
             for operation in ("INSERT", "UPDATE", "DELETE"):
                 name = f"reject_{index}_{operation.lower()}"
@@ -128,7 +128,7 @@ def test_transaction_failure_keeps_previous_payload_and_releases_writer(tmp_path
     with pytest.raises((sqlite3.DatabaseError, RuntimeError)):
         investment_sqlite.save_payload(path, changed)
     assert _json(investment_sqlite.load_payload(path)) == _json(original)
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection, connection:
         for name in trigger_names:
             connection.execute(f"DROP TRIGGER {_quoted(name)}")
     investment_sqlite.save_payload(path, changed)
@@ -158,7 +158,7 @@ def test_damaged_payload_bytes_fail_read_and_verification_without_overwrite(tmp_
     path = tmp_path / "investment.sqlite3"
     investment_sqlite.save_payload(path, _payload())
     damaged = False
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection, connection:
         for table in _application_tables(connection):
             for column in connection.execute(f"PRAGMA table_info({_quoted(table)})"):
                 if str(column[2]).upper() != "BLOB":
@@ -283,7 +283,7 @@ def test_incompatible_sqlite_schema_fails_closed_with_legacy_present(tmp_path):
     parquet = path.with_suffix(".parquet")
     storage.save_investment_store_payload(_payload(), path)
     storage.save_investment_store_payload(_payload(), parquet)
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection, connection:
         connection.execute(f"PRAGMA user_version={investment_sqlite.SCHEMA_VERSION + 1}")
     original_bytes = path.read_bytes()
     with pytest.raises(RuntimeError, match="incompatible schema"):

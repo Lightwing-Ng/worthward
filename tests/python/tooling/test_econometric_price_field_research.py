@@ -1,4 +1,4 @@
-"""Econometric Price Field provenance CLI contracts. Code version: v1.0.1."""
+"""Econometric Price Field provenance CLI contracts. Code version: v1.0.2."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import hashlib
 import json
 import math
 import os
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -110,7 +111,7 @@ def test_describe_loads_no_prices_and_matches_module_constants(monkeypatch, caps
     assert priors["drift"] == DRIFT_DEFAULTS
     code = manifest["code"]
     assert code["scripts.econometric_price_field_research"]["code_version"] == research.CODE_VERSION
-    rough_version = research.CODE_VERSION_PATTERN.search(open(rough.__file__, "rb").read()).group(1).decode()
+    rough_version = research.CODE_VERSION_PATTERN.search(Path(rough.__file__).read_bytes()).group(1).decode()
     assert code["strategies.price_field.econometric.rough"]["code_version"] == rough_version
     assert all(len(item["sha256"]) == 64 for item in code.values())
 

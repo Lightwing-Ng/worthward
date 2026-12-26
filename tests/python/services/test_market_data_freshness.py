@@ -1,7 +1,7 @@
 """
 Tests for daily market data freshness safeguards.
 
-Code version: v0.24.0
+Code version: v0.24.1
 """
 
 from __future__ import annotations
@@ -439,9 +439,16 @@ class HoldingsChartRecoveryTests(unittest.TestCase):
         self.assertEqual(first | second, {"QQQ", "AAPL", "MSFT", "SPY", "NVDA", "IBM"})
 
     def test_chart_recovery_respects_its_own_rate_limit(self) -> None:
-        self.chart.side_effect = HTTPError("https://example.invalid", 429, "Too Many Requests", {}, None)
-        self.assertFalse(self.quotes("QQQ")["quotes"])
-        self.assertFalse(self.quotes("QQQ")["quotes"])
+        error = self.enterContext(HTTPError(
+            "https://example.invalid", 429, "Too Many Requests", {"Retry-After": "600"}, None,
+        ))
+        self.chart.side_effect = error
+        with patch("app.services.market.market_data.monotonic", return_value=100.0) as clock:
+            self.assertFalse(self.quotes("QQQ")["quotes"])
+            self.assertTrue(error.closed)
+            # The default cooldown has expired, but the server's longer interval still applies.
+            clock.return_value = 401.0
+            self.assertFalse(self.quotes("QQQ")["quotes"])
         self.chart.assert_called_once()
 
     def test_large_cold_poll_stops_at_the_first_yfinance_limit(self) -> None:

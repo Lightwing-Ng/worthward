@@ -1,7 +1,7 @@
 """
 Broker-backed market data services.
 
-Code version: v0.22.0
+Code version: v0.22.1
 - Fixed: Compare live US sessions with one-minute bars and retain bounded
   historical coverage outside the recent-bar limit.
 - Fixed: Active US overnight comparisons use recent one-minute CLI bars.
@@ -813,7 +813,7 @@ def _regular_market_session_mask(values: pd.Series, ticker: str | None = None) -
     market = _infer_market_from_ticker(ticker)
     localized = timestamps.dt.tz_convert(MARKET_TIMEZONES.get(market, NEW_YORK_TIMEZONE))
     total_minutes = (localized.dt.hour * 60) + localized.dt.minute
-    weekday_mask = localized.notna() & (localized.dt.dayofweek < 5)
+    weekday_mask = localized.notna() & (localized.dt.day_of_week < 5)
 
     if market == "HK":
         session_mask = total_minutes.between((9 * 60) + 30, (12 * 60) - 1) | total_minutes.between(13 * 60, (16 * 60) - 1)

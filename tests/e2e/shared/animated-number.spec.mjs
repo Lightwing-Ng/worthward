@@ -1,4 +1,4 @@
-/* Code version: v1.0.2
+/* Code version: v1.0.3
  * Real shared assets animate numbers without duplicate loops or stale rest geometry.
  * Plain reference pixels share the tested value's native painting context.
  */
@@ -74,10 +74,16 @@ async function assertRestingInkMatchesReference(page, testInfo, index = 0) {
     expect(actual.equals(expected), 'Resting text pixels must match the plain formatter at the same screen position.').toBe(true);
 }
 
-test('manual preview of the animated number development specimen', async ({page}) => {
-    test.skip(process.env.WORTHWARD_ANIMATED_NUMBER_DEMO !== '1', 'Opt in to the isolated headed development preview.');
+test('manual preview of the animated number development specimen starts updates automatically', async ({page}) => {
     await openDemo(page, {manual: false});
-    await page.pause();
+    await expect(page.locator('#demo-status')).toHaveText('Random walk running');
+    await expect(page.locator('#numbers [data-animated-number]')).toHaveCount(50);
+    const initial = await display(page).innerText();
+    await expect(display(page)).not.toHaveText(initial);
+    if (process.env.WORTHWARD_ANIMATED_NUMBER_DEMO === '1') await page.pause();
+    await page.locator('#stop').click();
+    await expect(page.locator('#demo-status')).toHaveText('Updates stopped');
+    await expect(page.locator('[data-number-state="running"]')).toHaveCount(0);
 });
 
 test('digit carries and zero crossings settle to accessible values and natural widths', async ({page, context}, testInfo) => {

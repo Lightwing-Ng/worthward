@@ -1,6 +1,6 @@
 """One maintained market-session source for backend, chart, and export.
 
-Code version: v1.0.1
+Code version: v1.0.2
 """
 
 from __future__ import annotations
@@ -38,6 +38,17 @@ CHART_CONSUMERS = (
 
 def _read(path: Path) -> str:
     return path.read_text(encoding="utf-8")
+
+
+def test_intraday_masks_use_the_exchange_weekday_across_the_weekend() -> None:
+    # Thursday through Sunday evenings in New York are Friday through Monday opens in Hong Kong.
+    timestamps = pd.Series(
+        pd.date_range("2026-07-23 21:30", periods=4, freq="D", tz="America/New_York"),
+        index=[7, 9, 12, 18],
+    )
+    expected = pd.Series([True, False, False, True], index=timestamps.index)
+    for mask in (broker_market_data._regular_market_session_mask, comparisons._market_session_mask):
+        pd.testing.assert_series_equal(mask(timestamps, "0700.HK"), expected)
 
 
 def test_every_supported_suffix_family_has_one_session_definition() -> None:

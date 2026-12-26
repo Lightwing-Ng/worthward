@@ -1,6 +1,7 @@
-"""Atomic settings persistence regressions. Code version: v1.1.0."""
+"""Atomic settings persistence regressions. Code version: v1.1.1."""
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 import os
 import sqlite3
 import subprocess
@@ -30,7 +31,7 @@ def test_concurrent_updates_preserve_every_section(store):
 
 def test_failed_write_preserves_original_bytes_and_removes_temporary(store):
     settings_store.save_setting_value("existing", "preserved")
-    with sqlite3.connect(store) as connection:
+    with closing(sqlite3.connect(store)) as connection, connection:
         connection.execute(
             "CREATE TRIGGER reject_settings BEFORE UPDATE ON object_state "
             "BEGIN SELECT RAISE(ABORT, 'isolated settings failure'); END"
