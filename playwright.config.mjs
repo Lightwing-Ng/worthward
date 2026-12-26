@@ -1,4 +1,4 @@
-/* Code version: v1.3.0 */
+/* Code version: v1.4.0 */
 import fs from 'node:fs';
 import {defineConfig, devices} from '@playwright/test';
 
@@ -34,7 +34,7 @@ export default defineConfig({
     forbidOnly: true,
     retries: 0,
     workers: 1,
-    reporter: [['list']],
+    reporter: process.env.PLAYWRIGHT_JSON_OUTPUT_FILE ? [['list'], ['json']] : [['list']],
     use: {
         baseURL: 'http://127.0.0.1:8699',
         trace: 'retain-on-failure',

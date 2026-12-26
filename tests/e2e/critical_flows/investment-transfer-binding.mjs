@@ -1,4 +1,4 @@
-/* Code version: v1.0.2 */
+/* Code version: v1.0.3 */
 import {
     expect,
     test,
@@ -14,6 +14,9 @@ import {
     mockInvestmentReadApis,
     assertCompleteStandardInvestmentExportPayload,
 } from './support.mjs';
+
+const bochkAccount = 'BOCHK-TEST';
+
 test('preserves history filters, page, and scroll while binding an internal transfer', async ({page}) => {
     const newerHsbcRows = Array.from({length: 104}, (_, index) => ({
         ledger_no: 8_100 + index,
@@ -40,8 +43,8 @@ test('preserves history filters, page, and scroll while binding an internal tran
         type: 'deposit',
         currency: 'USD',
         amount: 3_400,
-        description: '5475364 R45475',
-        source: {reference_id: '5475364 R45475'},
+        description: '0000001 R00001',
+        source: {reference_id: '0000001 R00001'},
     };
     const transferTarget = {
         ledger_no: 7_999,
@@ -277,7 +280,7 @@ test('offers a BOCHK withdrawal for a Longbridge HK deposit after an HSBC to BOC
     const bochkDeposit = {
         ledger_no: 5_102,
         broker: 'boc_hk',
-        account: '65640001',
+        account: bochkAccount,
         date: '2025-05-15',
         type: 'deposit',
         currency: 'HKD',
@@ -287,7 +290,7 @@ test('offers a BOCHK withdrawal for a Longbridge HK deposit after an HSBC to BOC
     const bochkWithdrawal = {
         ledger_no: 5_103,
         broker: 'boc_hk',
-        account: '65640001',
+        account: bochkAccount,
         date: '2025-05-15',
         type: 'withdrawal',
         currency: 'HKD',
@@ -314,8 +317,8 @@ test('offers a BOCHK withdrawal for a Longbridge HK deposit after an HSBC to BOC
     ])}`;
     const hsbcDepositKey = key('hsbc', '000-999999-999', 'deposit', '12.97');
     const hsbcWithdrawalKey = key('hsbc', '000-999999-999', 'withdrawal', '-12.97');
-    const bochkDepositKey = key('boc_hk', '65640001', 'deposit', '12.97');
-    const bochkWithdrawalKey = key('boc_hk', '65640001', 'withdrawal', '-12.97');
+    const bochkDepositKey = key('boc_hk', bochkAccount, 'deposit', '12.97');
+    const bochkWithdrawalKey = key('boc_hk', bochkAccount, 'withdrawal', '-12.97');
 
     await mockInvestmentReadApis(page, {
         brokers: ['hsbc', 'boc_hk', 'longbridge_hk'],
@@ -354,22 +357,22 @@ test('binds the July 2025 Longbridge HK USD deposit to the BOCHK withdrawal', as
         type: 'withdrawal',
         currency: 'USD',
         amount: -4.93,
-        description: 'HK531169PI465311',
+        description: 'HK000001PI000001',
     };
     const bochkDeposit = {
         ledger_no: 5_402,
         broker: 'boc_hk',
-        account: '65640001',
+        account: bochkAccount,
         date: '2025-07-14',
         type: 'deposit',
         currency: 'USD',
         amount: 4.93,
-        description: 'Transfer CHATS58029429BKRB5802',
+        description: 'Transfer CHATS00000001BKRB0001',
     };
     const bochkWithdrawal = {
         ledger_no: 5_403,
         broker: 'boc_hk',
-        account: '65640001',
+        account: bochkAccount,
         date: '2025-07-14',
         type: 'withdrawal',
         currency: 'USD',
@@ -395,8 +398,8 @@ test('binds the July 2025 Longbridge HK USD deposit to the BOCHK withdrawal', as
         amount,
     ])}`;
     const hsbcWithdrawalKey = key('hsbc', '000-999999-999', 'withdrawal', '-4.93');
-    const bochkDepositKey = key('boc_hk', '65640001', 'deposit', '4.93');
-    const bochkWithdrawalKey = key('boc_hk', '65640001', 'withdrawal', '-4.94');
+    const bochkDepositKey = key('boc_hk', bochkAccount, 'deposit', '4.93');
+    const bochkWithdrawalKey = key('boc_hk', bochkAccount, 'withdrawal', '-4.94');
     const longbridgeDepositKey = key('longbridge_hk', 'H99999999', 'deposit', '4.94');
     const existingBindings = {[bochkDepositKey]: hsbcWithdrawalKey};
     let persistedBindingRequest = null;
@@ -451,7 +454,7 @@ test('binds the July 2025 Longbridge HK USD deposit to the BOCHK withdrawal', as
 test('binds the March 2023 Longbridge HK USD deposit after a BOCHK transfer fee', async ({page}) => {
     const bochkDeposit = {
         broker: 'boc_hk',
-        account: '65640001',
+        account: bochkAccount,
         date: '2023-03-29',
         type: 'deposit',
         currency: 'USD',
@@ -460,7 +463,7 @@ test('binds the March 2023 Longbridge HK USD deposit after a BOCHK transfer fee'
     };
     const bochkWithdrawal = {
         broker: 'boc_hk',
-        account: '65640001',
+        account: bochkAccount,
         date: '2023-03-30',
         type: 'withdrawal',
         currency: 'USD',
@@ -484,7 +487,7 @@ test('binds the March 2023 Longbridge HK USD deposit after a BOCHK transfer fee'
         'USD',
         amount,
     ])}`;
-    const bochkWithdrawalKey = key('boc_hk', '65640001', '2023-03-30', 'withdrawal', '-1633.44');
+    const bochkWithdrawalKey = key('boc_hk', bochkAccount, '2023-03-30', 'withdrawal', '-1633.44');
     const longbridgeDepositKey = key('longbridge_hk', 'H99999999', '2023-03-31', 'deposit', '1632.14');
     const existingBindings = {};
     let persistedBindingRequest = null;
@@ -551,7 +554,7 @@ test('does not offer a negative Longbridge HK cash reversal as a transfer source
             },
             {
                 broker: 'boc_hk',
-                account: '65640001',
+                account: bochkAccount,
                 date: '2024-04-16',
                 type: 'withdrawal',
                 currency: 'USD',
@@ -572,7 +575,7 @@ test('offers a BOCHK withdrawal for an IBKR CNH deposit', async ({page}) => {
     const bochkWithdrawal = {
         ledger_no: 6_101,
         broker: 'boc_hk',
-        account: '65640001',
+        account: bochkAccount,
         date: '2026-06-19',
         type: 'withdrawal',
         currency: 'CNH',
@@ -597,7 +600,7 @@ test('offers a BOCHK withdrawal for an IBKR CNH deposit', async ({page}) => {
         'CNH',
         amount,
     ])}`;
-    const bochkWithdrawalKey = key('boc_hk', '65640001', 'withdrawal', '-7500');
+    const bochkWithdrawalKey = key('boc_hk', bochkAccount, 'withdrawal', '-7500');
 
     await mockInvestmentReadApis(page, {
         brokers: ['boc_hk', 'ibkr'],
@@ -622,7 +625,7 @@ test('offers a CNH withdrawal for an IBKR equivalent-USD deposit using the daily
     const matchingBochkWithdrawal = {
         ledger_no: 6_201,
         broker: 'boc_hk',
-        account: '65640001',
+        account: bochkAccount,
         date: '2026-06-19',
         type: 'withdrawal',
         currency: 'CNH',
@@ -632,7 +635,7 @@ test('offers a CNH withdrawal for an IBKR equivalent-USD deposit using the daily
     const unrelatedBochkWithdrawal = {
         ledger_no: 6_202,
         broker: 'boc_hk',
-        account: '65640001',
+        account: bochkAccount,
         date: '2026-06-19',
         type: 'withdrawal',
         currency: 'CNH',
@@ -681,7 +684,7 @@ test('offers the matching BOCHK withdrawal for the February 2025 Longbridge HK d
     const bochkWithdrawal = {
         ledger_no: 5_201,
         broker: 'boc_hk',
-        account: '65640001',
+        account: bochkAccount,
         date: '2025-02-24',
         type: 'withdrawal',
         currency: 'HKD',
@@ -726,22 +729,22 @@ test('offers the matching Longbridge HK withdrawal for a BOCHK deposit', async (
     const bochkWithdrawal = {
         ledger_no: 5_302,
         broker: 'boc_hk',
-        account: '65640001',
+        account: bochkAccount,
         date: '2026-07-16',
         type: 'withdrawal',
         currency: 'HKD',
         amount: -500,
-        description: 'Transfer FPS/DEMO ACCOUNT HOLDER/12260716F763864594',
+        description: 'Transfer FPS/DEMO ACCOUNT HOLDER/00000001F000000001',
     };
     const bochkDeposit = {
         ledger_no: 5_303,
         broker: 'boc_hk',
-        account: '65640001',
+        account: bochkAccount,
         date: '2026-07-16',
         type: 'deposit',
         currency: 'HKD',
         amount: 500,
-        description: 'Transfer Transaction CBS TRANSFER(3000971530009)',
+        description: 'Transfer Transaction CBS TRANSFER(0000000000001)',
     };
     const longbridgeWithdrawal = {
         ledger_no: 5_304,
@@ -762,7 +765,7 @@ test('offers the matching Longbridge HK withdrawal for a BOCHK deposit', async (
         amount,
     ])}`;
     const hsbcDepositKey = key('hsbc', '000-999999-999', 'deposit', '500');
-    const bochkWithdrawalKey = key('boc_hk', '65640001', 'withdrawal', '-500');
+    const bochkWithdrawalKey = key('boc_hk', bochkAccount, 'withdrawal', '-500');
 
     await mockInvestmentReadApis(page, {
         brokers: ['hsbc', 'boc_hk', 'longbridge_hk'],

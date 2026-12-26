@@ -1,7 +1,7 @@
 """
 Investment page regression tests.
 
-Code version: v1.8.7
+Code version: v1.8.8
 - Fixed: HSBC cash-boundary reads keep mixed-portfolio snapshot fields scoped.
 - Changed: Replaced production-derived transaction references with synthetic
   identifiers while preserving transfer-binding coverage.
@@ -424,7 +424,7 @@ def test_internal_transfer_endpoint_rejects_ambiguous_old_key_and_accepts_row_ke
         "date": "2023-02-20",
         "type": "deposit",
         "broker": "usmart_hk",
-        "account": "07723146",
+        "account": "USMART-TEST",
         "currency": "HKD",
         "net_amount_raw": "100.00",
         "description": "eDDA Cash Deposit",
@@ -438,7 +438,7 @@ def test_internal_transfer_endpoint_rejects_ambiguous_old_key_and_accepts_row_ke
             "account": "000-999999-999",
             "currency": "HKD",
             "net_amount_raw": "-100.00",
-            "description": "TO USMART T548125QU155(48FEB12)",
+            "description": "TO USMART T000001QU001(20FEB23)",
             "source": {"file_kind": "hsbc_statement_cash", "row_number": 31},
         },
         {
@@ -541,24 +541,24 @@ def test_internal_transfer_endpoint_accepts_july_2025_bochk_bridge_for_longbridg
         "account": "000-999999-999",
         "currency": "USD",
         "net_amount_raw": "-4.93",
-        "description": "HK531169PI465311",
+        "description": "HK000001PI000001",
         "source": {"file_kind": "hsbc_usd_savings_csv", "row_number": 147},
     }
     bochk_deposit = {
         "date": "2025-07-14",
         "type": "deposit",
         "broker": "boc_hk",
-        "account": "65640001",
+        "account": "BOCHK-TEST",
         "currency": "USD",
         "net_amount_raw": "4.93",
-        "description": "Transfer CHATS58029429BKRB5802",
+        "description": "Transfer CHATS00000001BKRB0001",
         "source": {"file_kind": "boc_hk_statement_pdf", "row_number": 7},
     }
     bochk_withdrawal = {
         "date": "2025-07-14",
         "type": "withdrawal",
         "broker": "boc_hk",
-        "account": "65640001",
+        "account": "BOCHK-TEST",
         "currency": "USD",
         "net_amount_raw": "-4.94",
         "description": "Transfer E-BANKING TRANSFER",
@@ -629,7 +629,7 @@ def test_internal_transfer_endpoint_accepts_march_2023_bochk_fee_bridge_for_long
         "date": "2023-03-29",
         "type": "deposit",
         "broker": "boc_hk",
-        "account": "65640001",
+        "account": "BOCHK-TEST",
         "currency": "USD",
         "net_amount_raw": "1633.44",
         "description": "Clearing Cheque I-BANK-TEST-CHEQUE-001",
@@ -639,7 +639,7 @@ def test_internal_transfer_endpoint_accepts_march_2023_bochk_fee_bridge_for_long
         "date": "2023-03-30",
         "type": "withdrawal",
         "broker": "boc_hk",
-        "account": "65640001",
+        "account": "BOCHK-TEST",
         "currency": "USD",
         "net_amount_raw": "-1633.44",
         "description": "Transfer EXPRESS TRF.(RTGS/CHATS)",
@@ -705,7 +705,7 @@ def test_internal_transfer_endpoint_accepts_ibkr_cnh_deposit_from_bochk(
         "date": "2026-06-19",
         "type": "withdrawal",
         "broker": "boc_hk",
-        "account": "65640001",
+        "account": "BOCHK-TEST",
         "currency": "CNH",
         "net_amount_raw": "-7500",
         "description": "Transfer FPS/Interactive Brokers LLC",
@@ -774,7 +774,7 @@ def test_internal_transfer_endpoint_accepts_ibkr_equivalent_usd_deposit_from_boc
         "date": "2026-06-19",
         "type": "withdrawal",
         "broker": "boc_hk",
-        "account": "65640001",
+        "account": "BOCHK-TEST",
         "currency": "CNH",
         "net_amount_raw": "-20000",
         "description": "Transfer FPS/Interactive Brokers LLC",
@@ -853,7 +853,7 @@ def test_internal_transfer_endpoint_can_ignore_and_restore_false_positive_source
         "date": "2025-03-25",
         "type": "withdrawal",
         "broker": "boc_hk",
-        "account": "65640001",
+        "account": "BOCHK-TEST",
         "currency": "HKD",
         "net_amount_raw": "-2500.00",
         "description": "BOCHK transfer outflow",

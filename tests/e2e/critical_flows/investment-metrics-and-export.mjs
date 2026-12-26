@@ -1,4 +1,4 @@
-/* Code version: v1.3.2 */
+/* Code version: v1.3.3 */
 import {
     expect,
     test,
@@ -371,7 +371,7 @@ test('shows Zircon (HK) cut losses from a lower sell price in Metrics', async ({
         transactions: [
             {
                 broker: 'zircon_hk',
-                account: '47601705',
+                account: 'ZIRCON-TEST',
                 date: '2026-07-10',
                 type: 'buy',
                 ticker: 'SPYM',
@@ -382,7 +382,7 @@ test('shows Zircon (HK) cut losses from a lower sell price in Metrics', async ({
             },
             {
                 broker: 'zircon_hk',
-                account: '47601705',
+                account: 'ZIRCON-TEST',
                 date: '2026-07-11',
                 type: 'sell',
                 ticker: 'SPYM',

@@ -1,4 +1,5 @@
-/* Code version: v1.0.20 */
+/* Code version: v1.0.21 */
+import {unlockTradingFixture} from '../support/live-trading.mjs';
 import {expect, test} from '@playwright/test';
 
 const workspaceRoutes = [
@@ -27,10 +28,7 @@ test.use({reducedMotion: 'reduce'});
 
 test('every workspace route keeps a twelve-track content owner across shell states', async ({page}) => {
     test.setTimeout(480_000);
-    const unlock = await page.context().request.post('/trade/live-trading/unlock', {
-        form: {pin: process.env.WORTHWARD_LIVE_TRADING_PIN || '123456'},
-    });
-    expect(unlock.status()).toBe(200);
+    await unlockTradingFixture(page);
 
     for (const route of workspaceRoutes) {
         await page.goto(route, {waitUntil: 'domcontentloaded', timeout: 90_000});
@@ -285,9 +283,7 @@ test('audit painted rounded rectangles across workspace routes', async ({page}) 
     const unresolved = [];
     let paintedRectangles = 0;
     let paintedPseudoRectangles = 0;
-    await page.context().request.post('/trade/live-trading/unlock', {
-        form: {pin: process.env.WORTHWARD_LIVE_TRADING_PIN || '123456'},
-    });
+    await unlockTradingFixture(page);
     for (const route of workspaceRoutes) {
         await page.goto(route, {waitUntil: 'domcontentloaded', timeout: 90_000});
         for (const [width, theme] of [[1280, 'dark'], [390, 'light']]) {

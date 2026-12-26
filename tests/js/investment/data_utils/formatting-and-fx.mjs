@@ -1,4 +1,4 @@
-/* Code version: v1.0.2 */
+/* Code version: v1.0.3 */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -780,12 +780,12 @@ test('USD money-market currency overrides take precedence over a Hong Kong ticke
     try {
         const summaries = buildTickerSummaries([
             {
-                broker: 'zircon_hk', account: '47601705', date: '2025-01-17', type: 'buy', ticker: sourceTicker,
+                broker: 'zircon_hk', account: 'ZIRCON-TEST', date: '2025-01-17', type: 'buy', ticker: sourceTicker,
                 currency: 'USD', quantity_raw: '1', quantity_abs: '1', price_raw: '78.99',
                 normalized: { position_quantity: '1', unit_price: '78.99', net_amount: '-78.99' },
             },
             {
-                broker: 'zircon_hk', account: '47601705', date: '2025-01-20', type: 'sell', ticker: sourceTicker,
+                broker: 'zircon_hk', account: 'ZIRCON-TEST', date: '2025-01-20', type: 'sell', ticker: sourceTicker,
                 currency: 'USD', quantity_raw: '-1', quantity_abs: '1', price_raw: '79.01',
                 normalized: { position_quantity: '-1', unit_price: '79.01', net_amount: '79.01' },
             },
