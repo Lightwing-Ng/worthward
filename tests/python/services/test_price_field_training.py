@@ -1,7 +1,8 @@
-"""Isolated generic probability training contracts. Code version: v1.5.1."""
+"""Isolated generic probability training contracts. Code version: v1.5.2."""
 
 from __future__ import annotations
 
+from contextlib import closing
 import hashlib
 import json
 import sqlite3
@@ -39,7 +40,7 @@ def _write_external_result(path, payload):
     raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
     digest = hashlib.sha256(raw).hexdigest()
     manifest = json.dumps(["object", [[0, len(raw), digest]]], separators=(",", ":")).encode()
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection, connection:
         connection.execute(
             "UPDATE object_records SET raw_size=?,sha256=?,payload=? WHERE ordinal=0",
             (len(raw), digest, pa.compress(raw, codec="zstd", asbytes=True)),

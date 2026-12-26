@@ -1,6 +1,6 @@
 """Protect structured SQLite documents and ordered events on isolated stores.
 
-Code version: v1.0.0
+Code version: v1.0.1
 """
 
 from __future__ import annotations
@@ -76,7 +76,7 @@ def test_unsupported_python_types_are_rejected_instead_of_converted(tmp_path, pa
 def test_damaged_database_and_payload_are_not_overwritten(tmp_path):
     path = tmp_path / "document.sqlite3"
     store.write_object(path, {"retained": [1, 2, 3]})
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection, connection:
         connection.execute("UPDATE object_records SET payload=?", (b"broken",))
     damaged = path.read_bytes()
     with pytest.raises((ValueError, sqlite3.DatabaseError)):
@@ -90,7 +90,7 @@ def test_transaction_failure_rolls_back_document_and_manifest(tmp_path):
     path = tmp_path / "document.sqlite3"
     original = {"retained": "value"}
     store.write_object(path, original)
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection, connection:
         connection.execute(
             "CREATE TRIGGER reject_manifest BEFORE UPDATE ON object_state "
             "BEGIN SELECT RAISE(ABORT, 'isolated manifest failure'); END"
@@ -119,11 +119,11 @@ def test_ordered_stream_retains_duplicates_and_appends_without_rewriting(tmp_pat
     path = tmp_path / "evaluations.sqlite3"
     first = [{"score": "1.000", "unknown": None}, {"score": "1.000", "unknown": None}]
     store.append_jsonl(path, first)
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection:
         previous = connection.execute("SELECT * FROM object_records ORDER BY ordinal").fetchall()
     store.append_jsonl(path, [{"score": "2.000"}])
     assert store.read_jsonl(path) == first + [{"score": "2.000"}]
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection:
         assert connection.execute("SELECT * FROM object_records ORDER BY ordinal LIMIT 2").fetchall() == previous
     assert store.verify_database(path)["kind"] == "jsonl"
     with pytest.raises(ValueError, match="document kind"):
@@ -142,7 +142,7 @@ def test_failed_event_batch_preserves_the_entire_prior_stream(tmp_path):
     path = tmp_path / "events.sqlite3"
     original = [{"index": 0}, {"index": 1}]
     store.append_jsonl(path, original)
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection, connection:
         connection.execute(
             "CREATE TRIGGER reject_second_event BEFORE INSERT ON object_records "
             "WHEN NEW.ordinal=3 BEGIN SELECT RAISE(ABORT, 'isolated event failure'); END"

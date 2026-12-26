@@ -1,7 +1,7 @@
 """
 Comparison and return-series logic.
 
-Code version: v0.18.0
+Code version: v0.18.1
 """
 
 from __future__ import annotations
@@ -104,7 +104,7 @@ def _market_local_datetime_series(values: pd.Series, ticker: str | None = None) 
 def _market_session_mask(values: pd.Series, ticker: str | None = None) -> pd.Series:
     localized = _market_local_datetime_series(values, ticker)
     minutes = (localized.dt.hour * 60) + localized.dt.minute
-    mask = localized.dt.weekday < 5
+    mask = localized.dt.day_of_week < 5
     segments = _market_session_segments(ticker)
     session_mask = pd.Series(False, index=values.index)
     for start_minute, end_minute in segments:

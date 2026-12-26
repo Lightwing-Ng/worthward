@@ -1,7 +1,8 @@
-"""Durable Bayesian CRPS GA job contracts. Code version: v1.3.0."""
+"""Durable Bayesian CRPS GA job contracts. Code version: v1.3.1."""
 
 from __future__ import annotations
 
+from contextlib import closing
 import gzip
 import json
 from datetime import date
@@ -898,7 +899,7 @@ def test_protocol_export_cannot_overwrite_damaged_or_newer_schema_canonical(tmp_
     if damage == "garbage":
         canonical.write_bytes(b"damaged canonical SQLite")
     else:
-        with sqlite3.connect(canonical) as connection:
+        with closing(sqlite3.connect(canonical)) as connection, connection:
             connection.execute("PRAGMA user_version=999")
     original = {path: path.read_bytes() for path in (canonical, exported)}
     with pytest.raises((ValueError, sqlite3.DatabaseError)):

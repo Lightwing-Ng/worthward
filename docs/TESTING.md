@@ -1,6 +1,24 @@
 # Testing guide
 
-Documentation version: `v1.105.4`
+Documentation version: `v1.105.5`
+
+## Warnings and environment-dependent checks
+
+Pytest reports skip reasons and fails on application deprecations, resource
+warnings, and unraisable exceptions. A SQLite connection context manages its
+transaction but leaves the connection open. Use `contextlib.closing` around the
+connection and nest the transaction inside it when a fixture writes to SQLite.
+
+The two case-variant output guards require a case-insensitive filesystem. The
+GPU walk-forward check requires confirmed Apple MPS execution. The JavaScript
+runtime comparison needs a separate sibling checkout. Run these checks on a
+compatible host and retain the skip reasons on hosts without those capabilities.
+Futu HK and Longbridge HK and SG file replays require the matching source
+documents. The independent SG booking-date check runs without those documents.
+
+The [animated number preview](../tests/e2e/shared/animated-number.spec.mjs)
+verifies automatic updates and stopping in the browser suite. Only the
+interactive pause requires the preview flag.
 
 ## Historical test copies
 

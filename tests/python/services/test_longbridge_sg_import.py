@@ -1,6 +1,6 @@
 """Regression tests for Longbridge SG file imports.
 
-Code version: v0.5.1
+Code version: v0.5.2
 """
 
 from __future__ import annotations
@@ -226,7 +226,7 @@ class LongbridgeSgImportTests(unittest.TestCase):
             4,
         )
 
-    def test_fund_details_booking_date_uses_new_york_convention_without_splitting_fx_legs(self) -> None:
+    def test_currency_conversion_rows_preserve_the_fund_booking_date(self) -> None:
         booking_date = "2024-09-04"
         for currency, amount in (("HKD", Decimal("-600.00")), ("SGD", Decimal("-103.90")), ("USD", Decimal("76.62"))):
             row = _longbridge_sg_fund_entry_to_cash_flow_row({
@@ -240,6 +240,7 @@ class LongbridgeSgImportTests(unittest.TestCase):
             self.assertEqual(row["booking_date"], booking_date)
             self.assertTrue(str(row["time"]))
 
+    def test_fund_details_booking_date_uses_new_york_convention_without_splitting_fx_legs(self) -> None:
         if not FUND_DETAILS_PATH.is_file() or not HISTORY_ORDERS_PATH.is_file():
             self.skipTest("Longbridge (SG) source fixtures are unavailable on this machine.")
 

@@ -1,10 +1,11 @@
 """Keep ablation comparisons precise and source mutations inside disposable cases.
 
-Code version: v1.2.0
+Code version: v1.2.1
 """
 
 from __future__ import annotations
 
+from contextlib import closing
 from copy import deepcopy
 import json
 from pathlib import Path
@@ -269,7 +270,7 @@ def test_compressed_browser_input_roundtrip_preserves_complete_raw_bytes(tmp_pat
     assert result["input_sha256"] == audit.hashlib.sha256(raw).hexdigest()
     assert result["input_bytes"] == len(raw)
     assert stat.S_IMODE(database.stat().st_mode) == 0o600
-    with sqlite3.connect(database) as connection:
+    with closing(sqlite3.connect(database)) as connection:
         assert connection.execute("PRAGMA application_id").fetchone()[0] == audit.PAYLOAD_APPLICATION_ID
         assert connection.execute("PRAGMA user_version").fetchone()[0] == 1
         saved = connection.execute("SELECT raw_sha256,raw_bytes,codec,payload FROM payloads").fetchone()
@@ -288,7 +289,7 @@ def test_browser_transport_failure_never_consumes_unverified_json(tmp_path):
     database = tmp_path / "inputs.sqlite3"
     audit.store_browser_payload(database, "one", source)
     source.write_bytes(raw)
-    with sqlite3.connect(database) as connection:
+    with closing(sqlite3.connect(database)) as connection, connection:
         connection.execute("UPDATE payloads SET payload=?", (b"damaged compressed bytes",))
     with pytest.raises(zlib.error):
         audit.store_browser_payload(database, "one", source)
@@ -404,7 +405,7 @@ def test_api_report_and_compressed_inputs_survive_browser_failure(tmp_path, monk
         assert len(manifest["scenarios"]) == 3
         assert all("payload_database" in item and "payload_path" not in item for item in manifest["scenarios"])
         assert not list(workspace.glob("*/browser-payload.json"))
-        with sqlite3.connect(workspace / "browser-inputs.sqlite3") as connection:
+        with closing(sqlite3.connect(workspace / "browser-inputs.sqlite3")) as connection:
             assert connection.execute("SELECT count(*) FROM payloads").fetchone()[0] == 3
         raise RuntimeError("Isolated browser failure")
 
