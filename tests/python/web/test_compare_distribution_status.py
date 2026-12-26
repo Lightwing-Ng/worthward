@@ -1,6 +1,6 @@
 """Return comparison status and recovery across dividend modes.
 
-Code version: v1.0.0
+Code version: v1.0.1
 """
 
 from __future__ import annotations
@@ -60,3 +60,26 @@ class DistributionStatusTests(unittest.TestCase):
                 self.assertIn("winner-badge-total-return", html)
                 self.assertIn("winner-badge-dividend-yield", html)
         self.assertEqual(frame["Dividends"].tolist(), [1, 2, 0, 0, 0])
+
+    def test_future_matches_cannot_certify_an_earlier_comparison(self) -> None:
+        dates = ["2026-01-07", "2026-02-04", "2026-03-04", "2026-04-08"]
+        frame = close_frame_for_dates(dates, [50, 51, 52, 53], dividends=[0.5, 0, 0.7, 0.8])
+        frame["Stock Splits"] = 0.0
+        events = dict(zip(frame["Date"], [0.5, 0.6, 0.7, 0.8], strict=True))
+        comparison_distributions._snapshot.cache_clear()
+        self.addCleanup(comparison_distributions._snapshot.cache_clear)
+        with (
+            patch("app.web.runtime.ensure_latest_daily_caches", return_value=[]),
+            patch("app.web.runtime.fetch_history", return_value=frame),
+            patch("app.web.runtime.fetch_quote_profile", side_effect=quote_profile_stub),
+            patch("app.web.runtime.record_ticker_usage"),
+            patch.object(comparison_distributions, "is_remote_market_access_disabled", return_value=False),
+            patch.object(comparison_distributions, "_nasdaq_events", return_value=events),
+            patch.object(comparison_distributions, "digrin_cash_events", side_effect=TimeoutError()),
+        ):
+            html = create_app().test_client().get(
+                "/workspaces/compare?ticker=VTI&ticker=VIG&range=custom&from=2026-01-07&to=2026-02-04"
+            ).get_data(as_text=True)
+        self.assertTrue('<strong data-distribution-tickers>VTI, VIG</strong>' in html)
+        self.assertNotIn("winner-badge-total-return", html)
+        self.assertNotIn("winner-badge-dividend-yield", html)

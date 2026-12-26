@@ -1,6 +1,6 @@
 # Architecture guide
 
-Documentation version: `v1.157.0`
+Documentation version: `v1.157.1`
 
 ## Canonical SQLite persistence
 
@@ -1328,8 +1328,16 @@ Other supported symbols can use the same table in their native quote unit.
 Both requests have timeouts and byte limits. Disabled remote access prevents
 all requests. Two consecutive matching prior ex-dates and amounts after the
 last split establish the share basis, allowing for three-decimal rounding.
-Only empty amounts on existing daily rows qualify. The check excludes
-ambiguous and nearby payments and preserves recorded nonzero amounts.
+Only empty amounts on existing daily rows qualify. A conflicting ex-date
+breaks the chain of matches. Earlier payments cannot justify a later addition
+across that conflict. A Nasdaq response that only repeats local payments and
+ends before the requested cutoff requires an independent check. The service
+preserves recorded nonzero amounts and excludes nearby payments.
+
+Verification covers the visible return interval and the trailing yield window
+through the requested trading date. A later match cannot certify an earlier
+gap inside that window. An announced ex-date reached by intraday prices but
+missing from the daily history also leaves the result provisional.
 
 Each process keeps verified events for up to 128 symbol and currency pairs.
 The service rechecks them against each input history, refreshes after 15
@@ -1339,8 +1347,11 @@ summary and trailing yield share the same history on initial render and live
 refresh. When a payer cannot be verified, the page names the affected symbols
 and shows provisional values from the last compatible history or local data.
 It withholds rankings for yields and distribution-dependent returns until
-verification succeeds. Price-only returns remain comparable. No supplemental
-values are written to the market store or passed to Portfolio or Backtest.
+verification succeeds. Price-only returns remain comparable. If a live refresh
+fails or the summary and chart disagree on the instrument list, the page
+keeps the last complete snapshot, removes the rankings, and reports the
+refresh failure until a consistent update arrives. No supplemental values
+are written to the market store or passed to Portfolio or Backtest.
 
 ## Portfolio allocation correctness
 

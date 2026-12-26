@@ -1,4 +1,4 @@
-/* Return comparison regressions. Code version: v1.2.7 */
+/* Return comparison regressions. Code version: v1.2.8 */
 import {expect, test} from '@playwright/test';
 
 
@@ -905,4 +905,82 @@ test('starts and stops Return comparison live refresh after same-page hydration'
     const requestCountAfterStop = liveRequests.length;
     await page.waitForTimeout(1_700);
     expect(liveRequests).toHaveLength(requestCountAfterStop);
+});
+
+test('keeps the last Return comparison and its distribution warning after a failed refresh', async ({page}) => {
+    const endpoint = '**/api/compare/live?*';
+    const refresh = () => page.evaluate(() => window.WORTHWARD_BOOTSTRAP.syncCompareLiveRefresh(0));
+    const chart = () => page.evaluate(() => window.WORTHWARD_APP.chart.series);
+    const failure = page.locator('#compare_refresh_notice');
+    const distribution = page.locator('#compare_distribution_notice');
+    const summary = page.locator('#compare_summary_region');
+    let reply = 'provisional';
+    await page.route(endpoint, async (route) => {
+        if (reply === 'outage') return route.fulfill({status: 500, json: {success: false}});
+        const series = await chart();
+        const provisional = reply === 'provisional';
+        const performanceItems = series.map(({ticker}, index) => ({
+            ticker,
+            ending_return: index + 1,
+            ttm_dividend_yield: provisional ? 2 : 3,
+            distribution_provisional: provisional && index === 1,
+            is_winner: !provisional && index === 1,
+            is_dividend_yield_winner: !provisional,
+        }));
+        series.forEach((item, index) => {
+            item.normalized_returns[item.normalized_returns.length - 1] = performanceItems[index].ending_return;
+        });
+        if (reply === 'short') performanceItems.pop();
+        if (reply === 'reordered') performanceItems.reverse();
+        if (reply === 'missing status') delete performanceItems[0].distribution_provisional;
+        if (!provisional && reply !== 'verified') series[0].normalized_returns[0] = 99;
+        return route.fulfill({json: {
+            success: true, period: '3d', series,
+            performanceItems: reply === 'missing' ? undefined : performanceItems,
+        }});
+    });
+    await page.goto('/workspaces/compare?ticker=QQQ&ticker=AAPL&range=3d');
+    await expect(distribution.locator('[data-distribution-tickers]')).toHaveText('AAPL');
+    await expect(distribution).toContainText('Returns and yields may be incomplete.');
+    const previous = await chart();
+    for (const invalid of ['missing', 'short', 'reordered', 'missing status']) {
+        reply = invalid;
+        await refresh();
+        await expect(failure).toBeVisible();
+        await expect(distribution).toBeVisible();
+        await expect(distribution.locator('[data-distribution-tickers]')).toHaveText('AAPL');
+        await expect(summary.locator('[data-numeric-display-value="2.00%"][data-workspace-mask="compare-ttm-dividend-yield"]')).toHaveCount(2);
+        expect(await chart()).toEqual(previous);
+        reply = 'provisional';
+        await refresh();
+        await expect(failure).toBeHidden();
+    }
+
+    reply = 'verified';
+    await refresh();
+    await expect(distribution).toBeHidden();
+    await expect(summary.locator('.winner-badge-total-return')).toHaveCount(1);
+    await expect(summary.locator('.winner-badge-dividend-yield')).toHaveCount(2);
+    reply = 'outage';
+    await refresh();
+    await expect(failure).toBeVisible();
+    await expect(failure).toContainText('Showing the last available comparison.');
+    await expect(summary.locator('.winner-badge')).toHaveCount(0);
+
+    const delayed = Promise.withResolvers();
+    await page.route(endpoint, (route) => delayed.resolve(route), {times: 1});
+    await refresh();
+    const stale = await delayed.promise;
+    reply = 'verified';
+    await refresh();
+    await expect(failure).toBeHidden();
+    await expect(summary.locator('.winner-badge')).toHaveCount(3);
+    const aborted = page.waitForEvent('requestfailed', (request) => request === stale.request());
+    await stale.abort();
+    await aborted;
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    await expect(failure).toBeHidden();
+    await expect(distribution).toBeAttached();
+    await expect(distribution).toBeHidden();
+    await expect(summary.locator('.winner-badge')).toHaveCount(3);
 });

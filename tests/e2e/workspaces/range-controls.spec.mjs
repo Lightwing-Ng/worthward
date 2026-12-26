@@ -1,4 +1,4 @@
-/* Shared workspace range behavior. Code version: v1.0.0 */
+/* Shared workspace range behavior. Code version: v1.0.1 */
 import {expect, test} from '@playwright/test';
 
 const workspaces = [
@@ -61,6 +61,14 @@ test('Exact uses the live trading dates after a multi-day range advances', async
         const series = await page.evaluate(() => window.WORTHWARD_APP.chart.series);
         await route.fulfill({json: {
             success: true, period: '3d', series, renderedRange, displayRange: '13 Jul 2026 - 14 Jul 2026',
+            performanceItems: series.map((item) => ({
+                ticker: item.ticker,
+                ending_return: item.normalized_returns.findLast(Number.isFinite) ?? null,
+                ttm_dividend_yield: null,
+                distribution_provisional: true,
+                is_winner: false,
+                is_dividend_yield_winner: false,
+            })),
         }});
     });
     await page.goto('/workspaces/compare?ticker=QQQ&ticker=AAPL&range=3d');

@@ -1,6 +1,6 @@
 """Read a bounded public ex-dividend table when the primary feed is unusable.
 
-Code version: v1.0.0
+Code version: v1.0.1
 """
 
 from __future__ import annotations
@@ -62,7 +62,11 @@ def digrin_cash_events(symbol: str, currency: str) -> dict[pd.Timestamp, float]:
                 ambiguous.add(date)
             events[date] = amount
         if events:
-            if max(events) in ambiguous:
+            if not ambiguous:
+                return events
+            cutoff = max(ambiguous)
+            if max(events) == cutoff:
                 raise ValueError("Ambiguous latest distribution.")
-            return {day: amount for day, amount in events.items() if day not in ambiguous}
+            # Matching payments before a conflict cannot validate later amounts.
+            return {day: amount for day, amount in events.items() if day > cutoff}
     raise ValueError("No distribution history available.")

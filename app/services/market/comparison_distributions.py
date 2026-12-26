@@ -1,6 +1,6 @@
 """Read-only checks for missing cash distributions in Return comparison.
 
-Code version: v1.1.0
+Code version: v1.2.0
 """
 
 from __future__ import annotations
@@ -43,22 +43,31 @@ def _cash_events(payload: dict) -> dict[pd.Timestamp, float]:
         return {}
     events = {}
     ambiguous = set()
+    invalid_amounts = set()
     for row in rows:
         if not isinstance(row, dict) or row.get("type") != "Cash" or row.get("currency") != "USD":
             continue
         try:
             day = pd.Timestamp(datetime.strptime(row["exOrEffDate"], "%m/%d/%Y"))
-            amount = float(str(row["amount"]).removeprefix("$"))
         except (KeyError, ValueError, TypeError, OverflowError):
             continue
+        try:
+            amount = float(str(row["amount"]).removeprefix("$"))
+        except (KeyError, ValueError, TypeError, OverflowError):
+            invalid_amounts.add(day)
+            continue
         if not math.isfinite(amount) or amount <= 0:
+            invalid_amounts.add(day)
             continue
         if day in events:
             ambiguous.add(day)
         events[day] = amount
-    if events and max(events) in ambiguous:
-        return {}
-    return {day: amount for day, amount in events.items() if day not in ambiguous}
+    # A malformed or conflicting payment interrupts the consecutive match chain.
+    breaks = ambiguous | (invalid_amounts - events.keys())
+    if not breaks:
+        return events
+    cutoff = max(breaks)
+    return {day: amount for day, amount in events.items() if day > cutoff}
 
 
 def _nasdaq_events(ticker: str) -> dict[pd.Timestamp, float]:
@@ -114,6 +123,7 @@ def _snapshot(symbol: str, currency: str) -> _Snapshot:
 
 def _reconcile(
     history: pd.DataFrame, events: dict[pd.Timestamp, float], source: str,
+    window: tuple[pd.Timestamp, pd.Timestamp],
 ) -> pd.DataFrame | None:
     """Check both the share basis and coverage, including on cache hits."""
     if not events:
@@ -122,25 +132,32 @@ def _reconcile(
     last_split = days[history["Stock Splits"].ne(0)].max()
     local = history.set_index("Date")["Dividends"]
     recorded = local.index[local.gt(0)]
-    earliest, latest = days.min(), days.max()
+    earliest = days.min()
+    start, end = window
     matched = 0
     additions = {}
     # Walk both timelines so a provider that skips a local payment cannot
     # use older matches to establish the basis for a newly reported amount.
     for day in sorted(events.keys() | set(recorded)):
-        if day < earliest or day > latest or day <= last_split:
+        if day < earliest or day > end or day <= last_split:
             continue
-        # A legacy disagreement invalidates earlier matches as evidence for
-        # later payments. Two subsequent ex-dates can establish a new basis.
+        # Matches outside the window can establish a basis. Later payments
+        # cannot certify an unresolved gap inside the return or yield window.
         if day not in events or day not in local.index:
+            if day > start:
+                return None
             matched = 0
             continue
         amount = events[day]
         current = local.at[day]
         if pd.notna(current) and current != 0:
             matched = matched + 1 if abs(current - amount) <= 0.0005000001 else 0
+            if not matched and day > start:
+                return None
             continue
         if matched < 2 or (abs(recorded - day) <= pd.Timedelta(days=3)).any():
+            if day > start:
+                return None
             matched = 0
             continue
         if additions and day - max(additions) <= pd.Timedelta(days=3):
@@ -149,6 +166,10 @@ def _reconcile(
     if matched < 2:
         return None
     if not additions:
+        # A response echoing only older local payments can be truncated.
+        # Recheck this condition on cache hits when the requested end advances.
+        if source == "nasdaq" and max(events) < end:
+            return None
         return history
     result = history.copy()
     result["Dividends"] = days.map(additions).fillna(history["Dividends"])
@@ -156,12 +177,15 @@ def _reconcile(
     return result
 
 
-def _verify(symbol: str, currency: str, history: pd.DataFrame) -> DistributionCheck:
+def _verify(
+    symbol: str, currency: str, history: pd.DataFrame,
+    window: tuple[pd.Timestamp, pd.Timestamp],
+) -> DistributionCheck:
     snapshot = _snapshot(symbol, currency)
     with snapshot.lock:
         age = monotonic() - snapshot.received
         cached = (
-            _reconcile(history, snapshot.events, snapshot.source)
+            _reconcile(history, snapshot.events, snapshot.source, window)
             if snapshot.events and age < _STALE_SECONDS else None
         )
         if cached is not None and age < _CACHE_SECONDS:
@@ -176,7 +200,7 @@ def _verify(symbol: str, currency: str, history: pd.DataFrame) -> DistributionCh
             except (HTTPException, OSError, ValueError) as exc:
                 LOGGER.info("Distribution check failed for %s via %s (%s).", symbol, source, type(exc).__name__)
                 continue
-            verified = _reconcile(history, events, source)
+            verified = _reconcile(history, events, source, window)
             if verified is None:
                 continue
             if cached is not None and (cached["Dividends"].gt(0) & ~verified["Dividends"].gt(0)).any():
@@ -191,7 +215,11 @@ def _verify(symbol: str, currency: str, history: pd.DataFrame) -> DistributionCh
         return DistributionCheck(history, "local", provisional=True)
 
 
-def check_distributions(histories: dict[str, pd.DataFrame]) -> dict[str, DistributionCheck]:
+def check_distributions(
+    histories: dict[str, pd.DataFrame],
+    *,
+    windows: dict[str, tuple[pd.Timestamp, pd.Timestamp]] | None = None,
+) -> dict[str, DistributionCheck]:
     """Validate distributions independently for each comparison instrument."""
     offline = is_remote_market_access_disabled()
 
@@ -221,7 +249,10 @@ def check_distributions(histories: dict[str, pd.DataFrame]) -> dict[str, Distrib
             or paid < 2
         ):
             return DistributionCheck(history, "local", provisional=True)
-        return _verify(symbol, currency, history)
+        window = windows.get(ticker) if windows else None
+        if window is None:
+            window = (history["Date"].min() - pd.Timedelta(days=1), history["Date"].max())
+        return _verify(symbol, currency, history, window)
 
     if not histories:
         return {}

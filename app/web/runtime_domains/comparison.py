@@ -1,6 +1,6 @@
 """Build the comparison web-runtime context.
 
-Code version: v0.9.0
+Code version: v0.9.1
 """
 
 from __future__ import annotations
@@ -1398,7 +1398,29 @@ def build_comparison_context(context: dict[str, object]) -> dict[str, object]:
                     # Keep the last complete chart on screen when a poll loses its daily feed.
                     raise ValueError(f"Daily distributions are unavailable for {ticker}.") from exc
                 LOGGER.info("Daily history unavailable during live comparison for %s: %s", ticker, exc)
-        checks = check_distributions(histories)
+        windows = {}
+        cutoff = pd.Timestamp(end_date).tz_localize(None)
+        for ticker, dataset in zip(tickers, datasets, strict=True):
+            if ticker not in histories or dataset.empty:
+                continue
+            history = histories[ticker]
+            if "Date" not in history or history.empty:
+                continue
+            # Match the trailing yield denominator even if today's daily close is pending.
+            close_date = history.loc[history["Date"] <= cutoff, "Date"].max()
+            if pd.isna(close_date):
+                continue
+            start = close_date - pd.DateOffset(years=1)
+            end = cutoff.normalize()
+            if dividend_mode != "price":
+                first = pd.Timestamp(dataset["Date"].min())
+                last = pd.Timestamp(dataset["Date"].max())
+                if first != first.normalize() or last != last.normalize():
+                    first = pd.Timestamp(market_trading_date_for_timestamp(first, ticker))
+                    last = pd.Timestamp(market_trading_date_for_timestamp(last, ticker))
+                start, end = min(start, first), max(last, close_date)
+            windows[ticker] = (start, end)
+        checks = check_distributions(histories, windows=windows)
         series = []
         performance = []
         for ticker, dataset, color in zip(tickers, datasets, colors, strict=True):

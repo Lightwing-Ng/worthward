@@ -1,7 +1,7 @@
 """
 Language preference persistence and translation helpers.
 
-Code version: v0.17.2
+Code version: v0.17.3
 """
 
 from __future__ import annotations
@@ -148,6 +148,11 @@ SETTINGS_TRANSLATION_ROWS = _build_translation_rows(
             "Cash distributions over the trailing 12 months divided by the closing price",
             "過去 12 個月的每股現金分派除以期末收市價",
             "过去 12 个月的每股现金分配除以期末收盘价",
+        ),
+        (
+            "Live refresh failed. Showing the last available comparison.",
+            "即時更新失敗，目前顯示上次取得的比較結果。",
+            "实时刷新失败，当前显示上次获取的比较结果。",
         ),
         (
             "Distribution history could not be verified. Returns and yields may be incomplete.",

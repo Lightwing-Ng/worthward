@@ -1,6 +1,6 @@
 """Return comparison entitlement, price integrity, and supplemental distributions.
 
-Code version: v1.1.0
+Code version: v1.1.1
 """
 
 from __future__ import annotations
@@ -324,3 +324,116 @@ def test_absent_distribution_evidence_is_not_a_confirmed_zero(history, online):
         assert all(results[symbol].provisional for symbol in ("BBB", "CCC", "DDD"))
         primary.assert_not_called()
         fallback.assert_not_called()
+
+
+@pytest.mark.parametrize("last_amount", [None, "N/A"])
+def test_cold_primary_stops_at_local_payments(history, events, online, last_amount):
+    rows = [
+        {"type": "Cash", "currency": "USD", "exOrEffDate": day.strftime("%m/%d/%Y"),
+         "amount": str(amount)}
+        for day, amount in events.items()
+    ]
+    if last_amount is None:
+        rows.pop()
+    else:
+        rows[-1]["amount"] = last_amount
+    raw = json.dumps({"data": {"symbol": "XYZ", "dividends": {"rows": rows}}}).encode()
+    with (
+        patch.object(distributions, "open_scoped_network_url", return_value=BytesIO(raw)),
+        patch.object(distributions, "digrin_cash_events", return_value=events) as alternate,
+    ):
+        check = distributions.check_distributions({"XYZ": history})["XYZ"]
+        alternate.assert_called_once_with("XYZ", "USD")
+        assert check.source == "digrin" and not check.provisional
+        assert check.history["Dividends"].iloc[-1] == 0.5566
+
+
+@pytest.mark.parametrize("source", ["nasdaq", "digrin"])
+def test_ambiguous_date_breaks_consecutive_matches(history, events, online, source):
+    duplicate = "2026-03-04"
+    if source == "nasdaq":
+        rows = [
+            {"type": "Cash", "currency": "USD", "exOrEffDate": day.strftime("%m/%d/%Y"),
+             "amount": str(amount)}
+            for day, amount in [*events.items(), (pd.Timestamp(duplicate), 0.4), (pd.Timestamp(duplicate), 0.6)]
+        ]
+        data = {"data": {"symbol": "XYZ", "dividends": {"rows": rows}}}
+        primary = BytesIO(json.dumps(data).encode())
+        secondary = None
+    else:
+        extra = b"<tr><td>2026-03-04</td><td>2026-03-06</td><td>0.4 USD</td></tr>"
+        raw = _table("XYZ").replace(b"</tbody>", extra + extra + b"</tbody>")
+        primary = None
+        secondary = addinfourl(BytesIO(raw), {}, "https://www.digrin.com/stocks/detail/XYZ/")
+    with (
+        patch.object(distributions, "open_scoped_network_url", side_effect=[primary] if primary else ValueError()),
+        patch.object(dividend_history, "open_scoped_network_url", side_effect=[secondary] if secondary else ValueError()),
+    ):
+        check = distributions.check_distributions({"XYZ": history})["XYZ"]
+        assert check.provisional
+        assert check.history is history
+
+
+def test_later_matches_do_not_clear_a_missing_distribution_in_the_selected_window(online):
+    history = close_frame_for_dates(
+        ["2026-01-07", "2026-02-04", "2026-03-04", "2026-04-08"],
+        [50, 51, 52, 53], dividends=[0.5, 0, 0.7, 0.8],
+    )
+    history["Stock Splits"] = 0.0
+    events = dict(zip(history["Date"], [0.5, 0.6, 0.7, 0.8], strict=True))
+    with (
+        patch.object(distributions, "_nasdaq_events", return_value=events),
+        patch.object(distributions, "digrin_cash_events", side_effect=TimeoutError()),
+    ):
+        result = distributions.check_distributions({"ABC": history})["ABC"]
+        assert result.provisional and result.history is history
+
+
+def test_live_ex_date_without_a_daily_row_is_provisional(history, events, online):
+    before = history.iloc[:-1]
+    symbol = "XYZ"
+    window = (history["Date"].iloc[0], history["Date"].iloc[-1])
+    with (
+        patch.object(distributions, "_nasdaq_events", return_value=events),
+        patch.object(distributions, "digrin_cash_events", return_value=events),
+    ):
+        missing = distributions.check_distributions({symbol: before}, windows={symbol: window})[symbol]
+        assert missing.provisional and missing.history is before
+        complete = distributions.check_distributions({symbol: history}, windows={symbol: window})[symbol]
+        assert not complete.provisional and complete.history["Dividends"].iloc[-1] == 0.5566
+
+
+def test_independent_matches_after_an_old_gap_are_usable_for_a_later_window(online):
+    history = close_frame_for_dates(
+        ["2024-01-02", "2026-01-07", "2026-02-04", "2026-03-04"],
+        [50, 51, 52, 53], dividends=[0, 0.5, 0.6, 0],
+    )
+    history["Stock Splits"] = 0.0
+    dates = history["Date"]
+    events = dict(zip(dates, [0.4, 0.5, 0.6, 0.7], strict=True))
+    with (
+        patch.object(distributions, "_nasdaq_events", return_value=events),
+        patch.object(distributions, "digrin_cash_events", side_effect=TimeoutError()),
+    ):
+        current = distributions.check_distributions(
+            {"ABC": history}, windows={"ABC": (pd.Timestamp("2025-03-04"), dates[3])},
+        )["ABC"]
+        assert not current.provisional and current.history["Dividends"].iloc[-1] == 0.7
+        # A fresh cache hit must still validate the new window.
+        earlier = distributions.check_distributions({"ABC": history})["ABC"]
+        assert earlier.provisional and earlier.history is history
+
+
+def test_shorter_cached_window_cannot_certify_a_newer_cutoff(history, events, online):
+    dates = history["Date"]
+    earlier = history.iloc[:2]
+    primary_events = {day: events[day] for day in dates[:2]}
+    with (
+        patch.object(distributions, "_nasdaq_events", return_value=primary_events),
+        patch.object(distributions, "digrin_cash_events", return_value=events) as secondary,
+    ):
+        assert distributions.check_distributions({"XYZ": earlier})["XYZ"].source == "nasdaq"
+        secondary.assert_not_called()
+        extended = distributions.check_distributions({"XYZ": history})["XYZ"]
+        assert extended.source == "digrin" and not extended.provisional
+        assert extended.history["Dividends"].iloc[-1] == 0.5566
