@@ -1,4 +1,5 @@
-/* Browser write and suggestion security regressions. Code version: v1.0.2 */
+/* Browser write and suggestion security regressions. Code version: v1.0.3 */
+import {unlockTradingFixture} from '../support/live-trading.mjs';
 import {expect, test} from '@playwright/test';
 
 test('native Settings submissions and the global language toggle retain session proof', async ({page}) => {
@@ -49,13 +50,7 @@ for (const workspace of ['comparison', 'live-trading']) {
             body: JSON.stringify([{source: 'remote', symbol, name, logo_url: '/missing" onerror="window.__suggestionInjected=1'}]),
         }));
         if (workspace === 'live-trading') {
-            await page.route('**/api/live-trading/positions**', (route) => route.fulfill({
-                contentType: 'application/json', body: JSON.stringify({success: true, positions: []}),
-            }));
-            const response = await page.context().request.post('/trade/live-trading/unlock', {
-                form: {pin: process.env.WORTHWARD_LIVE_TRADING_PIN || '123456'},
-            });
-            expect(response.status()).toBe(200);
+            await unlockTradingFixture(page);
             await page.goto('/trade/live-trading');
         } else {
             await page.goto('/workspaces/compare');

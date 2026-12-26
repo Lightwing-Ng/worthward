@@ -1,6 +1,20 @@
 # Testing guide
 
-Documentation version: `v1.106.0`
+Documentation version: `v1.107.0`
+
+## Isolated UI regression gate
+
+Run `./scripts/check.sh --full` for the complete gate. Each CI Python version
+collects Playwright IDs with the locked launcher and requires exactly one pass
+per collected test and project in the full run. Missing cases, skips, retries
+and expected failures fail the gate. Keep focused filters out of this run.
+
+The launcher owns a temporary home as well as the port lock. Both pytest
+and Playwright reuse installed browser binaries and discard inherited account,
+broker, data-root and trading settings before application imports. The fixture
+server supplies its own test PIN. Trading dialogs stub account responses and
+block order submissions. Card imports dispatch synthetic clipboard events
+without reading or writing the system clipboard.
 
 ## Warnings and environment-dependent checks
 

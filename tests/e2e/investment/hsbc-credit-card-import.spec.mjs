@@ -1,6 +1,7 @@
-/* Code version: v1.3.13 */
+/* Code version: v1.3.14 */
 import {expect, test} from '@playwright/test';
 import {mockInvestmentReadApis} from '../critical_flows/support.mjs';
+import {testCardLast4, testCardNumber} from '../support/hsbc-credit-card.mjs';
 
 const STOCK_DETAILS_URL = '/trade/investment?view=stock-details&ticker=EUV&range=ytd';
 const CHUNK_MARKER = '===== HSBC PASTE CHUNK =====';
@@ -9,7 +10,7 @@ const completeCardPage = `Banking Card, loan & mortgage
 Selected account's details
 HSBC Red Credit Card
 Account number:
-4321-0000-0000-6789
+${testCardNumber}
 RewardCash balance:
 0
 Account balance:
@@ -24,7 +25,7 @@ Payment due date:
 Transactions
 10 Apr 2026
 TEST CARD HOLDER
-Card ending in 6789
+Card ending in ${testCardLast4}
 APPLEPAY SAMPLE ELECTRONICS
 2,450.00 HKD
 Pending`;
@@ -42,7 +43,7 @@ Transactions
 Transaction date Card Description Amount in Amount out Additional options
 29 Oct 2026
 TEST CARD HOLDER
-Card ending in 6789
+Card ending in ${testCardLast4}
 SALES: SAMPLE SHOP Beijing CN
 51.75 HKD
 Post date
@@ -60,10 +61,10 @@ Transaction amount
 Billing amount
 51.75 HKD
 Card number
-4321-0000-0000-6789
+${testCardNumber}
 24 Oct 2026
 TEST CARD HOLDER
-Card ending in 6789
+Card ending in ${testCardLast4}
 APPLEPAY SAMPLE TRANSIT Shenzhen CN
 36.00 CNY
 Pending
@@ -82,10 +83,10 @@ Transaction amount
 Billing amount
 Pending
 Card number
-4321-0000-0000-6789
+${testCardNumber}
 24 Oct 2026
 TEST CARD HOLDER
-Card ending in 6789
+Card ending in ${testCardLast4}
 APPLEPAY SAMPLE TRANSIT Shenzhen CN
 5.99 HKD
 Download`;
@@ -93,14 +94,14 @@ Download`;
 // Writes are always intercepted. One case exercises the isolated read-only preview.
 const parsedCard = () => {
     const transactions = [
-        {transaction_date: '2026-10-13', card_last4: '6789', description: 'PAYMENT - THANK YOU', kind: 'repayment', status: 'posted', currency: 'HKD', amount: '3000'},
-        {transaction_date: '2026-10-12', card_last4: '6789', description: 'APPLEPAY SAMPLE ELECTRONICS HONG KONG HK', kind: 'purchase', status: 'pending', currency: 'HKD', amount: '2450'},
-        {transaction_date: '2026-10-12', card_last4: '6789', description: 'PAY w/RC SAMPLE ELECTRONICS HONG KONG HK', kind: 'rewardcash', status: 'posted', currency: 'HKD', amount: '25'},
-        {transaction_date: '2026-10-11', card_last4: '6789', description: '<img src=x onerror=alert(1)>', kind: 'purchase', status: 'posted', currency: 'HKD', amount: '18.50'},
+        {transaction_date: '2026-10-13', card_last4: testCardLast4, description: 'PAYMENT - THANK YOU', kind: 'repayment', status: 'posted', currency: 'HKD', amount: '3000'},
+        {transaction_date: '2026-10-12', card_last4: testCardLast4, description: 'APPLEPAY SAMPLE ELECTRONICS HONG KONG HK', kind: 'purchase', status: 'pending', currency: 'HKD', amount: '2450'},
+        {transaction_date: '2026-10-12', card_last4: testCardLast4, description: 'PAY w/RC SAMPLE ELECTRONICS HONG KONG HK', kind: 'rewardcash', status: 'posted', currency: 'HKD', amount: '25'},
+        {transaction_date: '2026-10-11', card_last4: testCardLast4, description: '<img src=x onerror=alert(1)>', kind: 'purchase', status: 'posted', currency: 'HKD', amount: '18.50'},
     ];
     return {
         success: true, ready: true, source_sha256: 'a'.repeat(64),
-        account: {last4: '6789', name: 'HSBC Red Credit Card', currency: 'HKD'},
+        account: {last4: testCardLast4, name: 'HSBC Red Credit Card', currency: 'HKD'},
         snapshot: {account_balance: '4850.50', current_amount_due: '0', minimum_payment: '0', payment_due_date: '2026-11-06', rewardcash_balance: '0'},
         transactions,
         preview_transactions: transactions,
@@ -160,10 +161,26 @@ async function disableClipboardReader(page) {
 }
 
 async function pasteDisplayClipboard(page, selector, text) {
-    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
-    await page.evaluate((value) => navigator.clipboard.writeText(value), text);
     await disableClipboardReader(page);
-    await page.locator(selector).press(process.platform === 'darwin' ? 'Meta+V' : 'Control+V');
+    const field = page.locator(selector);
+    await field.focus();
+    await expect(field).toBeFocused();
+    // Keep the real keyboard shortcut and focused target. Deliver only our
+    // in-memory payload, without reading or replacing the host clipboard.
+    await field.evaluate((input, value) => {
+        function paste(event) {
+            if (event.code !== 'KeyV' || !(event.ctrlKey || event.metaKey)) return;
+            window.removeEventListener('keydown', paste);
+            if (event.defaultPrevented) return;
+            event.preventDefault();
+            if (event.target !== input) return;
+            const clipboardData = new DataTransfer();
+            clipboardData.setData('text/plain', value);
+            input.dispatchEvent(new ClipboardEvent('paste', {bubbles: true, cancelable: true, clipboardData}));
+        }
+        window.addEventListener('keydown', paste);
+    }, text);
+    await page.keyboard.press('ControlOrMeta+v');
 }
 
 async function replaceAccountInput(page, text) {
@@ -734,7 +751,7 @@ test('a failed automatic preview remains blocked and a deliberate repeat paste c
             return route.fulfill({status: 400, json: {success: false, error: 'The captured card date needs review.'}});
         }
         const result = parsedCard();
-        result.transactions[3] = {transaction_date: '2026-10-12', card_last4: '6789', description: 'RETURN: SAMPLE REBATE Rebate HK', kind: 'rebate', status: 'posted', currency: 'HKD', amount: '10.82'};
+        result.transactions[3] = {transaction_date: '2026-10-12', card_last4: testCardLast4, description: 'RETURN: SAMPLE REBATE Rebate HK', kind: 'rebate', status: 'posted', currency: 'HKD', amount: '10.82'};
         return route.fulfill({json: result});
     });
     await openAccountImport(page);
@@ -870,7 +887,9 @@ test('ordinary cash clips with card navigation continue through the existing cas
 for (const [label, first, next] of [
     ['cash then card', completeCashPage, completeCardPage],
     ['card then cash', completeCardPage, completeCashPage],
-    ['two different card pages', completeCardPage, completeCardPage.replaceAll('6789', '9876')],
+    ['two different card pages', completeCardPage, completeCardPage
+        .replace(testCardNumber, '4000-0000-0000-0002')
+        .replaceAll(`Card ending in ${testCardLast4}`, 'Card ending in 0002')],
     ['card then unknown', completeCardPage, 'Unknown account capture'],
     ['unknown then card', 'Unknown account capture', completeCardPage],
 ]) {

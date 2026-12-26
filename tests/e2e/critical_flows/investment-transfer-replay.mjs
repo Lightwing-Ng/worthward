@@ -1,4 +1,4 @@
-/* Code version: v1.3.5 */
+/* Code version: v1.3.6 */
 import {
     expect,
     test,
@@ -221,8 +221,8 @@ test('keeps same-day same-amount transfer rows independently selectable', async 
             type: 'withdrawal',
             currency: 'HKD',
             amount: -100,
-            description: 'TO USMART T548125QU155(48FEB12)',
-            source: {file_kind: 'hsbc_statement_cash', source_filename: 'eStatementFile_649434.pdf', row_number: 31},
+            description: 'TO USMART T000001QU001(20FEB23)',
+            source: {file_kind: 'hsbc_statement_cash', source_filename: 'hsbc-test.pdf', row_number: 31},
         },
         {
             ledger_no: 10_102,
@@ -233,7 +233,7 @@ test('keeps same-day same-amount transfer rows independently selectable', async 
             currency: 'HKD',
             amount: -100,
             description: 'DEMO ACCOUNT HOLDER REF00000000000000 18FEB',
-            source: {file_kind: 'hsbc_statement_cash', source_filename: 'eStatementFile_649434.pdf', row_number: 33},
+            source: {file_kind: 'hsbc_statement_cash', source_filename: 'hsbc-test.pdf', row_number: 33},
         },
     ];
     await mockInvestmentReadApis(page, {
@@ -242,13 +242,13 @@ test('keeps same-day same-amount transfer rows independently selectable', async 
             {
                 ledger_no: 10_100,
                 broker: 'usmart_hk',
-                account: '07723146',
+                account: 'USMART-TEST',
                 date: '2023-02-20',
                 type: 'deposit',
                 currency: 'HKD',
                 amount: 100,
                 description: 'eDDA Cash Deposit',
-                source: {file_kind: 'usmart_hk_statement_pdf', source_filename: '20230301-07723146.pdf', row_number: 29},
+                source: {file_kind: 'usmart_hk_statement_pdf', source_filename: 'usmart-test.pdf', row_number: 29},
             },
             ...duplicateHsbcRows,
         ],

@@ -1,6 +1,6 @@
 """Run the isolated Playwright app with inert external connectivity results.
 
-Code version: v1.0.0
+Code version: v1.1.0
 """
 
 from pathlib import Path
@@ -30,7 +30,16 @@ def main() -> int:
     if lock_status:
         return lock_status
 
-    with patch("app.web.runtime.run_network_self_check", offline_network_self_check):
+    # main.py imports these functions before it creates the app. Even a
+    # disabled provider must not inspect host certificates or warm a session.
+    with (
+        patch("app.infrastructure.runtime_network.bootstrap_runtime_network_for_yfinance", return_value=None),
+        patch(
+            "app.infrastructure.broker_market_data.prewarm_longbridge_quote_context",
+            return_value=(False, "Longbridge prewarm is disabled in the browser test runner."),
+        ),
+        patch("app.web.runtime.run_network_self_check", offline_network_self_check),
+    ):
         run_path(str(root / "main.py"), run_name="__main__")
     return 0
 
