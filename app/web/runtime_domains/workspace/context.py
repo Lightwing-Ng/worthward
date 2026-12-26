@@ -1,6 +1,6 @@
 """Build the workspace web-runtime context.
 
-Code version: v0.7.1
+Code version: v0.7.2
 """
 
 from __future__ import annotations
@@ -1761,7 +1761,7 @@ def build_workspace_context(context: dict[str, object]) -> dict[str, object]:
                                 )
                             ]
                         elif current_view == "tickers":
-                            series, dividend_yield_map = c.build_return_comparison(
+                            series, performance_items = c.build_return_comparison(
                                 validated_tickers,
                                 aligned_datasets,
                                 colors,
@@ -1823,55 +1823,12 @@ def build_workspace_context(context: dict[str, object]) -> dict[str, object]:
                         else:
                             display_range = f"{c.format_display_date(common_start)} - {c.format_display_date(common_end)}"
                         if current_view == "tickers":
-                            ending_returns: list[float | None] = []
-                            for item in series:
-                                observed_returns = [
-                                    value
-                                    for value in item.normalized_returns
-                                    if value is not None
-                                ]
-                                # A single daily close is only the chart baseline.
-                                # Intraday OHLC can measure a return from the first open.
-                                minimum_observations = (
-                                    1 if item.candlestick_returns is not None else 2
+                            for item, profile in zip(performance_items, profiles, strict=True):
+                                item.update(
+                                    company_name=profile.company_name,
+                                    logo_url=profile.logo_url,
+                                    shadow_color=c.hex_to_rgba(item["color"] or c.theme["accent_primary"], 0.22),
                                 )
-                                ending_returns.append(
-                                    observed_returns[-1]
-                                    if len(observed_returns) >= minimum_observations
-                                    else None
-                                )
-                            best_return = c.best_numeric_metric(ending_returns)
-                            best_dividend_yield = c.best_numeric_metric(
-                                [
-                                    dividend_yield_map.get(ticker)
-                                    for ticker in validated_tickers
-                                ]
-                            )
-                            performance_items = [
-                                {
-                                    "ticker": item.ticker,
-                                    "company_name": profile.company_name,
-                                    "logo_url": profile.logo_url,
-                                    "ending_return": ending_return,
-                                    "ttm_dividend_yield": dividend_yield_map.get(
-                                        item.ticker
-                                    ),
-                                    "color": item.color,
-                                    "shadow_color": c.hex_to_rgba(
-                                        item.color or c.theme["accent_primary"], 0.22
-                                    ),
-                                    "is_winner": best_return is not None
-                                    and ending_return == best_return,
-                                    "is_dividend_yield_winner": (
-                                        best_dividend_yield is not None
-                                        and dividend_yield_map.get(item.ticker)
-                                        == best_dividend_yield
-                                    ),
-                                }
-                                for item, profile, ending_return in zip(
-                                    series, profiles, ending_returns
-                                )
-                            ]
                         ticker_slots = (control_tickers or validated_tickers).copy()
                         c.record_ticker_usage(validated_tickers)
         except c.MissingComparisonMarketDataError as exc:

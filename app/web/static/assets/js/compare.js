@@ -1,4 +1,4 @@
-/* Code version: v0.6.1 */
+/* Code version: v0.6.3 */
 (() => {
 	const bootstrap = window.WORTHWARD_BOOTSTRAP = window.WORTHWARD_BOOTSTRAP || {};
 	const appState = () => window.WORTHWARD_APP || {};
@@ -345,8 +345,23 @@
 		});
 	};
 
+	const setCompareRefreshFailed = (failed) => {
+		const notice = document.getElementById("compare_refresh_notice");
+		if (notice) notice.hidden = !failed;
+		if (failed) {
+			document.querySelectorAll("#compare_summary_region .winner-badge").forEach((badge) => badge.remove());
+		}
+	};
+
 	const syncCompareLiveSummary = (payload) => {
-		const items = Array.isArray(payload?.performanceItems) ? payload.performanceItems : [];
+		const items = payload.performanceItems;
+		const notice = document.getElementById("compare_distribution_notice");
+		const symbols = notice?.querySelector("[data-distribution-tickers]");
+		if (symbols) {
+			const provisional = items.filter((item) => item.distribution_provisional);
+			symbols.textContent = provisional.map((item) => item.ticker).join(", ");
+			notice.hidden = provisional.length === 0;
+		}
 		items.forEach((item) => {
 			const ticker = normalizeTicker(item?.ticker);
 			if (!ticker) return;
@@ -376,11 +391,23 @@
 
 	const applyCompareLivePayload = (payload) => {
 		const liveSeries = Array.isArray(payload?.series) ? payload.series : [];
-		if (!liveSeries.length) return false;
 		const state = appState();
-		const currentTickers = (state.chart?.series || []).map((item) => normalizeTicker(item?.ticker)).join(",");
-		const liveTickers = liveSeries.map((item) => normalizeTicker(item?.ticker)).join(",");
-		if (!currentTickers || currentTickers !== liveTickers) return false;
+		const currentSeries = state.chart?.series || [];
+		const items = payload?.performanceItems;
+		// Validate the whole snapshot before replacing the last chart or its distribution warning.
+		if (!liveSeries.length || liveSeries.length !== currentSeries.length
+			|| !Array.isArray(items) || items.length !== liveSeries.length) return false;
+		const complete = items.every((item, index) => {
+			const ticker = normalizeTicker(item?.ticker);
+			return ticker && ticker === normalizeTicker(currentSeries[index]?.ticker)
+				&& ticker === normalizeTicker(liveSeries[index]?.ticker)
+				&& typeof item.distribution_provisional === "boolean"
+				&& typeof item.is_winner === "boolean"
+				&& typeof item.is_dividend_yield_winner === "boolean"
+				&& (item.ending_return === null || Number.isFinite(item.ending_return))
+				&& (item.ttm_dividend_yield === null || Number.isFinite(item.ttm_dividend_yield));
+		});
+		if (!complete) return false;
 		if (isRelativeMultiDayLiveComparePage()) {
 			if (payload.period && payload.period !== getComparePeriod()) return false;
 		} else {
@@ -415,6 +442,10 @@
 			return;
 		}
 		const requestSerial = ++compareLiveRequestSerial;
+		const requestUrl = window.location.href;
+		const panel = document.getElementById("compare_summary_panel");
+		const isCurrent = () => requestSerial === compareLiveRequestSerial
+			&& requestUrl === window.location.href && panel === document.getElementById("compare_summary_panel");
 		try {
 			const response = await fetch(`${endpoint}?${params.toString()}`, {
 				credentials: "same-origin",
@@ -422,12 +453,14 @@
 				headers: { "Cache-Control": "no-cache" },
 			});
 			const payload = await response.json().catch(() => ({}));
-			if (requestSerial !== compareLiveRequestSerial) return;
-			if (!response.ok || payload?.success === false) {
+			if (!isCurrent()) return;
+			if (!response.ok || payload?.success !== true || !applyCompareLivePayload(payload)) {
 				throw new Error(payload?.error || "Unable to refresh live comparison.");
 			}
-			applyCompareLivePayload(payload);
+			setCompareRefreshFailed(false);
 		} catch (error) {
+			if (!isCurrent()) return;
+			setCompareRefreshFailed(true);
 			console.warn(error instanceof Error ? error.message : "Unable to refresh live comparison.");
 		} finally {
 			if (requestSerial === compareLiveRequestSerial) {

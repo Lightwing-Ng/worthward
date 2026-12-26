@@ -1,7 +1,7 @@
 """
 Tests for compare page ticker control rendering.
 
-Code version: v0.17.2
+Code version: v0.17.3
 """
 
 from __future__ import annotations
@@ -941,6 +941,11 @@ class ComparePageTests(unittest.TestCase):
                         payload = response.get_json()
                         self.assertEqual(response.status_code, 200, payload)
                         self.assertEqual(payload["renderedRange"], {"start": "2026-08-25", "end": "2026-08-27"})
+                        self.assertTrue(all(item["distribution_provisional"] for item in payload["performanceItems"]))
+                        self.assertTrue(all(item["distribution_source"] == "local" for item in payload["performanceItems"]))
+                        self.assertFalse(any(item["is_dividend_yield_winner"] for item in payload["performanceItems"]))
+                        if query != "&return=price":
+                            self.assertFalse(any(item["is_winner"] for item in payload["performanceItems"]))
                         series = payload["series"][0]
                         expected = round((position / 99.5 - 1) * 100, 4)
                         self.assertEqual([v for v in series["normalized_returns"] if v is not None][-1], expected)
