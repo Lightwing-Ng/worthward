@@ -1,13 +1,14 @@
-"""Read a bounded public ex-dividend table when the primary feed is unusable.
+"""Read bounded public distribution histories through the verified network client.
 
-Code version: v1.0.1
+Code version: v1.1.1
 """
 
 from __future__ import annotations
 
+import json
 import math
 import re
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
 from bs4 import BeautifulSoup
@@ -16,8 +17,59 @@ import pandas as pd
 from app.infrastructure.runtime_network import open_scoped_network_url
 
 
-_MAX_BYTES = 512 * 1024
+_NASDAQ_MAX_BYTES = 256 * 1024
+_DIGRIN_MAX_BYTES = 512 * 1024
 _HEADERS = ["Ex-dividend date", "Payable date", "Dividend amount (change)"]
+
+
+def _read_history(url: str, *, accept: str, timeout: float, limit: int) -> bytes:
+    # A bare Mozilla token can stall before the first response byte on Nasdaq.
+    request = Request(url, headers={"User-Agent": "Worthward/1.0", "Accept": accept})
+    try:
+        with open_scoped_network_url(request, timeout=timeout) as response:
+            # Nasdaq does not always include the requested symbol in the JSON.
+            if response.geturl() != url:
+                raise ValueError("Unexpected distribution history destination.")
+            raw = response.read(limit + 1)
+    except HTTPError as exc:
+        exc.close()
+        raise
+    if len(raw) > limit:
+        raise ValueError("Distribution history exceeds the size limit.")
+    return raw
+
+
+def _nasdaq_payload(symbol: str, asset_class: str) -> dict:
+    url = f"https://api.nasdaq.com/api/quote/{symbol}/dividends?assetclass={asset_class}"
+    raw = _read_history(url, accept="application/json", timeout=3.0, limit=_NASDAQ_MAX_BYTES)
+    payload = json.loads(raw)
+    if not isinstance(payload, dict):
+        raise ValueError("Invalid Nasdaq distribution response.")
+    data = payload.get("data")
+    if isinstance(data, dict) and data.get("symbol", symbol) != symbol:
+        raise ValueError("Nasdaq distribution symbol mismatch.")
+    return payload
+
+
+def nasdaq_dividend_history(symbol: str) -> dict:
+    """Allow at most two requests, including any transport retry or class change."""
+    if not re.fullmatch(r"[A-Z]{1,5}", symbol):
+        raise ValueError("Invalid Nasdaq distribution symbol.")
+    try:
+        payload = _nasdaq_payload(symbol, "etf")
+    except URLError as exc:
+        # urllib wraps connect/send timeouts. A direct read timeout means the
+        # request already went out, so proceed to independent verification.
+        if isinstance(exc, HTTPError) or not isinstance(exc.reason, TimeoutError):
+            raise
+        return _nasdaq_payload(symbol, "etf")
+
+    # Nasdaq reports an unknown symbol in this asset class inside HTTP 200.
+    # Empty histories, outages and unrelated errors do not establish a class.
+    match payload:
+        case {"data": None, "status": {"rCode": 400, "bCodeMessage": [{"code": 1001}]}}:
+            return _nasdaq_payload(symbol, "stocks")
+    return payload
 
 
 def digrin_cash_events(symbol: str, currency: str) -> dict[pd.Timestamp, float]:
@@ -25,17 +77,7 @@ def digrin_cash_events(symbol: str, currency: str) -> dict[pd.Timestamp, float]:
     if not re.fullmatch(r"[A-Z0-9]+(?:[.-][A-Z0-9]+)*", symbol):
         raise ValueError("Invalid distribution symbol.")
     url = f"https://www.digrin.com/stocks/detail/{symbol}/"
-    request = Request(url, headers={"User-Agent": "Worthward/1.0", "Accept": "text/html"})
-    try:
-        with open_scoped_network_url(request, timeout=5.0) as response:
-            if response.geturl() != url:
-                raise ValueError("Unexpected distribution history destination.")
-            raw = response.read(_MAX_BYTES + 1)
-    except HTTPError as exc:
-        exc.close()
-        raise
-    if len(raw) > _MAX_BYTES:
-        raise ValueError("Distribution history exceeds the size limit.")
+    raw = _read_history(url, accept="text/html", timeout=5.0, limit=_DIGRIN_MAX_BYTES)
     soup = BeautifulSoup(raw.decode("utf-8"), "html.parser")
     if not soup.title or f"({symbol}) dividends" not in soup.title.get_text(strip=True):
         raise ValueError("Distribution history symbol mismatch.")

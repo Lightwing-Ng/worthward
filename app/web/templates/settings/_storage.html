@@ -1,25 +1,33 @@
-{# Code version: v1.0.1 #}
+{# Code version: v1.1.1 #}
+{% macro path_control(name, help_ids, action) -%}
+    <div class="storage-path-control">
+        <input id="storage_{{ name }}" name="{{ name }}" class="settings-form-control" type="text" required disabled
+               aria-describedby="{{ help_ids }}" spellcheck="false" autocapitalize="none">
+        <button type="button" class="circular-icon-button settings-round-icon-button" data-storage-choose="{{ name }}"
+                aria-label="{{ action }}" title="{{ action }}" aria-haspopup="dialog" aria-controls="storage_picker" disabled>
+            <span class="icon icon-settings-storage" aria-hidden="true"></span>
+        </button>
+    </div>
+{%- endmacro %}
 <form method="post" action="{{ url_for('project_storage_api') }}" class="settings-stack-form settings-form-shell" data-project-storage autocomplete="off">
     <input type="hidden" name="csrf_token" value="{{ investment_csrf_token }}">
     <div class="field settings-general-header">
         <label for="storage_local_root">{{ translate_ui('Local data folder') }}</label>
-        <input id="storage_local_root" name="local_root" class="settings-form-control" type="text" required disabled
-               aria-describedby="storage_local_help storage_local_state" spellcheck="false" autocapitalize="none">
+        {{ path_control('local_root', 'storage_local_help storage_local_state', translate_ui('Choose local data folder')) }}
         <p class="settings-general-copy" id="storage_local_help">{{ translate_ui('Copy and verify your data before changing this path. Restart Worthward manually to use the new folder. Saving paths does not move files.') }}</p>
         <p class="settings-general-copy" id="storage_local_state" data-storage-local-state hidden></p>
     </div>
     <div class="field settings-general-header">
-        <label for="storage_backup_root">{{ translate_ui('OneDrive backup folder') }}</label>
-        <input id="storage_backup_root" name="backup_root" class="settings-form-control" type="text" required disabled
-               aria-describedby="storage_backup_help" spellcheck="false" autocapitalize="none">
-        <p class="settings-general-copy" id="storage_backup_help">{{ translate_ui('Choose an existing writable folder in OneDrive for encrypted backups.') }}</p>
+        <label for="storage_backup_root">{{ translate_ui('Backup folder') }}</label>
+        {{ path_control('backup_root', 'storage_backup_help', translate_ui('Choose backup folder')) }}
+        <p class="settings-general-copy" id="storage_backup_help">{{ translate_ui('Choose an existing writable folder for encrypted backups. Saving paths does not create a backup.') }}</p>
     </div>
     <div class="settings-form-actions">
         <button type="submit" class="settings-inline-button settings-inline-button-primary" disabled>{{ translate_ui('Save paths') }}</button>
         <button type="button" class="settings-inline-button settings-inline-button-secondary-token" data-storage-refresh disabled>{{ translate_ui('Refresh') }}</button>
     </div>
     <p class="settings-language-feedback" role="status" aria-live="polite" data-storage-feedback>{{ translate_ui('Loading') }}</p>
-    <section class="settings-action-package settings-callout-card-primary" aria-labelledby="storage_summary_title">
+    <section class="settings-action-package settings-callout-card-primary" aria-labelledby="storage_summary_title" data-storage-inventory hidden>
         <span class="settings-nav-icon-shell settings-action-package-icon-shell" aria-hidden="true"><span class="icon icon-settings-encrypted"></span></span>
         <div class="settings-action-package-copy">
             <h2 id="storage_summary_title" class="settings-service-name">{{ translate_ui('Encrypted backups') }} <span data-storage-count>—</span></h2>
@@ -30,4 +38,17 @@
             <p class="settings-service-meta">{{ translate_ui('Only encrypted snapshots visible on this device are listed. Upload status is unverified.') }}</p>
         </div>
     </section>
+    <dialog id="storage_picker" class="storage-picker" aria-labelledby="storage_picker_title">
+        <h2 id="storage_picker_title" class="settings-general-kicker"></h2>
+        <div class="settings-form-actions">
+            <button type="button" class="settings-inline-button settings-inline-button-secondary-token" data-storage-up>{{ translate_ui('Up') }}</button>
+            <button type="button" class="settings-inline-button settings-inline-button-secondary-token" data-storage-home>{{ translate_ui('Home folder') }}</button>
+        </div>
+        <p class="settings-general-copy" role="status" data-storage-path></p>
+        <div data-storage-folders></div>
+        <div class="settings-form-actions">
+            <button type="button" class="settings-inline-button settings-inline-button-secondary-token" data-storage-cancel>{{ translate_ui('Cancel') }}</button>
+            <button type="button" class="settings-inline-button settings-inline-button-primary" data-storage-select disabled>{{ translate_ui('Select current folder') }}</button>
+        </div>
+    </dialog>
 </form>
