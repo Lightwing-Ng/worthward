@@ -1,9 +1,11 @@
 """Domain-focused investment-import regression mixin.
 
-Code version: v0.1.2
+Code version: v0.1.3
 """
 
 from __future__ import annotations
+
+import pytest
 
 from tests.support.investment_import.investment_import_test_support import (
     Decimal,
@@ -19,6 +21,7 @@ from tests.support.investment_import.private_broker_files import futu_hk_stateme
 
 
 class StatementBrokerImportTestsMixin:
+    @pytest.mark.private_broker
     def test_futuhk_statement_pdf_import_parses_trades_and_cash_flows(self) -> None:
         paths = futu_hk_statements()
         account = paths[0].name.partition("-")[0]

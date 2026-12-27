@@ -1,6 +1,6 @@
 # Testing guide
 
-Documentation version: `v1.107.0`
+Documentation version: `v1.108.0`
 
 ## Isolated UI regression gate
 
@@ -27,12 +27,32 @@ The two case-variant output guards require a case-insensitive filesystem. The
 GPU walk-forward check requires confirmed Apple MPS execution. The JavaScript
 runtime comparison needs a separate sibling checkout. Run these checks on a
 compatible host and retain the skip reasons on hosts without those capabilities.
-Futu HK and Longbridge HK and SG file replays require the matching source
-documents. The independent SG booking-date check runs without those documents.
+The six synthetic import scenarios run without original broker documents.
+Every quality plan excludes tests marked `private_broker`.
 
 The [animated number preview](../tests/e2e/shared/animated-number.spec.mjs)
 verifies automatic updates and stopping in the browser suite. Only the
 interactive pause requires the preview flag.
+
+## Synthetic broker imports in CI
+
+Each Python job checks six named outcomes in the full pytest JUnit report with
+`scripts/verify_broker_replays.py`. Missing, duplicate, skipped or failed cases
+block the job. Run the same cases locally with Poppler's `pdftotext` installed.
+
+```bash
+./scripts/test.sh tests/python/services/test_synthetic_{futu,longbridge_hk,longbridge_sg}_import.py
+```
+
+| Synthetic source | Checks | Expected behavior |
+| --- | ---: | --- |
+| Futu HK monthly PDFs | 1 | Extract both months, combine trades, fees, a transfer and a dividend, and retain source identity. |
+| Longbridge HK TXT and XLSX | 3 | Scope calibrations to one broker and account, preserve cash rounding, and keep booking dates for 3,006 contracts even with sparse order history. |
+| Longbridge SG TXT and XLSX | 2 | Reconcile 56 cash entries with filled orders, reject the expired order, close both positions, and preserve both legs of each currency conversion across UTC midnight. |
+
+The files and SQLite evidence live in pytest temporary directories. The tests
+exercise the real file parsers and make no broker requests. They check importer
+behavior only. Original document provenance still requires local verification.
 
 ## Local broker file replays
 
@@ -54,11 +74,7 @@ With the variables set, run the six checks locally with private failure
 details hidden.
 
 ```bash
-./scripts/test.sh --tb=no --show-capture=no -W error \
-  tests/python/services/test_investment_import.py::InvestmentImportIntegrationTests::test_futuhk_statement_pdf_import_parses_trades_and_cash_flows \
-  tests/python/services/test_longbridge_import.py::LongbridgeHkImportTest \
-  tests/python/services/test_longbridge_sg_import.py::LongbridgeSgImportTests::test_source_files_replay_flat_tqqq_and_nvda_positions \
-  tests/python/services/test_longbridge_sg_import.py::LongbridgeSgImportTests::test_fund_details_booking_date_uses_new_york_convention_without_splitting_fx_legs
+./scripts/test.sh -m private_broker --tb=no --show-capture=no -W error
 ```
 
 The tests compare imported trades and cash flows with the regression
