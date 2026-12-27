@@ -1,6 +1,6 @@
 """Generate anonymous Longbridge cash exports and native Excel order histories.
 
-Code version: v1.0.0
+Code version: v1.0.1
 """
 
 from __future__ import annotations
@@ -26,6 +26,8 @@ class Order:
     status: str = "Filled"
     market: str = "US"
     currency: str = "USD"
+    stock_name: str = ""
+    session: str = "RTH+Pre/Post-Mkt"
 
 
 def fund_entry(flow: str, amount: str, currency: str, date: str, *extras: str) -> str:
@@ -38,10 +40,13 @@ def history_orders_workbook(orders: Iterable[Order]) -> bytes:
     workbook = Workbook()
     history = workbook.active
     history.title = "Orders"
+    # Preserve all export columns, including unused ones. Evidence reports
+    # identify source fields by their native cell addresses.
     history.append([
         "Order Status", "Market", "Symbol", "Stock Name", "Direction", "Order Type",
-        "Quantity", "Price", "Currency", "Order Time", "Avg Price", "Executed Qty",
-        "Turnover", "Order No.",
+        "Quantity", "Price", "Trigger Price", "Currency", "Order Time", "Avg Price",
+        "Executed Qty", "Turnover", "Remaining Orders", "Canceled/Invalid Orders",
+        "Validity", "Session", "Trigger Status", "Order No.", "Reason",
     ])
     log = workbook.create_sheet("Trade Log")
     log.append([
@@ -51,16 +56,18 @@ def history_orders_workbook(orders: Iterable[Order]) -> bytes:
     for order in orders:
         price = Decimal(str(order.price))
         executed = order.quantity if order.status == "Filled" else 0
-        name = f"{order.symbol} Test Security"
+        name = order.stock_name or f"{order.symbol} Test Security"
+        reason = f"Execution of {executed}" if executed else None
         history.append([
             order.status, order.market, order.symbol, name, order.side, "Limit",
-            order.quantity, price, order.currency, order.order_time,
-            price if executed else 0, executed, price * executed, order.order_id,
+            order.quantity, price, "--", order.currency, order.order_time,
+            price if executed else 0, executed, price * executed, 0, order.quantity - executed,
+            "Valid for the day", order.session, "Untriggered", order.order_id, reason,
         ])
         if executed and order.filled_time:
             log.append([
                 order.order_id, order.market, order.symbol, name, order.side, order.filled_time,
-                order.status, price, executed, f"Execution of {executed}",
+                order.status, price, executed, reason,
             ])
     with BytesIO() as data:
         workbook.save(data)

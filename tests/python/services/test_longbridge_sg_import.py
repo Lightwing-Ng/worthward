@@ -1,6 +1,6 @@
 """Regression tests for Longbridge SG file imports.
 
-Code version: v0.6.0
+Code version: v0.6.1
 """
 
 from __future__ import annotations
@@ -311,10 +311,11 @@ def _build_history_orders_workbook_bytes() -> bytes:
         Order(
             "TEST-ORDER-SG-001", "TQQQ", "Buy", 1, "78.50",
             "2024-11-15 00:57:36 ET", "2024-11-15 01:12:24 ET",
+            stock_name="Proshares UltraPro QQQ", session="Overnight Trading",
         ),
         Order(
             "TEST-ORDER-SG-002", "NVDA", "Sell", 1, "142.00",
-            "2025-02-19 09:00:38 ET", status="Expired",
+            "2025-02-19 09:00:38 ET", status="Expired", stock_name="NVIDIA",
         ),
     ])
 
