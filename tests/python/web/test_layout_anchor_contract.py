@@ -1,6 +1,6 @@
 """Static contract tests for the shared spatial layout system.
 
-Code version: v0.26.3
+Code version: v0.26.4
 """
 
 from pathlib import Path
@@ -180,7 +180,7 @@ def test_shell_anchors_are_tokenized_and_redundantly_constrained() -> None:
         "--workspace-mode-result-heading-gap: 8px;",
         "--global-quick-actions-top: var(--layout-global-anchor-top);",
         "--global-quick-actions-right: var(--layout-global-anchor-right);",
-        "--sidebar-overlay-toggle-inset: max(var(--sidebar-overlay-inset-top), var(--sidebar-overlay-inset-right));",
+        "--sidebar-overlay-toggle-inset: var(--layout-edge-gap);",
         "--layout-sidebar-dock-bottom-gap: var(--layout-edge-gap);",
         "--sidebar-dock-bottom-gap: var(--layout-sidebar-dock-bottom-gap);",
         "--layout-sidebar-dock-block-size: calc(",

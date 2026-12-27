@@ -1,6 +1,6 @@
 # Shared UI Layout Contract
 
-Documentation version: `v1.24.7`
+Documentation version: `v1.24.8`
 
 This is the normative spatial contract for Worthward and its sibling projects,
 `agenticContext` and `neoMe`. The three implementations may have different product
@@ -149,7 +149,7 @@ The Collapse specimen has no placeholder explanatory paragraph.
   regular text with a 1.45 line height, and ordinary paragraph and list copy is muted. The
   close glyph is 12px inside the unchanged 24px target. Catalog specimens consume
   the same variant and hierarchy. Ordinary controls retain the separate general
-  62%-opacity, 12px-blur Frosted Glass material. Full-page product forms and the
+  62%-opacity, 12px-blur Frosted Glass material by default. Full-page product forms and the
   460px Investment feedback width remain explicit adapters, not extra notification
   grid owners. The standalone PIN adapter inherits the notification material and
   soft overlay scrim while retaining its one-column form, 392px width, 24px padding,
@@ -258,7 +258,7 @@ implements this complete contract.
   Glass surface. A standard menu uses `--shared-select-dropdown-material`, matching
   the approved Backtest Period menu: a 56%-to-16% theme-highlight gradient over
   `color-mix(in srgb, var(--theme-background) var(--shared-select-dropdown-surface-opacity), transparent)`.
-  `--shared-select-dropdown-surface-opacity: 62%` owns that menu-only opacity, with
+  `--shared-select-dropdown-surface-opacity: 62%` owns the default menu opacity, with
   the standard border, shadow, and 12px blur. General Frosted Glass, trigger material,
   and explicitly opaque strategy-parameter adapters remain unchanged.
 - The cross-project semantic token surface is named identically:
@@ -452,6 +452,25 @@ Keep the parent panel's glass on an independent, noninteractive layer when
 its filter would prevent a child menu from sampling the fields behind it.
 Release temporary entrance filters when motion settles. The background must
 stay aligned with the panel as its contents scroll.
+
+Touch WebKit can skip backdrop sampling during compositing. On devices that
+support the prefixed backdrop filter and have a coarse pointer, apply
+`--touch-glass-opacity: 97%` to the base tint of ordinary glass, strong panels,
+menus, notices and sidebars. Strong panels share the glass tint. Alternate
+table rows mix 96% of that panel color with 4% foreground ink so a shared
+base does not remove the row distinction. Keep the dedicated dark Holdings
+row pair. Retain the theme colors, highlights, shadows
+and live 12px or 18px blur. Check the rendered surfaces in both orientations
+and themes over black and white stripes. Neighboring stripes should differ
+by at most nine grayscale levels behind the copy, while foreground text
+stays legible. Desktop and other engines retain their normal tints.
+
+At the existing 900px overlay breakpoint, the active sidebar owns interaction.
+The covered workspace and any collapsed Dock are inert. A controls overlay
+similarly suspends the results behind it. The sidebar's inner 10px gap is
+independent of the viewport safe area. The shared waiting dialog blocks all
+background controls, including floating notices and toggles. Investment import
+retains its dedicated theme action in both orientations.
 
 Verify both layers in light and dark modes at desktop and overlay widths.
 Change the actual backdrop and confirm that broad colors show through while
