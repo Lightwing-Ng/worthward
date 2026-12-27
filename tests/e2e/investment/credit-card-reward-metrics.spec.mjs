@@ -1,8 +1,8 @@
-/* Code version: v1.2.6
+/* Code version: v1.2.7
  * Reward detail columns retain their headline anchors across viewport changes.
  */
 import {expect, test} from '@playwright/test';
-import {mockInvestmentReadApis} from '../critical_flows/support.mjs';
+import {expectInvestmentReady, mockInvestmentReadApis} from '../critical_flows/support.mjs';
 import {testCardLast4, testCardNumber} from '../support/hsbc-credit-card.mjs';
 
 const holdingsRewards = (page) => page.locator('#investment_holdings_panel .investment-holdings-table-scroll [data-investment-broker-rewards-row]');
@@ -143,6 +143,7 @@ for (const width of [1280, 843, 390]) {
         await page.setViewportSize({width, height: 900});
         await mockRewardCategories(page);
         await page.goto('/trade/investment?view=holdings');
+        await expectInvestmentReady(page);
         await expect(holdingsRewardValue(page)).toHaveText('23.00');
         await expect(holdingsRewards(page).locator(':scope > td')).toHaveCount(9);
         const trigger = holdingsRewardTrigger(page);
