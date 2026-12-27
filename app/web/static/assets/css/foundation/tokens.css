@@ -1,4 +1,4 @@
-/* Code version: v0.54.2 */
+/* Code version: v0.54.4 */
 :root {
 	color-scheme: var(--color-scheme);
 	/*
@@ -126,7 +126,7 @@
 	--sidebar-overlay-inset-right: var(--layout-page-inset-right);
 	--sidebar-overlay-inset-bottom: var(--layout-page-inset-bottom);
 	--sidebar-overlay-inset-left: var(--layout-page-inset-left);
-	--sidebar-overlay-toggle-inset: max(var(--sidebar-overlay-inset-top), var(--sidebar-overlay-inset-right));
+	--sidebar-overlay-toggle-inset: var(--layout-edge-gap);
 	--sidebar-overlay-available-inline-size: calc(100vw - var(--sidebar-overlay-inset-left) - var(--sidebar-overlay-inset-right));
 	--global-quick-actions-top: var(--layout-global-anchor-top);
 	--global-quick-actions-right: var(--layout-global-anchor-right);
@@ -146,7 +146,7 @@
 		calc(var(--sidebar-dock-bottom-gap) + var(--sidebar-dock-hit-size) + 8px);
 	--sidebar-shell-background:
 		linear-gradient(180deg, rgba(255, 255, 255, 0.24) 0%, rgba(248, 249, 250, 0.18) 100%),
-		rgba(255, 255, 255, 0.08);
+		rgba(255, 255, 255, var(--touch-glass-opacity, 0.08));
 	--sidebar-shell-border: var(--layout-glass-border-width) solid rgba(255, 255, 255, 0.30);
 	--sidebar-shell-shadow: 0 18px 40px rgba(10, 14, 25, 0.12), inset 0 1px 0 color-mix(in srgb, var(--theme-glass-highlight) 52%, transparent);
 	--sidebar-shell-blur: saturate(160%) blur(18px);
@@ -566,7 +566,7 @@
 	/* Approved Local resources waiting surface; ordinary controls keep their material. */
 	--frosted-glass-notice-background:
 		linear-gradient(180deg, rgba(255, 255, 255, 0.24) 0%, rgba(248, 249, 250, 0.18) 100%),
-		rgba(255, 255, 255, 0.08);
+		rgba(255, 255, 255, var(--touch-glass-opacity, 0.08));
 	--frosted-glass-notice-border: var(--layout-glass-border-width) solid rgba(255, 255, 255, 0.30);
 	--frosted-glass-notice-shadow: 0 18px 40px rgba(10, 14, 25, 0.12), inset 0 1px 0 color-mix(in srgb, rgba(255, 255, 255, 0.55) 52%, transparent);
 	--frosted-glass-notice-blur: saturate(160%) blur(18px);
@@ -620,7 +620,8 @@
 	--layer-fixed-dock: 120;
 	--layer-modal-overlay: 200;
 	--layer-modal-dialog: 210;
-	--layer-sidebar-toggle: 220;
+	--layer-sidebar-toggle: 150;
+	--layer-global-notice: 190;
 	--motion-duration-instant: 100ms;
 	--motion-duration-fast: 160ms;
 	--motion-duration-standard: 240ms;
@@ -682,7 +683,7 @@
 		--strategy-tune-button-active-border: 1px solid var(--strategy-tune-button-active-color);
 		--sidebar-shell-background:
 			linear-gradient(180deg, rgba(72, 88, 112, 0.18) 0%, rgba(42, 48, 64, 0.135) 100%),
-			rgba(10, 14, 20, 0.06);
+			rgba(10, 14, 20, var(--touch-glass-opacity, 0.06));
 		--sidebar-shell-border: var(--layout-glass-border-width) solid rgba(210, 224, 244, 0.225);
 		--sidebar-shell-shadow: 0 18px 40px rgba(0, 0, 0, 0.22), inset 0 1px 0 color-mix(in srgb, var(--theme-glass-highlight) 36%, transparent);
 		--frosted-glass-border: var(--layout-glass-border-width) solid rgba(210, 224, 244, 0.125);
@@ -691,7 +692,7 @@
 		--frosted-glass-shadow-active: 0 12px 28px rgba(0, 0, 0, 0.24), inset 0 1px 0 color-mix(in srgb, var(--theme-glass-highlight) 32%, transparent);
 		--frosted-glass-notice-background:
 			linear-gradient(180deg, rgba(72, 88, 112, 0.18) 0%, rgba(42, 48, 64, 0.135) 100%),
-			rgba(10, 14, 20, 0.06);
+			rgba(10, 14, 20, var(--touch-glass-opacity, 0.06));
 		--frosted-glass-notice-border: var(--layout-glass-border-width) solid rgba(210, 224, 244, 0.225);
 		--frosted-glass-notice-shadow: 0 18px 40px rgba(0, 0, 0, 0.22), inset 0 1px 0 color-mix(in srgb, rgba(255, 255, 255, 0.08) 36%, transparent);
 	}
@@ -702,7 +703,7 @@
 	--strategy-tune-button-active-border: 1px solid var(--strategy-tune-button-active-color);
 	--sidebar-shell-background:
 		linear-gradient(180deg, rgba(72, 88, 112, 0.18) 0%, rgba(42, 48, 64, 0.135) 100%),
-		rgba(10, 14, 20, 0.06);
+		rgba(10, 14, 20, var(--touch-glass-opacity, 0.06));
 	--sidebar-shell-border: var(--layout-glass-border-width) solid rgba(210, 224, 244, 0.225);
 	--sidebar-shell-shadow: 0 18px 40px rgba(0, 0, 0, 0.22), inset 0 1px 0 color-mix(in srgb, var(--theme-glass-highlight) 36%, transparent);
 	--frosted-glass-border: var(--layout-glass-border-width) solid rgba(210, 224, 244, 0.125);
@@ -711,10 +712,26 @@
 	--frosted-glass-shadow-active: 0 12px 28px rgba(0, 0, 0, 0.24), inset 0 1px 0 color-mix(in srgb, var(--theme-glass-highlight) 32%, transparent);
 	--frosted-glass-notice-background:
 		linear-gradient(180deg, rgba(72, 88, 112, 0.18) 0%, rgba(42, 48, 64, 0.135) 100%),
-		rgba(10, 14, 20, 0.06);
+		rgba(10, 14, 20, var(--touch-glass-opacity, 0.06));
 	--frosted-glass-notice-border: var(--layout-glass-border-width) solid rgba(210, 224, 244, 0.225);
 	--frosted-glass-notice-shadow: 0 18px 40px rgba(0, 0, 0, 0.22), inset 0 1px 0 color-mix(in srgb, rgba(255, 255, 255, 0.08) 36%, transparent);
 }
+
+/* On touch WebKit an accelerated panel can temporarily lose its backdrop sample. */
+@supports (-webkit-backdrop-filter: blur(1px)) {
+	@media (any-pointer: coarse) {
+		:root {
+			--touch-glass-opacity: 97%;
+			--glass-surface-background-strong: color-mix(in srgb, var(--theme-background) var(--touch-glass-opacity), transparent);
+			--panel-strong: var(--glass-surface-background-strong);
+			/* With both base tints equal, use foreground ink for the alternating row. */
+			--scrollable-data-table-row-background-alt: color-mix(in srgb, var(--panel-strong) 96%, var(--theme-text));
+			--frosted-glass-surface-opacity: var(--touch-glass-opacity);
+			--shared-select-dropdown-surface-opacity: var(--touch-glass-opacity);
+		}
+	}
+}
+
 html {
 	height: 100%;
 	scrollbar-gutter: stable;
