@@ -1,4 +1,4 @@
-/* Code version: v0.6.6 */
+/* Code version: v0.6.7 */
 (() => {
 	const bootstrap = window.WORTHWARD_BOOTSTRAP = window.WORTHWARD_BOOTSTRAP || {};
 	const appState = () => window.WORTHWARD_APP || {};
@@ -48,12 +48,12 @@
 			workspaceModalOverlayClose.disabled = lockClose;
 			workspaceModalOverlayClose.setAttribute("aria-hidden", lockClose ? "true" : "false");
 		}
-		workspaceModalOverlay.hidden = false;
+		bootstrap.setWorkspaceModalVisible(true);
 	};
 
 	const hideWorkspaceShareModal = ({ resetContent = false } = {}) => {
 		if (!workspaceModalOverlay) return;
-		workspaceModalOverlay.hidden = true;
+		bootstrap.setWorkspaceModalVisible(false);
 		window.WORTHWARD_LOADING_INDICATOR?.setProgress(workspaceModalOverlayIcon, {determinate: false});
 		if (workspaceModalOverlayClose) {
 			workspaceModalOverlayClose.hidden = false;
