@@ -1,4 +1,4 @@
-/* Code version: v1.1.0 */
+/* Code version: v1.1.1 */
 import {expect, test} from '@playwright/test';
 import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
@@ -155,6 +155,13 @@ export const fulfillInertPriceLiveResponse = async (route, tickers = []) => {
         }),
     });
 };
+
+// Holdings rows can paint before the last progress frame releases keyboard input.
+export async function expectInvestmentReady(page) {
+    await expect(page.locator('#investment_startup[data-hydrated="true"]')).toHaveJSProperty('hidden', true);
+    await expect(page.locator('#workspace_modal_overlay')).toBeHidden();
+    await expect(page.locator('main.page')).toHaveJSProperty('inert', false);
+}
 
 export const mockInvestmentReadApis = async (page, {
     transactions = [],
