@@ -1,4 +1,5 @@
-/* Code version: v1.0.21 */
+/* Code version: v1.0.22 */
+import {expectInvestmentReady} from '../critical_flows/support.mjs';
 import {unlockTradingFixture} from '../support/live-trading.mjs';
 import {expect, test} from '@playwright/test';
 
@@ -26,6 +27,16 @@ const workspaceRoutes = [
 
 test.use({reducedMotion: 'reduce'});
 
+async function setSidebarExpanded(page, expanded) {
+    const toggle = page.locator('#sidebar_toggle');
+    if (await toggle.getAttribute('aria-expanded') !== String(expanded)) {
+        await toggle.focus();
+        await expect(toggle).toBeFocused();
+        await toggle.press('Enter', {timeout: 3000});
+    }
+    await expect(toggle).toHaveAttribute('aria-expanded', String(expanded));
+}
+
 test('every workspace route keeps a twelve-track content owner across shell states', async ({page}) => {
     test.setTimeout(480_000);
     await unlockTradingFixture(page);
@@ -35,15 +46,11 @@ test('every workspace route keeps a twelve-track content owner across shell stat
         const grid = page.locator('[data-layout-role="content-grid"]').first();
         await expect(grid, route).toHaveCount(1);
 
+        if (route === '/trade/investment') await expectInvestmentReady(page);
         for (const width of [1280, 820, 390]) {
             await page.setViewportSize({width, height: 900});
             for (const expanded of [true, false]) {
-                const toggle = page.locator('#sidebar_toggle');
-                if (await toggle.getAttribute('aria-expanded') !== String(expanded)) {
-                    await toggle.focus();
-                    await toggle.press('Enter', {timeout: 3000});
-                }
-                await expect(toggle).toHaveAttribute('aria-expanded', String(expanded));
+                await setSidebarExpanded(page, expanded);
                 const geometry = await grid.evaluate(element => {
                     const style = getComputedStyle(element);
                     const tracks = style.gridTemplateColumns.split(/\s+/).filter(Boolean);
@@ -95,14 +102,11 @@ test('title rail aligns with the content grid in wide and compact shells', async
     const samples = [];
     for (const route of ['/workspaces/prices', '/trade/investment', '/settings/about', '/beta/regime-radar']) {
         await page.goto(route, {waitUntil: 'load'});
+        if (route === '/trade/investment') await expectInvestmentReady(page);
         for (const width of [1280, 820, 390]) {
             await page.setViewportSize({width, height: 900});
             for (const expanded of [true, false]) {
-                const toggle = page.locator('#sidebar_toggle');
-                if (await toggle.getAttribute('aria-expanded') !== String(expanded)) {
-                    await toggle.focus();
-                    await toggle.press('Enter', {timeout: 3000});
-                }
+                await setSidebarExpanded(page, expanded);
                 const geometry = await page.evaluate(() => {
                     const grid = document.querySelector('[data-layout-role="content-grid"]');
                     const title = document.querySelector('[data-layout-role="result-title-rail"]') ||

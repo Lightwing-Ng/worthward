@@ -1,7 +1,7 @@
 /**
  * Investment workspace composition entry.
  *
- * Code version: v2.188.1
+ * Code version: v2.188.2
  * - Changed: Compare the portfolio and one ticker on a common calendar axis.
  * - Refactored: Load the daily badge aggregator through the Holdings runtime.
  * - Fixed: Load daily subtotal coverage and its clock indicator.
@@ -143,7 +143,7 @@ import {createInvestmentShareLinkedHoverRuntime} from './investment/runtime/shar
 import {
     createInvestmentStockHistoryFilterRuntime,
     INVESTMENT_VIEW_SURFACE_HEIGHT_RELEASED_EVENT,
-} from './investment/runtime/stock-history-filters.js?v=investment-stock-history-filters-v1.7.1';
+} from './investment/runtime/stock-history-filters.js?v=investment-stock-history-filters-v1.7.2';
 import {createInvestmentTransactionTableRuntime} from './investment/runtime/transaction-table.js?v=investment-transaction-table-runtime-v1.6.5';
 import {createInvestmentWorkspaceControlsRuntime} from './investment/runtime/workspace-controls.js?v=investment-workspace-controls-v1.5.5';
 
@@ -248,7 +248,7 @@ const chartAxis = window.WORTHWARD_CHART_AXIS || {};
 const preferenceStorage = window.WORTHWARD_STORAGE || {local: window.localStorage};
 
 window.WORTHWARD_INVESTMENT_MODULE_VERSIONS = Object.freeze({
-    entry: 'v2.188.1',
+    entry: 'v2.188.2',
     chartOrbit: INVESTMENT_CHART_ORBIT_MODULE_VERSION,
     dataUtils: INVESTMENT_DATA_UTILS_MODULE_VERSION,
     importFeedback: INVESTMENT_IMPORT_FEEDBACK_MODULE_VERSION,
