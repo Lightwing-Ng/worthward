@@ -1,7 +1,7 @@
 """
 Regression tests for Longbridge cash-flow matching.
 
-Code version: v0.9.2
+Code version: v0.9.3
 - Added: HSBC open-position tax-lot attestations retain exact DRAM and EUV
   trade counts, quantities, and expected ending shares.
 - Added: paired-file reconciliation zero is not treated as an authoritative
@@ -17,6 +17,8 @@ from decimal import Decimal
 from pathlib import Path
 import unittest
 from unittest.mock import patch
+
+import pytest
 
 import app.services.investment_import as investment_import_service
 from app.infrastructure.storage import (
@@ -470,6 +472,7 @@ class LongbridgeCashFlowMatchingTest(unittest.TestCase):
         self.assertEqual(warnings, [])
 
 
+@pytest.mark.private_broker
 class LongbridgeHkImportTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:

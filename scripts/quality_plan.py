@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Plan composable checks without importing their optional dependencies.
 
-Code version: v1.0.0
+Code version: v1.1.0
 """
 
 from __future__ import annotations
@@ -189,8 +189,16 @@ def build_plan(
         paths = _test_paths(root, "python", options.python_test)
         command = [python, "-m", "pytest", "-q"]
         modules = ("pytest",)
+        # Keep every quality plan independent of local original-document replays.
+        marker = {
+            "exclude": "not private_broker and not ml",
+            "include": "not private_broker",
+            "only": "not private_broker and ml",
+        }[ml]
         if options.full:
             env = os.environ if environment is None else environment
+            if report := env.get("WORTHWARD_PYTEST_REPORT"):
+                command.append(f"--junitxml={report}")
             minimum = (
                 env.get("WORTHWARD_COVERAGE_MINIMUM")
                 or env.get("ANTIGRAVITY_COVERAGE_MINIMUM")
@@ -205,10 +213,9 @@ def build_plan(
             modules = ("pytest", "pytest_cov")
         else:
             command.extend(paths)
-            if ml != "include":
-                command.extend(("-m", "ml" if ml == "only" else "not ml"))
-            if options.python_k:
-                command.extend(("-k", options.python_k))
+        command.extend(("-m", marker))
+        if options.python_k:
+            command.extend(("-k", options.python_k))
         checks.append(Check("python", "Python tests", (tuple(command),), python_modules=modules))
     if "js" in groups:
         paths = _test_paths(root, "js", options.js_test)
