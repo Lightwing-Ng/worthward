@@ -1,4 +1,4 @@
-# Code version: v1.3.0
+# Code version: v1.4.0
 
 name: Quality gate
 
@@ -79,7 +79,11 @@ jobs:
       - name: Run the complete quality gate
         env:
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/worthward-ui.json
+          WORTHWARD_PYTEST_REPORT: ${{ runner.temp }}/worthward-python.xml
         run: WORTHWARD_PYTHON="$(command -v python)" ./scripts/check.sh --full
+
+      - name: Require all six synthetic broker imports to pass
+        run: python scripts/verify_broker_replays.py "$RUNNER_TEMP/worthward-python.xml"
 
       - name: Require every collected UI regression to pass
         run: |
