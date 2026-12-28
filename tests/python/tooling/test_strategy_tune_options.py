@@ -1,4 +1,4 @@
-"""CLI discovery, reusable configuration, and preflight guards. Code version: v1.1.0."""
+"""CLI discovery, reusable configuration, and preflight guards. Code version: v1.1.1."""
 
 from dataclasses import asdict
 import json
@@ -227,6 +227,7 @@ def test_repository_stores_stay_protected_when_store_variables_are_redirected(
     assert output.exists() == existed
 
 
+@pytest.mark.macos_ci
 def test_case_variant_output_cannot_reach_a_protected_store(tmp_path, monkeypatch, capsys):
     store = tmp_path / "store"
     store.mkdir()

@@ -1,4 +1,4 @@
-# Code version: v1.4.0
+# Code version: v1.5.0
 
 name: Quality gate
 
@@ -14,7 +14,33 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  macos:
+    name: Python ${{ matrix.python-version }} Apple MPS and case-insensitive paths
+    runs-on: macos-15
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.13', '3.14']
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - name: Run GPU training and both protected output checks
+        env:
+          PYTORCH_ENABLE_MPS_FALLBACK: '0'
+        run: |
+          python -m pytest -v -m 'macos_ci and not private_broker' --junitxml="$RUNNER_TEMP/macos.xml"
+          python scripts/verify_platform_tests.py macos "$RUNNER_TEMP/macos.xml"
+
   check:
+    # A skipped dependency must fail both required checks, even if GitHub would
+    # otherwise skip these jobs and accept that result for branch protection.
+    needs: macos
+    if: always()
     name: Python ${{ matrix.python-version }}, JavaScript, and browser checks
     runs-on: ubuntu-latest
     # Preserve the complete gate on slower hosted runners, including real models.
@@ -25,6 +51,9 @@ jobs:
         python-version: ['3.13', '3.14']
 
     steps:
+      - name: Require both macOS checks to pass
+        run: test "${{ needs.macos.result }}" = success
+
       - name: Check out repository
         uses: actions/checkout@v7
 
@@ -55,6 +84,14 @@ jobs:
           sudo apt-get install --no-install-recommends -y poppler-utils
           pdftotext -v
 
+      - name: Fetch the pinned agenticContext runtime for byte comparison
+        env:
+          AGENTIC_CONTEXT_REVISION: a73c5b03318f0211143eb2044b792a49ed06aedc
+        run: |
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://raw.githubusercontent.com/Lightwing-Ng/agenticContext/$AGENTIC_CONTEXT_REVISION/app/web/static/agent-optimization.js" \
+            --output "$RUNNER_TEMP/agentic-context.js"
+
       - name: Check task progress completion boundaries
         env:
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/worthward-task-progress.json
@@ -79,8 +116,14 @@ jobs:
       - name: Run the complete quality gate
         env:
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/worthward-ui.json
+          WORTHWARD_MACOS_CI_PASSED: '1'
+          WORTHWARD_AGENTIC_CONTEXT_RUNTIME: ${{ runner.temp }}/agentic-context.js
+          WORTHWARD_JS_REPORT: ${{ runner.temp }}/worthward-js.xml
           WORTHWARD_PYTEST_REPORT: ${{ runner.temp }}/worthward-python.xml
         run: WORTHWARD_PYTHON="$(command -v python)" ./scripts/check.sh --full
+
+      - name: Require the agenticContext byte comparison to pass
+        run: python scripts/verify_platform_tests.py javascript "$RUNNER_TEMP/worthward-js.xml"
 
       - name: Require all six synthetic broker imports to pass
         run: python scripts/verify_broker_replays.py "$RUNNER_TEMP/worthward-python.xml"
