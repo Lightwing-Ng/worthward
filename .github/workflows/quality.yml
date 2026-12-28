@@ -16,7 +16,7 @@ concurrency:
 jobs:
   macos:
     name: Python ${{ matrix.python-version }} Apple MPS and case-insensitive paths
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 20
     strategy:
       fail-fast: false
