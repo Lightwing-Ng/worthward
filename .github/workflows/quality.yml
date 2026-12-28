@@ -49,10 +49,10 @@ jobs:
           python scripts/verify_platform_tests.py mps "$RUNNER_TEMP/mps.xml"
 
   check:
-    # A skipped dependency must fail both required checks, even if GitHub would
-    # otherwise skip these jobs and accept that result for branch protection.
+    # Fail closed on missing macOS results. After macOS succeeds, let a
+    # newer commit cancel the long Linux runs via the concurrency group.
     needs: macos
-    if: always()
+    if: ${{ !cancelled() || needs.macos.result != 'success' }}
     name: Python ${{ matrix.python-version }}, JavaScript, and browser checks
     runs-on: ubuntu-latest
     # Preserve the complete gate on slower hosted runners, including real models.
