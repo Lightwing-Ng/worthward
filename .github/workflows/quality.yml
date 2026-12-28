@@ -29,12 +29,24 @@ jobs:
           python-version: ${{ matrix.python-version }}
           cache: pip
       - run: python -m pip install -r requirements.txt
-      - name: Run GPU training and both protected output checks
+      - name: Check CPU inference and both protected output paths with the application dependencies
+        run: |
+          python -m pytest -v tests/python/strategies/test_neural_price_field_tft.py::test_tft_inference_batch_never_changes_an_earlier_origin --junitxml="$RUNNER_TEMP/cpu.xml"
+          python scripts/verify_platform_tests.py cpu "$RUNNER_TEMP/cpu.xml"
+          python -m pytest -v -m 'macos_ci and not ml and not private_broker' --junitxml="$RUNNER_TEMP/paths.xml"
+          python scripts/verify_platform_tests.py filesystem "$RUNNER_TEMP/paths.xml"
+
+      - name: Run GPU training on the hosted Metal device
         env:
           PYTORCH_ENABLE_MPS_FALLBACK: '0'
         run: |
-          python -m pytest -v -m 'macos_ci and not private_broker' --junitxml="$RUNNER_TEMP/macos.xml"
-          python scripts/verify_platform_tests.py macos "$RUNNER_TEMP/macos.xml"
+          # The application pin rejects this virtual GPU (pytorch/pytorch#202529).
+          # Keep the compatibility wheel local to this step and check its dependencies.
+          python -m pip install --no-deps --target "$RUNNER_TEMP/mps" torch==2.16.0
+          export PYTHONPATH="$RUNNER_TEMP/mps"
+          python -m pip check
+          python -m pytest -v -m 'macos_ci and ml and not private_broker' --junitxml="$RUNNER_TEMP/mps.xml"
+          python scripts/verify_platform_tests.py mps "$RUNNER_TEMP/mps.xml"
 
   check:
     # A skipped dependency must fail both required checks, even if GitHub would

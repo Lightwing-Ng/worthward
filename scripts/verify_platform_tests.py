@@ -10,20 +10,27 @@ from xml.etree import ElementTree
 
 
 CASE_GUARD = "test_case_variant_output_cannot_reach_a_protected_store"
-MACOS = {
-    ("tests.python.tooling.test_econometric_price_field_research", CASE_GUARD),
-    ("tests.python.tooling.test_strategy_tune_options", CASE_GUARD),
-    (
+SIBLING = ("tests/js/shared/test_agent_optimization.mjs", "local sibling runtime copies remain byte-identical")
+REQUIRED = {
+    "filesystem": {
+        ("tests.python.tooling.test_econometric_price_field_research", CASE_GUARD),
+        ("tests.python.tooling.test_strategy_tune_options", CASE_GUARD),
+    },
+    "cpu": {(
+        "tests.python.strategies.test_neural_price_field_tft",
+        "test_tft_inference_batch_never_changes_an_earlier_origin",
+    )},
+    "mps": {(
         "tests.python.strategies.test_lstm_compute.LstmComputeTests",
         "test_confirmed_gpu_walk_forward_reports_mps_not_the_request",
-    ),
+    )},
+    "javascript": {SIBLING},
 }
-SIBLING = ("tests/js/shared/test_agent_optimization.mjs", "local sibling runtime copies remain byte-identical")
 
 
 def verify_report(suite: str, report: Path) -> None:
     """Require the complete macOS shard or the sibling check in the full JS suite."""
-    expected = {"macos": MACOS, "javascript": {SIBLING}}[suite]
+    expected = REQUIRED[suite]
     observed = Counter()
     for case in ElementTree.parse(report).iter("testcase"):
         name = case.get("name")
@@ -46,7 +53,7 @@ def verify_report(suite: str, report: Path) -> None:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("suite", choices=("macos", "javascript"))
+    parser.add_argument("suite", choices=REQUIRED)
     parser.add_argument("report", type=Path)
     args = parser.parse_args()
     verify_report(args.suite, args.report)

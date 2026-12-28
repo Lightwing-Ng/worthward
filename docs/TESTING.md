@@ -33,17 +33,22 @@ On pushes and pull requests, both supported Python versions first run the
 three `macos_ci` cases on Apple Silicon. The two case-variant output guards
 must reject a path on a case-insensitive volume before any provider access.
 The LSTM walk-forward test requires actual Apple MPS training with PyTorch CPU
-fallback disabled. Install the macOS pin in `requirements.txt` before testing.
-PyTorch 2.15 [rejects the hosted Metal device](https://github.com/pytorch/pytorch/issues/202529).
-The macOS pin uses 2.16.0. Other platforms keep the existing version.
-
-To reproduce on a compatible Mac, run the following commands.
+fallback disabled. Run the checks locally on a compatible Mac with the
+application dependencies installed.
 
 ```bash
 report_dir="$(mktemp -d)"
-PYTORCH_ENABLE_MPS_FALLBACK=0 python -m pytest -v -m 'macos_ci and not private_broker' --junitxml="$report_dir/macos.xml"
-python scripts/verify_platform_tests.py macos "$report_dir/macos.xml"
+python -m pytest -v -m 'macos_ci and not ml and not private_broker' --junitxml="$report_dir/paths.xml"
+python scripts/verify_platform_tests.py filesystem "$report_dir/paths.xml"
+PYTORCH_ENABLE_MPS_FALLBACK=0 python -m pytest -v -m 'macos_ci and ml and not private_broker' --junitxml="$report_dir/mps.xml"
+python scripts/verify_platform_tests.py mps "$report_dir/mps.xml"
 ```
+
+PyTorch 2.15 [rejects the hosted Metal device](https://github.com/pytorch/pytorch/issues/202529).
+CI installs PyTorch 2.16.0 into a temporary directory and adds it to
+`PYTHONPATH` only for the hosted GPU step. Keep the application pin for
+physical Macs and CPU inference. The macOS jobs also check single-sample
+TFT inference with the application pin before loading the GPU wheel.
 
 Both required Linux jobs check that the macOS jobs passed before setting
 `WORTHWARD_MACOS_CI_PASSED=1` to exclude these three cases from the
@@ -61,7 +66,7 @@ skips. Set `WORTHWARD_JS_REPORT` to a JUnit output path to reproduce the CI
 verification with `python scripts/verify_platform_tests.py javascript "$WORTHWARD_JS_REPORT"`
 after running `./scripts/test_js.sh`.
 
-Both report checks require each named case to pass exactly once. A skipped,
+The report checks require each named case to pass exactly once. A skipped,
 missing, duplicate, errored or failing case blocks the workflow.
 
 ## Synthetic broker imports in CI
