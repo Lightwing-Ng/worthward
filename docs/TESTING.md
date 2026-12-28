@@ -1,6 +1,6 @@
 # Testing guide
 
-Documentation version: `v1.108.0`
+Documentation version: `v1.109.0`
 
 ## Isolated UI regression gate
 
@@ -23,20 +23,58 @@ warnings, and unraisable exceptions. A SQLite connection context manages its
 transaction but leaves the connection open. Use `contextlib.closing` around the
 connection and nest the transaction inside it when a fixture writes to SQLite.
 
-The two case-variant output guards require a case-insensitive filesystem. The
-GPU walk-forward check requires confirmed Apple MPS execution. The JavaScript
-runtime comparison needs a separate sibling checkout. Run these checks on a
-compatible host and retain the skip reasons on hosts without those capabilities.
-The six synthetic import scenarios run without original broker documents.
-Every quality plan excludes tests marked `private_broker`.
-
 The [animated number preview](../tests/e2e/shared/animated-number.spec.mjs)
 verifies automatic updates and stopping in the browser suite. Only the
 interactive pause requires the preview flag.
 
+## Required platform checks
+
+On pushes and pull requests, both supported Python versions first run the
+three `macos_ci` cases on Apple Silicon. The two case-variant output guards
+must reject a path on a case-insensitive volume before any provider access.
+The LSTM walk-forward test requires actual Apple MPS training with PyTorch CPU
+fallback disabled. Run the checks locally on a compatible Mac with the
+application dependencies installed.
+
+```bash
+report_dir="$(mktemp -d)"
+python -m pytest -v -m 'macos_ci and not ml and not private_broker' --junitxml="$report_dir/paths.xml"
+python scripts/verify_platform_tests.py filesystem "$report_dir/paths.xml"
+PYTORCH_ENABLE_MPS_FALLBACK=0 python -m pytest -v -m 'macos_ci and ml and not private_broker' --junitxml="$report_dir/mps.xml"
+python scripts/verify_platform_tests.py mps "$report_dir/mps.xml"
+```
+
+PyTorch 2.15 [rejects the hosted Metal device](https://github.com/pytorch/pytorch/issues/202529).
+CI installs PyTorch 2.16.0 into a temporary directory and adds it to
+`PYTHONPATH` only for the hosted GPU step. Keep the application pin for
+physical Macs and CPU inference. The macOS jobs also check single-sample
+TFT inference with the application pin before loading the GPU wheel.
+
+Both required Linux jobs check that the macOS jobs passed before setting
+`WORTHWARD_MACOS_CI_PASSED=1` to exclude these three cases from the
+Linux run. Local full runs still include them and report unsupported hardware
+or filesystems as skips.
+
+The full Node.js suite compares the Worthward runtime byte for byte with
+the [agenticContext reference](https://github.com/Lightwing-Ng/agenticContext/blob/a73c5b03318f0211143eb2044b792a49ed06aedc/app/web/static/agent-optimization.js).
+CI downloads only that file to the runner's temporary directory and never
+executes it. Update the pinned revision in the workflow and this link together
+when adopting a new shared runtime. Locally, use a sibling checkout or set
+`WORTHWARD_AGENTIC_CONTEXT_RUNTIME` to the reference file. An explicitly
+configured missing file fails the test. Without either source the local check
+skips. Set `WORTHWARD_JS_REPORT` to a JUnit output path to reproduce the CI
+verification with `python scripts/verify_platform_tests.py javascript "$WORTHWARD_JS_REPORT"`
+after running `./scripts/test_js.sh`.
+
+The report checks require each named case to pass exactly once. A skipped,
+missing, duplicate, errored or failing case blocks the workflow.
+
 ## Synthetic broker imports in CI
 
-Each Python job checks six named outcomes in the full pytest JUnit report with
+The six synthetic import scenarios run without original broker documents.
+Every quality plan excludes tests marked `private_broker`.
+
+Each Linux job checks six named outcomes in the full pytest JUnit report with
 `scripts/verify_broker_replays.py`. Missing, duplicate, skipped or failed cases
 block the job. Run the same cases locally with Poppler's `pdftotext` installed.
 
