@@ -33,7 +33,11 @@ On pushes and pull requests, both supported Python versions first run the
 three `macos_ci` cases on Apple Silicon. The two case-variant output guards
 must reject a path on a case-insensitive volume before any provider access.
 The LSTM walk-forward test requires actual Apple MPS training with PyTorch CPU
-fallback disabled. To reproduce on a compatible Mac, run the following commands.
+fallback disabled. Install the macOS pin in `requirements.txt` before testing.
+PyTorch 2.15 [rejects the hosted Metal device](https://github.com/pytorch/pytorch/issues/202529).
+The macOS pin uses 2.16.0. Other platforms keep the existing version.
+
+To reproduce on a compatible Mac, run the following commands.
 
 ```bash
 report_dir="$(mktemp -d)"
