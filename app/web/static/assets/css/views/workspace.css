@@ -1,4 +1,4 @@
-/* Code version: v1.35.4 */
+/* Code version: v1.35.5 */
 /* Align modal titles with dismiss controls and body copy with topic icons. */
 /* Match the approved waiting notification's heading and supporting-copy hierarchy. */
 /* Reuse the canonical Frosted glass material for modal banner surfaces. */
@@ -388,7 +388,7 @@
     .workspace-controls-backdrop {
         position: fixed;
         inset: 0;
-        z-index: calc(var(--layer-modal-overlay) - 2);
+        z-index: calc(var(--layer-fixed-dock) - 3);
         display: none;
         min-height: 0;
         margin: 0;
@@ -440,7 +440,7 @@
         right: auto;
         bottom: var(--sidebar-overlay-inset-bottom);
         left: var(--sidebar-overlay-inset-left);
-        z-index: calc(var(--layer-modal-overlay) - 1);
+        z-index: calc(var(--layer-fixed-dock) - 2);
         box-sizing: border-box;
         width: var(--layout-sidebar-overlay-inline-size);
         max-width: var(--layout-sidebar-overlay-inline-size);
@@ -1872,7 +1872,7 @@
     margin: 0;
     width: min(420px, calc(100vw - (var(--page-edge-pad) * 2)));
     max-width: calc(100vw - (var(--page-edge-pad) * 2));
-    z-index: 9999;
+    z-index: var(--layer-global-notice);
     pointer-events: auto;
 }
 

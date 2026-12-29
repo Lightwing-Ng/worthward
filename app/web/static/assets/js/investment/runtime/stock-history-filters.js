@@ -1,7 +1,7 @@
 /**
  * Stock-details state and transaction-history filters.
  *
- * Code version: v1.7.1
+ * Code version: v1.7.2
  * - Fixed: Refresh splitter constraints after releasing the temporary view height.
  * - Changed: The portfolio summary opens independently within Holdings.
  * - Changed: Stock details renders reconciled total-equity allocation percentages.
@@ -1344,7 +1344,7 @@ function showInvestmentWorkspaceModal({
             runtime.workspaceModalOverlayClose.disabled = lockClose;
             runtime.workspaceModalOverlayClose.setAttribute('aria-hidden', lockClose ? 'true' : 'false');
         }
-        runtime.workspaceModalOverlay.hidden = false;
+        window.WORTHWARD_BOOTSTRAP.setWorkspaceModalVisible(true);
         return owner;
     }
 
@@ -1401,7 +1401,7 @@ function hideInvestmentLoadingModal({ resetContent = false, owner = null } = {})
         if (!runtime.workspaceModalOverlay) return;
         if (owner && runtime.state.investmentLoadingModalOwner !== owner) return;
         runtime.state.investmentLoadingModalOwner = null;
-        runtime.workspaceModalOverlay.hidden = true;
+        window.WORTHWARD_BOOTSTRAP.setWorkspaceModalVisible(false);
         window.WORTHWARD_LOADING_INDICATOR?.setProgress(runtime.workspaceModalOverlayIcon, {
             determinate: false,
         });

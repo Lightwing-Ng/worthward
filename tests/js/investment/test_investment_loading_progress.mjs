@@ -1,4 +1,4 @@
-/* Measured Holdings loading lifecycle. Code version: v1.0.4 */
+/* Measured Holdings loading lifecycle. Code version: v1.0.5 */
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -238,6 +238,9 @@ test('modal reuse and dismissal restore fixed loading and ignore stale updates',
         INVESTMENT_LOADING_MODAL_ICON_CLASS: 'suggestion-loading-spinner',
     });
     const updates = [];
+    window.WORTHWARD_BOOTSTRAP = {
+        setWorkspaceModalVisible(visible) { runtime.workspaceModalOverlay.hidden = !visible; },
+    };
     window.WORTHWARD_LOADING_INDICATOR = {setProgress: (_element, options) => updates.push(options)};
     const api = createInvestmentStockHistoryFilterRuntime(runtime);
     const previousOwner = api.showInvestmentLoadingModal({determinate: true});
@@ -259,6 +262,7 @@ test('modal reuse and dismissal restore fixed loading and ignore stale updates',
     assert.equal(runtime.workspaceModalOverlayCopy.textContent, importCopy);
     assert.equal(updates.length, activeUpdateCount);
     api.hideInvestmentLoadingModal({resetContent: true});
+    assert.equal(runtime.workspaceModalOverlay.hidden, true);
     const updateCount = updates.length;
     api.updateInvestmentLoadingProgress({completed: 4, total: 4, label: 'Done.'});
     assert.equal(updates.length, updateCount);
