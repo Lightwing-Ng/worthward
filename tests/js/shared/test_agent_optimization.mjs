@@ -1,6 +1,6 @@
-/* Code version: v1.1.2-codex.1 */
+/* Code version: v1.2.0 */
 import assert from 'node:assert/strict';
-import {existsSync, readFileSync} from 'node:fs';
+import {existsSync, readFileSync, realpathSync} from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import {pathToFileURL} from 'node:url';
@@ -343,13 +343,14 @@ test('boot contains malformed manifest errors without affecting the page', async
     assert.match(result.failed[0].message, /Unsupported Agent Optimization contract version/);
 });
 
-const siblingRuntimePath = path.basename(projectRoot) === 'worthward'
+const reference = process.env.WORTHWARD_AGENTIC_CONTEXT_RUNTIME;
+const siblingRuntimePath = reference ?? (runtimePath === worthwardRuntimePath
     ? path.join(projectRoot, '..', 'agenticContext', 'app/web/static/agent-optimization.js')
-    : path.join(projectRoot, '..', 'worthward', 'app/web/static/assets/js/agent-optimization.js');
-const siblingCopiesAvailable = existsSync(runtimePath) && existsSync(siblingRuntimePath);
+    : path.join(projectRoot, '..', 'worthward', 'app/web/static/assets/js/agent-optimization.js'));
 
 test('local sibling runtime copies remain byte-identical', {
-    skip: !siblingCopiesAvailable,
+    skip: reference === undefined && !existsSync(siblingRuntimePath),
 }, () => {
+    assert.notEqual(realpathSync(runtimePath), realpathSync(siblingRuntimePath));
     assert.deepEqual(readFileSync(runtimePath), readFileSync(siblingRuntimePath));
 });
