@@ -1,5 +1,120 @@
 # Known issues and operating constraints
 
+## Holdings disclosure and divider, 29 Dec 2026
+
+Candidate version `v12.0.0`. A ticker settles against its full content
+when opening finishes. Reversing the animation keeps the current scroll
+owner. A short workspace exposes the selected row first and scrolls just
+enough to reveal the reachable chart area. The chart minimum and History
+remain in the grid. If the viewport cannot contain the whole group, the
+outer workspace can scroll independently. If opening finishes during
+a drag, cancellation preserves that alignment unless the user scrolled.
+After collapse, release the chart minimum before measuring the focused
+ticker. Correct its vertical position only as far as necessary. If the
+link is entirely outside the table horizontally, reveal it at the nearer
+edge. A partially visible link keeps its offset. A later change of focus
+or a different horizontal offset at the end of the animation takes
+precedence over horizontal recovery. A pan back to the same offset is
+indistinguishable from no pan in this check.
+
+A desktop divider keeps its proportion for the lifetime of the binding
+while a stacked grid sizes itself, even if Metrics hides Holdings.
+Restore that proportion before the first desktop drag or key, including
+an input that arrives before the resize callback. On a desktop, resolve
+changes in available height before accepting a command, even while a
+workspace or title resize is waiting for its frame. Report the measured
+height to assistive technology when the split ignores a fractional move.
+Canceling restores the original proportion and scroll ownership. A newer
+vertical scroll takes priority.
+Track and viewport boxes use the same precision so crossing a fixed stop
+does not lose overtravel. Keyboard and pointer input on a stacked grid
+leave its measured floor intact. The stacked range reports the measured
+height even while Metrics hides Holdings. A retained Investment page
+releases any capture on pagehide and restores the handle once on pageshow
+with the saved proportion. A permanent departure removes the binding.
+
+Canceling preserves the last deliberate vertical target in each scrollport
+separately. A normal release keeps the actual offsets. A followed disclosure
+uses the current viewport when the workspace changes during capture.
+If an effective drag outlasts a desktop resize, account for the newly
+scrollable workspace while following the row. A newer manual scroll
+still takes priority. A row or table can move without resizing the
+enclosing boxes. Desktop and stacked layouts compare row and detail
+positions in content coordinates after badge, text, and font updates.
+On short desktops, track the table relative to the workspace and
+observe the title's border box so a padding change still moves a
+followed disclosure into view.
+
+Independently rounded client and border measurements can suggest a different
+scrollbar inset on every move. Keep a fixed reservation during a drag
+while the measurements admit a common inset. Disjoint intervals reset
+blocked travel even if the rounded reservation is unchanged. Measure the
+track after installing a new minimum so a reversal delivered only on
+release still uses the new lower bound. Use the fractional measurement
+before rounding the chart minimum. An initial
+zero can be revised outside the gesture if later measurements prove that
+the floor needs an extra pixel. The model can reserve one spare pixel.
+Changes within overlapping intervals can remain indistinguishable.
+
+Mobile test checkpoints read the active ticker transaction header and
+require the ordinary History host to be hidden. Check vertical clipping
+by ancestors with one pixel of tolerance. A wide transaction header
+must intersect the visible width. Use fractional padding edges and
+include clipping ancestors above the workspace. Only the workspace's
+own scroll range can move the header past a fixed outer clip. Frame
+checks cover both horizontal edges of the controls and charts after
+opening. Font tests sample the drag after the handle starts, around
+font delivery, just before requesting release, and on pointerup before
+teardown. Record interruptions without reading layout and distinguish
+manual scrolling from a missed wheel event after release.
+
+Product choices remain open for a viewport-only change during a stationary
+cancellation, keys during a drag after manual scrolling, and how much of
+a partially visible ticker or wide header should be exposed. During
+collapse, a passive horizontal clamp can look like a deliberate pan.
+The priority of a newer vertical scroll during close remains open.
+A changing inset can also leave the percentage text behind the numeric
+height until a size callback or release.
+
+These changes have synthetic layout coverage. Page retention eligibility,
+browser timing, focus behavior, actual font delivery, platform scrollbars,
+and touch behavior still need verification.
+
+## Holdings startup scroll, 28 Dec 2026
+
+Holdings and legacy ticker links size the table without the loading
+skeleton during the final progress frame. Opening a ticker brings its row
+into view. Toggling Portfolio overview preserves the active detail's
+position, including with reduced motion. If the browser clamps the
+scroll offset during a resize, the selected row can return when the
+range grows again. A vertical scroll stops pending automatic positioning,
+including font and animation work. A divider gesture follows the chart
+only once it changes the track height. A stationary press or a key
+already at the limit preserves the scroll position. Scrolling after
+pressing the divider takes precedence even before the first effective
+vertical move. If the window changes size during a drag, the next move
+starts at the latest pointer coordinate and rendered height, even if
+only the permitted range changed. At a fixed boundary, reversing a
+drag first consumes the travel past the limit. These rules also apply
+without an open ticker. Cancellation restores the original split ratio
+at the current window size. Other workspaces retain their existing
+cancellation and release behavior.
+
+The Holdings scrollport leaves vertical positioning to the row
+controller. Browser scroll anchoring stays disabled across font swaps
+and stationary presses. A vertical scroll of even one pixel can still
+relinquish positioning. Horizontal scrolling does not.
+
+### Stacked Holdings links
+
+The preexisting stacked layout could hide a deep ticker behind an
+expanded Portfolio overview. Below the content breakpoint, the report
+now reserves the live header and the mobile card margin before fitting
+the selected row and as much of its chart as the viewport permits.
+The same rules apply to legacy and ticker-only links. A previously
+observed first-callback geometry mismatch under Reduced Motion does
+not establish that a physical display showed a flash.
+
 ## Tablet overlays, 26 Dec 2026
 
 WebKit on touch devices can render underlying text sharply through a
@@ -1615,7 +1730,7 @@ those daily signals on real minute bars; this is not minute-frequency model
 training. Adding technical indicators from local OHLCV would add derived
 features, not the missing external observations or independent accuracy proof.
 
-Documentation version: `v1.292.13`
+Documentation version: `v1.292.21`
 
 Price Field display-lattice expansion, 14 Sep 2026: every Price Field strategy
 now publishes one reusable 20-column by 24-row display lattice with 12 rows

@@ -1,7 +1,9 @@
 /**
  * Investment workspace composition entry.
  *
- * Code version: v2.188.2
+ * Code version: v2.188.22
+ * - Fixed: Include legacy ticker links in the Holdings startup sequence.
+ * - Fixed: Lay out Holdings without the loading skeleton before releasing input.
  * - Changed: Compare the portfolio and one ticker on a common calendar axis.
  * - Refactored: Load the daily badge aggregator through the Holdings runtime.
  * - Fixed: Load daily subtotal coverage and its clock indicator.
@@ -130,7 +132,7 @@ import {createInvestmentExportHistoryRuntime} from './investment/runtime/export-
 import {createInvestmentFundingMetricsRuntime} from './investment/runtime/funding-metrics.js?v=investment-funding-metrics-v1.10.2';
 import {createInvestmentHistoryPaginationRuntime} from './investment/runtime/history-pagination.js?v=investment-history-pagination-v1.1.1';
 import {createInvestmentHoldingsLiveRuntime} from './investment/runtime/holdings-live.js?v=investment-holdings-live-v1.14.0';
-import {createInvestmentHoldingsWorkspaceRuntime} from './investment/runtime/holdings-workspace.js?v=investment-holdings-workspace-v1.14.1';
+import {createInvestmentHoldingsWorkspaceRuntime} from './investment/runtime/holdings-workspace.js?v=investment-holdings-workspace-v1.15.10';
 import {createHsbcCreditCardImportRuntime} from './investment/runtime/credit-card-import.js?v=hsbc-credit-card-import-v1.6.1';
 import {createInvestmentImportWorkflowRuntime} from './investment/runtime/import-workflows.js?v=investment-import-workflows-v1.7.3';
 import {
@@ -139,7 +141,7 @@ import {
 } from './investment/runtime/metrics-import.js?v=investment-metrics-import-v1.8.2';
 import {createInvestmentRangeTransferRuntime} from './investment/runtime/range-transfer.js?v=investment-range-transfer-v1.3.1';
 import {createInvestmentRealtimeChartRuntime} from './investment/runtime/realtime-chart.js?v=investment-realtime-chart-v1.6.2';
-import {createInvestmentShareLinkedHoverRuntime} from './investment/runtime/share-linked-hover.js?v=investment-share-linked-hover-v1.2.3';
+import {createInvestmentShareLinkedHoverRuntime} from './investment/runtime/share-linked-hover.js?v=investment-share-linked-hover-v1.2.22';
 import {
     createInvestmentStockHistoryFilterRuntime,
     INVESTMENT_VIEW_SURFACE_HEIGHT_RELEASED_EVENT,
@@ -223,7 +225,7 @@ import {
     INVESTMENT_LAYOUT_MODULE_VERSION,
     bindInvestmentSectionResizer,
     revealInvestmentHoldingRow,
-} from './investment/layout.js?v=investment-layout-v1.8.2';
+} from './investment/layout.js?v=investment-layout-v1.10.2';
 import {
     INVESTMENT_TRANSACTION_TABLE_MODULE_VERSION,
     INVESTMENT_HISTORY_PAGE_SIZE,
@@ -248,7 +250,7 @@ const chartAxis = window.WORTHWARD_CHART_AXIS || {};
 const preferenceStorage = window.WORTHWARD_STORAGE || {local: window.localStorage};
 
 window.WORTHWARD_INVESTMENT_MODULE_VERSIONS = Object.freeze({
-    entry: 'v2.188.2',
+    entry: 'v2.188.22',
     chartOrbit: INVESTMENT_CHART_ORBIT_MODULE_VERSION,
     dataUtils: INVESTMENT_DATA_UTILS_MODULE_VERSION,
     importFeedback: INVESTMENT_IMPORT_FEEDBACK_MODULE_VERSION,
@@ -1319,19 +1321,23 @@ Object.assign(runtime, createInvestmentDataUtils({
     }
 
     const startup = document.getElementById('investment_startup');
+    const skeleton = document.getElementById('investment_startup_state');
     let bootstrapStarted = false;
     const startInvestmentBootstrap = async () => {
         if (bootstrapStarted || runtime.state.investmentPageDisposed || document.visibilityState === 'hidden') return;
         bootstrapStarted = true;
-        document.getElementById('investment_startup_state').hidden = false;
+        skeleton.hidden = false;
         document.getElementById('investment_startup_error').hidden = true;
-        const determinate = new URLSearchParams(window.location.search).get('view') === 'holdings';
+        const determinate = new URLSearchParams(window.location.search).get('view') === 'holdings'
+            || runtime.state.activeInvestmentView === 'stock_details';
         let loadingOwner = null;
         try {
             loadingOwner = runtime.showInvestmentLoadingModal({determinate});
             const onProgress = determinate ? async (progress) => {
                 runtime.updateInvestmentLoadingProgress({...progress, owner: loadingOwner});
-                // Paint completed work, including the final full ring, before advancing.
+                // Let the final progress paint size Holdings without the skeleton.
+                // Removing it at dismissal can scroll back to the expanded ticker after user input.
+                if (progress.completed === progress.total) skeleton.hidden = true;
                 await waitForInvestmentLoadingPaint();
             } : null;
             const {valuationStatus} = await runtime.fetchInvestmentData({onProgress});
@@ -1343,7 +1349,7 @@ Object.assign(runtime, createInvestmentDataUtils({
             if (runtime.state.investmentPageDisposed) return;
             bootstrapStarted = false;
             console.error('Failed to load transactions:', error);
-            document.getElementById('investment_startup_state').hidden = true;
+            skeleton.hidden = true;
             document.getElementById('investment_startup_error_message').textContent = `Failed to load investment data: ${error.message}`;
             document.getElementById('investment_startup_error').hidden = false;
         } finally {

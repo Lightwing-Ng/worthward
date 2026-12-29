@@ -1,4 +1,4 @@
-/* Code version: v1.2.1 */
+/* Code version: v1.3.1 */
 (() => {
     const clamp = (value, minimum, maximum) => Math.min(Math.max(value, minimum), maximum);
 
@@ -90,7 +90,8 @@
             const range = getRange();
             const nextValue = clamp(Number(value) || 0, range.minimum, range.maximum);
             options.setValue?.(nextValue, source);
-            syncAria(nextValue);
+            // A measured split may ignore a subpixel request or round it at a CSS boundary.
+            syncAria(options.useMeasuredAria ? options.getValue() : nextValue);
         };
         const stop = (event) => {
             if (activePointerId === null) return;
@@ -99,9 +100,10 @@
             if (released) {
                 const position = axis === 'block' ? event.clientY : event.clientX;
                 velocityTracker?.sample(position, event.timeStamp);
-                // A coalesced drag can end beyond the last pointermove.
+                // A rebased adapter can map a new release coordinate to the same raw value.
+                const moved = options.hasPendingPointerDelta?.(position);
                 const releasedValue = Number(options.valueFromPointer?.(position));
-                if (Number.isFinite(releasedValue) && releasedValue !== latestRawValue) {
+                if (Number.isFinite(releasedValue) && (moved || releasedValue !== latestRawValue)) {
                     latestRawValue = releasedValue;
                     commit(latestRawValue, 'pointer');
                 }
