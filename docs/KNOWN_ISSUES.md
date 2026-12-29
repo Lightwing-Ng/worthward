@@ -1,5 +1,112 @@
 # Known issues and operating constraints
 
+## Holdings disclosure and divider correction, 29 Dec 2026
+
+Offline repair v1.0.0 for the fixed v10.0.0 candidate. A collapsed
+ticker releases the split minimum before the focused link is measured.
+An input crossing back to desktop first restores the saved share.
+A passive clamp rechecks an ambiguous first scrollbar measurement near
+the floor. Captured separator commands refresh the measured accessible
+range without committing a keyboard adjustment. Replacing a divider
+retires its previous page listeners. An obsolete Backtest disposer
+cannot remove the current history minimum.
+
+The test suite waits for both plots of the selected disclosure before
+taking a settled snapshot. Opening frames still check each mounted plot.
+The horizontal checks include clipping ancestors and plot separation.
+The read-free font scenario verifies event delivery and ownership. Its
+paired observed scenario checks the sign and size of each wheel step.
+Event metadata alone cannot establish signed travel in the same run.
+
+The two product choices below are unchanged. A chart stop may still
+reserve one extra pixel. Native focus, painting, input timing, font
+delivery and page retention require separate browser validation.
+
+## Holdings disclosure and divider, 29 Dec 2026
+
+Candidate version `v10.0.0`. A ticker settles against its full content
+when opening finishes. Reversing the animation keeps the current scroll
+owner. A short workspace exposes the selected row first and scrolls just
+enough to reveal the reachable chart area. The chart minimum and History
+remain in the grid. If the viewport cannot contain the whole group, the
+outer workspace can scroll independently.
+
+A desktop divider keeps its proportion for the lifetime of the binding
+while a stacked grid sizes itself, even if Metrics hides Holdings.
+Canceling restores the original proportion and scroll ownership. A newer
+vertical scroll takes priority.
+Track and viewport boxes use the same precision so crossing a fixed stop
+does not lose overtravel. Keyboard and pointer input on a stacked grid
+leave its measured floor intact.
+
+Canceling preserves the last deliberate vertical target in each scrollport
+separately. A normal release keeps the actual offsets. A followed disclosure
+uses the current viewport when the workspace changes during capture. A row
+or table can move without resizing the enclosing boxes. Both layouts compare scroll-independent
+anchors after badge, text, and font notifications. A completed disclosure
+can supersede an earlier press even when the integer extent is unchanged.
+After collapse, a link that still owns focus scrolls only far enough to
+clear the header and the visible edge. A new control keeps its focus.
+
+Independently rounded client and border measurements can suggest a different
+scrollbar inset on every move. Compatible measurements retain blocked travel. A disjoint
+interval starts a new grab reference even if the reservation rounds to
+the same value. A later measurement can prove that a fractional first
+observation reserved too little space at the chart floor. A real change that falls inside
+the same measurement interval cannot be distinguished without more evidence.
+This is a modeled risk that still requires platform measurements.
+
+Leaving a retained document cancels active capture and detaches the
+split. Restoring that document reuses the stored ratio and scroll owners
+with one live set of listeners. Permanent disposal removes the restore
+listener too.
+
+Two interaction rules remain provisional. A desktop resize that only
+changes space below a fully exposed table preserves its committed chart
+position. A changed readable region or a changed row anchor can trigger
+automatic positioning. During capture the Holdings divider consumes its
+resize keys without committing a second split change. Keyboard commands
+resume after release. Backtest keeps its own keyboard behavior.
+
+These changes have synthetic layout coverage. Browser timing, actual
+font delivery, platform scrollbars and touch behavior need verification
+in an authorized offline environment.
+
+## Holdings startup scroll, 28 Dec 2026
+
+Holdings and legacy ticker links size the table without the loading
+skeleton during the final progress frame. Opening a ticker brings its row
+into view. Toggling Portfolio overview preserves the active detail's
+position, including with reduced motion. If the browser clamps the
+scroll offset during a resize, the selected row can return when the
+range grows again. A vertical scroll stops pending automatic positioning,
+including font and animation work. A divider gesture follows the chart
+only once it changes the track height. A stationary press or a key
+already at the limit preserves the scroll position. Scrolling after
+pressing the divider takes precedence even before the first effective
+vertical move. If the window changes size during a drag, the next move
+starts at the latest pointer coordinate and rendered height, even if
+only the permitted range changed. At a fixed boundary, reversing a
+drag first consumes the travel past the limit. These rules also apply
+without an open ticker. Cancellation restores the original split ratio
+at the current window size. Other workspaces retain their existing
+cancellation and release behavior.
+
+The Holdings scrollport leaves vertical positioning to the row
+controller. Browser scroll anchoring stays disabled across font swaps
+and stationary presses. A vertical scroll of even one pixel can still
+relinquish positioning. Horizontal scrolling does not.
+
+### Stacked Holdings links
+
+The preexisting stacked layout could hide a deep ticker behind an
+expanded Portfolio overview. Below the content breakpoint, the report
+now reserves the live header and the mobile card margin before fitting
+the selected row and as much of its chart as the viewport permits.
+The same rules apply to legacy and ticker-only links. A previously
+observed first-callback geometry mismatch under Reduced Motion does
+not establish that a physical display showed a flash.
+
 ## Tablet overlays, 26 Dec 2026
 
 WebKit on touch devices can render underlying text sharply through a
@@ -1615,7 +1722,7 @@ those daily signals on real minute bars; this is not minute-frequency model
 training. Adding technical indicators from local OHLCV would add derived
 features, not the missing external observations or independent accuracy proof.
 
-Documentation version: `v1.292.13`
+Documentation version: `v1.292.21`
 
 Price Field display-lattice expansion, 14 Sep 2026: every Price Field strategy
 now publishes one reusable 20-column by 24-row display lattice with 12 rows
