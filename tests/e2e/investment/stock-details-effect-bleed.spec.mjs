@@ -1,4 +1,4 @@
-/* Code version: v12.0.0
+/* Code version: v13.0.0
  * The inline Holdings share drawer follows its owning row.
  */
 import {expect, test} from '@playwright/test';
@@ -2634,7 +2634,7 @@ test.describe('Holdings v8.0.0', () => {
         expect(await page.evaluate(() => window.v8HoldingClick)).toEqual({trusted: true, animated: !reduce});
     }
 
-    // Code version: v12.0.0
+    // Code version: v13.0.0
     async function readMobileHoldingV8(page, ticker) {
         const samples = await settledHoldings(page, ticker);
         const state = await page.locator(holdingsScroll).evaluate(scroll => {
@@ -2681,13 +2681,16 @@ test.describe('Holdings v8.0.0', () => {
                 const style = getComputedStyle(node);
                 if (style.display === 'contents') continue;
                 if (node === workspace || style.overflowX !== 'visible') {
-                    // Keep fractional padding edges unless a scrollbar narrows the client box.
+                    // Infer reserved whole pixels from rounded client metrics, then
+                    // subtract each gutter from the corresponding fractional edge.
                     const bounds = box(node);
                     const border = Number.parseFloat(style.borderLeftWidth) || 0;
-                    const min = bounds.left + (node.clientLeft === Math.round(border) ? border : node.clientLeft);
+                    const leftGutter = Math.max(0, node.clientLeft - Math.round(border));
+                    const min = bounds.left + border + leftGutter;
                     const max = bounds.right - (Number.parseFloat(style.borderRightWidth) || 0);
+                    const rightGutter = Math.max(0, Math.round(max - min) - node.clientWidth);
                     x0 = Math.max(x0, min);
-                    x1 = Math.min(x1, node.clientWidth < Math.round(max - min) ? min + node.clientWidth : max);
+                    x1 = Math.min(x1, max - rightGutter);
                 }
                 // Clips inside the workspace travel with the header. Clips above
                 // the workspace instead limit where scrolling can reveal it.
@@ -2713,7 +2716,7 @@ test.describe('Holdings v8.0.0', () => {
                 actual: box(document.querySelector('.investment-report-card')).height,
                 height: innerHeight, max: scroll.scrollHeight - scroll.clientHeight,
                 innerScrollable: scrollable(scroll), outerScrollable: scrollable(workspace),
-                history: {...transaction.toJSON(), inWorkspace, clipTop, clipBottom},
+                history: {...transaction.toJSON(), inWorkspace, clipTop, clipBottom, clippedTop: y0, clippedBottom: y1},
                 outer: workspace.scrollTop, outerMax: workspace.scrollHeight - workspace.clientHeight,
                 screenTop: Math.max(0, box(workspace).top + workspace.clientTop),
                 screenBottom: Math.min(innerHeight, bottom(workspace)),
@@ -2761,12 +2764,16 @@ test.describe('Holdings v8.0.0', () => {
 
         // History is outside the Holdings table. Its header cannot use inner travel.
         if (s.history) {
-            const {top, bottom, width, inWorkspace} = s.history;
+            const {top, bottom, width, inWorkspace, clippedTop = top, clippedBottom = bottom} = s.history;
             const start = inWorkspace ? Math.max(s.screenTop, s.history.clipTop ?? 0) : 0;
             const end = inWorkspace ? Math.min(s.screenBottom, s.history.clipBottom ?? s.height) : s.height;
-            const shift = inWorkspace && s.outerScrollable ? Math.max(-s.outer, Math.min(outerLeft, top - start)) : 0;
+            // Align the surviving interval with the fixed clip as far as legal travel
+            // allows. The one-pixel tolerance applies to total loss at this position.
+            const shift = inWorkspace && s.outerScrollable ? Math.max(-s.outer, Math.min(outerLeft, clippedTop - start)) : 0;
+            const visible = Math.min(end, clippedBottom - shift) - Math.max(start, clippedTop - shift);
             expect(Math.min(width, bottom - top), JSON.stringify(s.history)).toBeGreaterThan(0);
-            expect(Math.min(top - shift - start, end - (bottom - shift)), JSON.stringify(s)).toBeGreaterThanOrEqual(-1);
+            expect(visible - (bottom - top), JSON.stringify(s)).toBeGreaterThanOrEqual(-1);
+            expect(visible, JSON.stringify(s.history)).toBeGreaterThan(0);
         }
     }
 

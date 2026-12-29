@@ -1,4 +1,4 @@
-/* Holdings adapter and shared resizer event tests. Code version: v1.8.0 */
+/* Holdings adapter and shared resizer event tests. Code version: v1.9.0 */
 
 import assert from 'node:assert/strict';
 import {getEventListeners} from 'node:events';
@@ -85,10 +85,11 @@ function split({space = 1122, holdings = true, expanded = holdings, setup} = {})
         if (!holdings || !selector.startsWith('#investment_holdings_panel')) return null;
         return selector.includes('table-shell') ? null : scroll;
     };
-    setup?.({window, document, header, card, scroll, row, detail, Element});
+    const history = new Element();
+    setup?.({window, document, header, card, history, scroll, row, detail, Element});
     if (expanded) trackInvestmentHoldingPosition(scroll, row);
     const cleanup = bindInvestmentSectionResizer({
-        workspaceHeader: header, reportCard: card, sectionResizer: handle, historySurface: new Element(),
+        workspaceHeader: header, reportCard: card, sectionResizer: handle, historySurface: history,
         windowRef: window, documentRef: document, HTMLElementClass: Element,
         getAdditionalHistoryMinimumHeight: () => 212,
     });
@@ -919,9 +920,9 @@ test('a non-Holdings stacked consumer still resets its desktop default', () => {
 });
 
 // v9.0.0. Hypothetical horizontal scrollbars with independently rounded CSSOM measurements.
-function measuredInsetSplit(inset, {space = 1122, expanded = true} = {}) {
+function measuredInsetSplit(inset, {space = 1122, expanded = true, setup} = {}) {
     let heading;
-    const s = split({space, expanded, setup({card, header, scroll, row, detail, Element}) {
+    const s = split({space, expanded, setup({window, document, card, history, header, scroll, row, detail, Element}) {
         const measure = card.getBoundingClientRect;
         card.getBoundingClientRect = () => {
             const floor = parseFloat(header.style.getPropertyValue('--investment-overview-min-height')) || 0;
@@ -955,6 +956,7 @@ function measuredInsetSplit(inset, {space = 1122, expanded = true} = {}) {
             top: owner() + 45, bottom: origin + scroll.scrollHeight - scroll.scrollTop,
             height: scroll.scrollHeight - heading.offsetHeight - 538,
         });
+        setup?.({window, document, header, card, history, heading, detail, Element});
     }});
     return {s, heading, changeInset(value) { inset = value; }};
 }
@@ -1487,6 +1489,118 @@ for (const source of ['workspace', 'title', 'font']) {
                 s.cleanup();
             }
             for (const order of ['after frame', 'queued', 'before signal']) run(order);
+        });
+    }
+}
+
+// v13.0.0. Releasing a measured bound leaves the available height unchanged.
+// Check the split again at the original size to expose a lost ratio after Home.
+function changeBound(lower, drop, action, free, order) {
+    let historyControls = 103;
+    let notify;
+    const {s, heading} = measuredInsetSplit(0, {setup({window, document, header, card, history, heading, detail, Element}) {
+        // Keep the explicit track until the ratio is reapplied, respecting the CSS History minimum.
+        const measure = card.getBoundingClientRect;
+        card.getBoundingClientRect = () => {
+            const box = measure();
+            const reserved = parseFloat(header.style.getPropertyValue('--investment-history-min-height')) || 0;
+            return {...box, height: Math.min(box.height, header.clientHeight - 10 - reserved)};
+        };
+        // With 42 px of report chrome and 304 px for the detail, the initial minimum is 480 px.
+        heading.offsetHeight = 134;
+        detail.style.setProperty('--investment-holding-chart-min-height', '304px');
+        // The default 28 px History header, two 40 px rows and divider reserve 109 px.
+        const shell = new Element();
+        shell.matches = () => false;
+        shell.querySelectorAll = () => [];
+        const controls = new Element();
+        controls.getBoundingClientRect = () => ({height: historyControls});
+        history.children = [shell, controls];
+        history.querySelector = selector => selector === '#history_table_wrap' ? shell : null;
+        document.fonts = new EventTarget();
+        window.ResizeObserver = class {
+            constructor(callback) { this.callback = callback; }
+            observe(node) { if (node === history) notify = this.callback; }
+            disconnect() {}
+        };
+    }});
+    const signal = () => lower ? s.send(s.document.fonts, 'loadingdone') : notify();
+    const center = () => s.card.getBoundingClientRect().height + 81;
+    const saved = lower ? 660 : free ? 825 : 891;
+    const space = lower ? (free ? 867 : 764) : 1190;
+    const start = center();
+    s.pointer('pointerdown', start);
+    s.pointer('pointerup', start + saved - 561);
+    assert.equal(center() - 81, saved);
+    if (!lower) historyControls = 147;
+    s.resize(space);
+    const held = center();
+    assert.equal(held - 81, free ? (lower ? 510 : 875) : (lower ? 480 : 934));
+    if (action === 'held') {
+        s.pointer('pointerdown', held);
+        s.userScroll(123);
+    }
+    if (lower) heading.offsetHeight -= drop;
+    else historyControls -= drop;
+    if (order !== 'before signal') {
+        signal();
+        if (order === 'frame first') s.frame();
+    }
+    if (['step', 'held', 'stationary', 'cancel'].includes(action)) {
+        const y = action === 'held' ? held : center();
+        if (action !== 'held') s.pointer('pointerdown', y);
+        const next = y + (lower ? 1 : -1);
+        if (action === 'cancel') s.pointer('pointermove', next);
+        s.pointer(action === 'cancel' ? 'pointercancel' : 'pointerup', action === 'stationary' ? y : next);
+    } else if (action !== 'idle') s.key(action);
+    if (order === 'before signal') signal();
+    s.frame();
+    const after = sampleSplit(s, order);
+    assert.equal(after.aria[lower ? 0 : 2], lower ? 480 - drop : 934 + drop, order);
+    assert.equal(after.aria[1], after.actual, order);
+    if (action === 'held') assert.equal(after.top, 123, order);
+    s.resize(space);
+    assert.equal(center() - 81, after.actual, order);
+    historyControls = 103;
+    heading.offsetHeight = 134;
+    s.resize(1122);
+    const restored = sampleSplit(s, order);
+    assert.equal(restored.aria[1], Math.round(restored.actual), order);
+    s.cleanup();
+    return [after.actual, restored.actual];
+}
+
+for (const lower of [true, false]) {
+    const bound = lower ? 'Holdings header' : 'History controls';
+    const key = lower ? 'ArrowDown' : 'ArrowUp';
+    const baseline = lower ? 660 : 891;
+    const height = lower ? 469 : 945;
+    const step = lower ? 470 : 944;
+    const boundary = lower ? 'Home' : 'End';
+    for (const [drop, action, expected, restored, free = false] of [
+        [11, key, lower ? 485 : 929, lower ? 712 : 876],
+        [11, 'step', step, lower ? 690 : 890],
+        [11, 'held', step, lower ? 690 : 890],
+        [11, boundary, height, baseline],
+        [11, lower ? 'ArrowUp' : 'ArrowDown', height, baseline],
+        [11, 'stationary', height, baseline],
+        [11, 'cancel', height, baseline],
+        [11, 'idle', height, baseline],
+        [1, key, lower ? 495 : 919, lower ? 727 : 866],
+        [1, boundary, lower ? 479 : 935, baseline],
+        [0, key, lower ? 496 : 918, lower ? 728 : 866],
+        [-1, key, lower ? 497 : 917, lower ? 730 : 865],
+        [11, key, lower ? 526 : 859, lower ? 681 : 810, true],
+    ]) {
+        const mode = free ? 'unconstrained' : 'clamped';
+        test(`${mode} split after ${bound} height changes by ${-drop}px, ${action} across frame orders`, () => {
+            const run = order => changeBound(lower, drop, action, free, order);
+            const reference = run('frame first');
+            assert.deepEqual(reference.map(Math.round), [expected, restored]);
+            const queued = run('queued');
+            const early = run('before signal');
+            assert.deepEqual(queued, reference, 'before the queued frame');
+            assert.deepEqual(early, reference, 'before notification');
         });
     }
 }

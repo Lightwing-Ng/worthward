@@ -2,7 +2,7 @@
 
 ## Holdings disclosure and divider, 29 Dec 2026
 
-Candidate version `v12.0.0`. A ticker settles against its full content
+Candidate version `v13.0.0`. A ticker settles against its full content
 when opening finishes. Reversing the animation keeps the current scroll
 owner. A short workspace exposes the selected row first and scrolls just
 enough to reveal the reachable chart area. The chart minimum and History
@@ -22,8 +22,13 @@ while a stacked grid sizes itself, even if Metrics hides Holdings.
 Restore that proportion before the first desktop drag or key, including
 an input that arrives before the resize callback. On a desktop, resolve
 changes in available height before accepting a command, even while a
-workspace or title resize is waiting for its frame. Report the measured
-height to assistive technology when the split ignores a fractional move.
+workspace or title resize is waiting for its frame. If a shorter Holdings
+header or a change to the History minimum releases a bound without
+changing available height, use the saved proportion to resolve the new
+track before measuring the starting point of a key or drag. Check the
+restored split as well. Home and End can mask a lost proportion until
+the window grows again. Report the measured height to assistive
+technology when the split ignores a fractional move.
 Canceling restores the original proportion and scroll ownership. A newer
 vertical scroll takes priority.
 Track and viewport boxes use the same precision so crossing a fixed stop
@@ -45,6 +50,18 @@ On short desktops, track the table relative to the workspace and
 observe the title's border box so a padding change still moves a
 followed disclosure into view.
 
+A shrinking range can force a fractional outer offset below its rounded
+maximum. A taller intermediate window can also clamp the offset before
+either resize or scroll arrives. While following a row, compare against
+the last settled workspace dimensions. When the workspace becomes
+shorter with unchanged content height, a lower offset without other
+input evidence can be a temporary clamp. Observe vertical wheel and
+scroll keys, touch movement and direct workspace presses through the
+pending layout frame. A manual scroll already seen at a stable size
+still takes precedence, even for a one-pixel move. The model cannot
+distinguish every unobserved move from a clamp or prove that a nearby
+input caused a particular offset change.
+
 Independently rounded client and border measurements can suggest a different
 scrollbar inset on every move. Keep a fixed reservation during a drag
 while the measurements admit a common inset. Disjoint intervals reset
@@ -58,9 +75,12 @@ Changes within overlapping intervals can remain indistinguishable.
 
 Mobile test checkpoints read the active ticker transaction header and
 require the ordinary History host to be hidden. Check vertical clipping
-by ancestors with one pixel of tolerance. A wide transaction header
-must intersect the visible width. Use fractional padding edges and
-include clipping ancestors above the workspace. Only the workspace's
+by ancestors with one pixel of tolerance in total. Intersect the
+surviving header with fixed clips at one reachable workspace offset.
+A wide transaction header must intersect the visible width. Preserve
+fractional padding edges when subtracting estimated whole-pixel
+scrollbar gutters on either side. Nonintegral gutters and native
+pixel snapping still need device verification. Only the workspace's
 own scroll range can move the header past a fixed outer clip. Frame
 checks cover both horizontal edges of the controls and charts after
 opening. Font tests sample the drag after the handle starts, around

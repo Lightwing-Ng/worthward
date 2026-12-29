@@ -1,7 +1,7 @@
 /**
  * Holdings workspace rendering and navigation.
  *
- * Code version: v1.15.10
+ * Code version: v1.15.11
  * - Fixed: Reveal the focused ticker after the split shrinks or the column leaves the scrollport.
  * - Fixed: Keep the focused ticker visible when its disclosure closes.
  * - Fixed: Finish the disclosure against its live content after releasing the animation.
@@ -29,7 +29,7 @@
  * - Added: Extracted from the Investment workspace composition root.
  */
 
-import {INVESTMENT_HOLDING_DETAIL_CLOSED, revealInvestmentHoldingRow, settleInvestmentHoldingRow, trackInvestmentHoldingPosition} from '../layout.js?v=investment-layout-v1.10.2';
+import {INVESTMENT_HOLDING_DETAIL_CLOSED, revealInvestmentHoldingRow, settleInvestmentHoldingRow, trackInvestmentHoldingPosition} from '../layout.js?v=investment-layout-v1.10.3';
 import {requestInvestmentHoldingsPlotAlignment} from '../holdings-chart-alignment.js?v=investment-holdings-chart-alignment-v1.1.0';
 
 export function createInvestmentHoldingsWorkspaceRuntime(runtime) {

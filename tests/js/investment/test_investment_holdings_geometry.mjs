@@ -1,4 +1,4 @@
-/* Code version: v12.0.0. Synthetic scrollports, real disclosure and divider controllers. */
+/* Code version: v13.0.0. Synthetic scrollports, real disclosure and divider controllers. */
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
@@ -56,7 +56,7 @@ function table({width = 390, screen = 1030, expanded = true, summaryHeight, live
     let offset = 0;
     let origin = width === 390 ? 160 : 170;
     const summary = summaryHeight === undefined ? null : new Surface();
-    let onSummaryResize;
+    let onSummaryResize, onWorkspaceResize;
     if (summary) {
         // At the desktop floor the auto-sized title can move the entire table
         // while the report and both client heights stay fixed.
@@ -68,11 +68,12 @@ function table({width = 390, screen = 1030, expanded = true, summaryHeight, live
         window.ResizeObserver = class {
             constructor(fn) { this.notify = fn; }
             observe(node, options) {
+                if (node === outer) onWorkspaceResize = () => this.notify([{target: outer}]);
                 if (node === summary && options?.box === 'border-box') {
                     onSummaryResize = () => this.notify([{target: summary}]);
                 }
             }
-            disconnect() { onSummaryResize = undefined; }
+            disconnect() { onSummaryResize = onWorkspaceResize = undefined; }
         };
     }
     let notify, cardOptions;
@@ -107,10 +108,11 @@ function table({width = 390, screen = 1030, expanded = true, summaryHeight, live
         }
         if (summary) origin = outerBox().top + summaryHeight + 21;
         const extent = summary ? summaryHeight + client + 42 + 10 + 212 : 1065;
-        outer.scrollHeight = Math.max(outer.clientHeight, extent);
+        outer.scrollHeight = Math.max(outer.clientHeight, Math.round(extent));
         scroll.clientHeight = scroll.offsetHeight = client;
         scroll.scrollHeight = client + 499;
         header.offsetHeight = head;
+        return extent;
     };
     if (liveTrack) {
         // Model the grid following the real binding's CSS writes during capture.
@@ -174,7 +176,7 @@ function table({width = 390, screen = 1030, expanded = true, summaryHeight, live
     assert.equal(startState.top, initial);
     const y = bar.getBoundingClientRect().top + 5;
     return {
-        initial, scroll, outer, sample,
+        initial, scroll, outer, sample, flush,
         end() {
             if (process.env.HOLDINGS_MODEL_TRACE) console.log('V9TABLE ' + JSON.stringify(trace));
             unbind();
@@ -192,6 +194,16 @@ function table({width = 390, screen = 1030, expanded = true, summaryHeight, live
             }
             if (drain) flush();
             return sample(type);
+        },
+        // A layout change can constrain the physical offset before either
+        // scroll or resize is delivered. The exposed extent rounds separately.
+        clampBeforeDelivery(h, {rounded = false, queueObserver = false} = {}) {
+            screen = h;
+            const extent = layout();
+            const limit = Math.max(0, (rounded ? outer.scrollHeight : extent) - outer.clientHeight);
+            outer.scrollTop = Math.min(outer.scrollTop, limit);
+            if (queueObserver) onWorkspaceResize();
+            return sample('clamp');
         },
         resize(h = screen, inside = client) {
             screen = h;
@@ -492,4 +504,124 @@ for (const where of ['inner', 'outer']) {
             assert.deepEqual([idle.top, idle.outer, idle.writes], [saved.top, saved.outer, saved.writes]);
         });
     }
+}
+
+function shortDesktop(t, summaryHeight, held = false) {
+    const f = table({width: 836, screen: held ? 1258 : 536, summaryHeight, liveTrack: true});
+    t.after(f.end);
+    if (held) {
+        f.input('pointerdown', 692);
+        f.input('pointermove', 610);
+        f.resize(536);
+    }
+    const start = f.sample('short desktop');
+    assert.deepEqual([start.client, start.top, start.outer], [438, 493, 49]);
+    return f;
+}
+
+function checkAfterClamp(f, held, lateScroll = false) {
+    const short = f.resize(515);
+    if (lateScroll) send(f.outer, 'scroll');
+    if (held) f.input('pointerup', 500);
+    const idle = f.growTitle(0, 'font');
+    for (const state of [short, idle, f.resize()]) {
+        assert.equal(state.top, 493, state.phase);
+        assert.equal(state.innerGap, 2, state.phase);
+        assert.ok(state.outerGap >= 2 && state.outerGap < 3, state.phase + ' gap ' + state.outerGap);
+    }
+}
+
+for (const held of [false, true]) {
+    for (const [height, delivery, expected, limit] of [
+        [778, 'scroll', 49, 50], [779, 'scroll', 48.5, 49], [779, 'resize', 48.5, 49],
+        [779, 'rounded', 49, 49], [780, 'scroll', 47.5, 48],
+    ]) {
+        test(`outer clamp at fractional title, height ${height}, ${delivery}, held ${held}`, t => {
+            const f = shortDesktop(t, 61.5, held);
+            const clamped = f.clampBeforeDelivery(height, {rounded: delivery === 'rounded'});
+            assert.equal(f.outer.scrollHeight - f.outer.clientHeight, limit);
+            assert.equal(clamped.outer, expected);
+            if (delivery === 'scroll' && expected !== 49) send(f.outer, 'scroll');
+            f.resize();
+            checkAfterClamp(f, held);
+        });
+    }
+
+    for (const settle of [false, true]) {
+        test(`a second half-pixel move after a rounded clamp, settled ${settle}, held ${held}`, t => {
+            const f = shortDesktop(t, 61.5, held);
+            assert.equal(f.clampBeforeDelivery(780, {rounded: true}).outer, 48);
+            send(f.outer, 'scroll');
+            if (settle) f.resize();
+            assert.equal(f.clampBeforeDelivery(780).outer, 47.5);
+            send(f.outer, 'scroll');
+            if (settle) {
+                // Once the intermediate layout settled, the same delta is independent.
+                assert.equal(f.resize(515).outer, 47.5);
+                if (held) f.input('pointerup', 500);
+                assert.equal(f.resize().outer, 47.5);
+            } else {
+                f.resize();
+                checkAfterClamp(f, held);
+            }
+        });
+    }
+
+    for (const delivery of ['scroll first', 'resize first', 'observer pending', 'late scroll', 'silent']) {
+        test(`outer clamp between two desktop sizes, ${delivery}, held ${held}`, t => {
+            const f = shortDesktop(t, 62, held);
+            const clamped = f.clampBeforeDelivery(780, {queueObserver: delivery === 'observer pending'});
+            assert.equal(clamped.outer, 48);
+            assert.equal(f.outer.scrollHeight - f.outer.clientHeight, 48);
+            if (delivery === 'scroll first') send(f.outer, 'scroll');
+            if (delivery === 'resize first') f.resize();
+            checkAfterClamp(f, held, delivery === 'late scroll');
+            assert.equal(f.outer.scrollTop, 70);
+        });
+    }
+}
+
+for (const [type, data, delta = -1, queued = false] of [
+    ['wheel', {deltaY: -1}], ['touchmove', {}], ['keydown', {key: 'ArrowUp'}],
+    ['pointerdown', {button: 0}], ['wheel', {deltaY: -30}, -30],
+    ['wheel', {deltaY: -1}, -1, true], ['wheel', {deltaY: -30}, -30, true],
+]) {
+    test(`a manual ${delta}px outer move after ${type} survives delayed scroll, queued resize ${queued}`, t => {
+        const f = shortDesktop(t, 62);
+        send(f.outer, type, data);
+        f.outer.scrollBy({top: delta});
+        const before = f.sample('before resize');
+        if (queued) {
+            f.clampBeforeDelivery(515, {queueObserver: true});
+            f.flush();
+        } else f.resize(515);
+        send(f.outer, 'scroll');
+        const after = f.growTitle(0, 'font');
+        assert.deepEqual([after.outer, after.writes], [49 + delta, before.writes]);
+    });
+}
+
+for (const delta of [-1, -0.5]) {
+    test(`a ${delta}px scroll from a stable outer limit still takes precedence`, t => {
+        const f = shortDesktop(t, 62);
+        f.resize(779);
+        assert.equal(f.outer.scrollHeight - f.outer.clientHeight, 49);
+        const manual = f.wheel('outer', delta);
+        const after = f.resize(515);
+        assert.deepEqual([after.outer, after.writes], [49 + delta, manual.writes]);
+    });
+}
+
+for (const prior of ['horizontal wheel', 'horizontal key', 'earlier wheel without motion']) {
+    test(`a passive outer clamp still recovers after ${prior}`, t => {
+        const f = shortDesktop(t, 62);
+        if (prior === 'horizontal wheel') send(f.outer, 'wheel', {deltaX: 12, deltaY: 0});
+        else if (prior === 'horizontal key') send(f.outer, 'keydown', {key: 'ArrowLeft'});
+        else {
+            send(f.outer, 'wheel', {deltaY: -1});
+            f.flush();
+        }
+        assert.equal(f.clampBeforeDelivery(780).outer, 48);
+        checkAfterClamp(f, false, true);
+    });
 }

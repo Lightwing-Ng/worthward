@@ -1,4 +1,4 @@
-/* Code version: v12.0.0
+/* Code version: v13.0.0
  * Exercise the actual E2E checkpoints on synthetic boxes and input transcripts.
  * Only the selected functions and test declarations run, without a browser.
  */
@@ -419,6 +419,86 @@ for (const [height, reachable] of [[284, false], [285, true], [286, true]]) {
             await assert.rejects(run(cancel), /-2 >= -1/);
             assert.deepEqual(trace, []);
         }
+    });
+}
+
+// The original 620–656 header can move up by at most 180 pixels. Count
+// missing pixels once across the moving host and the fixed ancestor.
+for (const [topLoss, bottomLoss, fixedEnd, reachable] of [
+    [0, 0, 476, true], [1, 0, 476, true], [0, 0, 475, true],
+    [1, 0, 475, false], [0, 1, 475, true], [0, 0, 474, false],
+]) {
+    test(`transaction header with moving losses ${topLoss}/${bottomLoss} and fixed bottom ${fixedEnd}`, async () => {
+        const {outer, host, trace, run} = fixture();
+        outer.scrollHeight = 1210;
+        outer.parentElement = new Element(rect(0, fixedEnd, 0, 390));
+        host.bounds = rect(620 + topLoss, 656 - bottomLoss, 20, 330);
+        host.clientHeight = host.bounds.height;
+        if (reachable) {
+            await run(cancel);
+            assert.deepEqual(trace, ['pointerdown', 568, 'pointercancel', 'pointerup']);
+        } else {
+            await assert.rejects(run(cancel), /-2 >= -1/);
+            assert.deepEqual(trace, []);
+        }
+    });
+}
+
+for (const offset of [0, 1]) {
+    test(`transaction header with a clipped bottom can scroll back ${offset} pixels`, async () => {
+        const {api, page, outer, host} = fixture();
+        host.clientHeight = 35;
+        outer.parentElement = new Element(rect(621, 1030, 0, 390));
+        outer.scrollTop = offset;
+        const state = await api.read(page, 'TSLA');
+        if (offset) api.mobile(state, true);
+        else assert.throws(() => api.mobile(state, true), /-2 >= -1/);
+    });
+}
+
+// Keep the same integer client width on either side of the gutter edge.
+// Widen other clips so the tested edge alone decides visibility.
+for (const wall of ['workspace', 'host']) {
+    for (const [fraction, distance, visible] of [
+        [-0.375, -0.375, false], [-0.375, -0.25, false], [0, -0.25, true],
+        [0, 0, false], [0.375, 0.125, true], [0.375, 0.375, false],
+    ]) {
+        test(`transaction header at ${wall} gutter edge ${fraction} with offset ${distance}`, async () => {
+            const model = fixture();
+            const {outer, host, shell, history} = model;
+            const clip = wall === 'workspace' ? outer : host;
+            const left = clip.bounds.left;
+            const width = (clip === outer ? 385 : 330) + fraction;
+            shell.bounds = host.bounds = rect(620, 750, 20, 358);
+            shell.clientWidth = host.clientWidth = 358;
+            clip.bounds = rect(clip.bounds.top, clip.bounds.bottom, left, width);
+            clip.clientWidth = clip.scrollWidth = Math.round(width - 15);
+            clip.style.scrollbarGutter = 'stable';
+            history.bounds = rect(620, 656, left + clip.clientWidth + distance);
+            await checkHeaderClip(model, visible);
+        });
+    }
+}
+
+for (const [end, visible] of [[35.25, false], [35.375, false], [35.5, true]]) {
+    test(`transaction header ending at ${end} behind a left gutter and fractional border`, async () => {
+        const model = fixture();
+        model.host.style.borderLeftWidth = '0.375px';
+        model.host.style.scrollbarGutter = 'stable';
+        model.host.clientLeft = 15;
+        model.host.clientWidth = 315;
+        model.history.bounds = rect(620, 656, end - 300);
+        await checkHeaderClip(model, visible);
+    });
+}
+
+// A rounded width of zero can also describe a positive subpixel clip.
+for (const width of [0, 0.375]) {
+    test(`transaction header inside a ${width}-pixel clip without a gutter`, async () => {
+        const model = fixture();
+        model.host.bounds = rect(620, 750, 20, width);
+        model.host.clientWidth = 0;
+        await checkHeaderClip(model, width > 0);
     });
 }
 
