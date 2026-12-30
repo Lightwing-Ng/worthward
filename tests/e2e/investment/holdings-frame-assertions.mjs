@@ -1,10 +1,14 @@
-// Code version: v10.0.2
+// Code version: v10.0.3
 // Keep this oracle independent of Playwright so synthetic frame sequences can exercise it.
 export function assertHoldingsFramesV9(samples, ticker) {
     const groups = [];
     for (const sample of samples) {
-        if (sample.phase) groups.push({input: sample, frames: [], checks: []});
-        if (sample.event === 'frame') groups.at(-1).frames.push(sample);
+        if (sample.phase) groups.push({input: sample, frames: [], checks: [], pending: []});
+        if (sample.event === 'viewport pending') groups.at(-1).pending.push(sample);
+        if (sample.event === 'frame') {
+            if (groups.at(-1).pending.length) throw new Error('Holdings frame before matching resize');
+            groups.at(-1).frames.push(sample);
+        }
         if (sample.event === 'check') groups.at(-1).checks.push(sample);
     }
     const require = (ok, field, sample) => {
@@ -39,8 +43,16 @@ export function assertHoldingsFramesV9(samples, ticker) {
     let opening = false;
     let held = false;
     let quiet;
-    for (const {input, frames, checks} of groups) {
+    let awaitingResize = [];
+    for (const {input, frames, checks, pending} of groups) {
         const phase = input.phase;
+        for (const sample of awaitingResize) {
+            require(phase === 'resize' && input.trusted === true
+                && (sample.width !== sample.requested.width || sample.height !== sample.requested.height)
+                && frames[0]?.width === sample.width && frames[0]?.height === sample.height,
+            'expected a matching resize frame', {sample, input});
+        }
+        awaitingResize = pending;
         if (phase === 'open') {
             require(!checks.length, 'checkpoint before disclosure finish', checks);
             // The chips canvas can precede the asynchronous price canvas.
@@ -136,5 +148,6 @@ export function assertHoldingsFramesV9(samples, ticker) {
         }
         previous = last;
     }
+    require(!awaitingResize.length, 'missing resize after viewport change', awaitingResize);
     require(!held && !opening && !quiet, 'unfinished input', {held, opening, quiet: !!quiet});
 }

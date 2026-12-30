@@ -1,4 +1,4 @@
-/* Code version: v10.0.3 */
+/* Code version: v10.0.4 */
 import {expect, test} from '@playwright/test';
 import {assertHoldingsFramesV9} from './holdings-frame-assertions.mjs';
 import {
@@ -128,7 +128,7 @@ export function registerHoldingsInteractions() {
                 }
             };
             const box = node => node?.getBoundingClientRect().toJSON();
-            const record = event => {
+            const record = (event, requested) => {
                 const scroll = document.querySelector('#investment_holdings_panel .investment-holdings-table-scroll');
                 if (!scroll) throw new Error('Missing Holdings scrollport');
                 const outer = scroll.closest('.investment-workspace-header');
@@ -163,7 +163,7 @@ export function registerHoldingsInteractions() {
                 const outerLeft = viewport.left + outer.clientLeft;
                 const innerLeft = table.left + scroll.clientLeft;
                 events.push({
-                    event, t: performance.now(), width: innerWidth, height: innerHeight, dpr: devicePixelRatio,
+                    event, requested, t: performance.now(), width: innerWidth, height: innerHeight, dpr: devicePixelRatio,
                     owner: detail?.dataset.investmentHoldingDetail,
                     rowOwner: detail?.previousElementSibling?.dataset.investmentHoldingsTicker,
                     count: scroll.querySelectorAll('tr[data-investment-holding-detail]').length,
@@ -187,7 +187,7 @@ export function registerHoldingsInteractions() {
                     aria: ['min', 'now', 'max'].map(k => bar.getAttribute('aria-value' + k)),
                     held: bar.classList.contains('is-resizing'),
                 });
-                count++;
+                if (event === 'frame') count++;
             };
             const types = ['scroll', 'keydown', 'wheel', 'pointerdown', 'pointermove', 'pointerup', 'pointercancel',
                 'lostpointercapture', 'resize', 'visibilitychange', 'blur'];
@@ -201,11 +201,16 @@ export function registerHoldingsInteractions() {
             let generation = 0;
             const pending = new Map();
             channel.port1.onmessage = ({data}) => {
-                if (pending.get(data) === current) record('frame');
+                const {phase, width, height} = pending.get(data);
                 pending.delete(data);
+                if (phase !== current) return;
+                // Chromium can change the viewport between rAF and this task, before
+                // the resize event. Retain that read without counting it as a painted frame.
+                if (innerWidth !== width || innerHeight !== height) record('viewport pending', {width, height});
+                else record('frame');
             };
             const frame = () => {
-                pending.set(++generation, current);
+                pending.set(++generation, {phase: current, width: innerWidth, height: innerHeight});
                 channel.port2.postMessage(generation);
                 if (events.length < 4_000) id = requestAnimationFrame(frame);
             };
@@ -1333,7 +1338,10 @@ export function registerHoldingsInteractions() {
                 await page.setViewportSize({width: 390, height});
                 await checkpointV9(page, 'resize', {width: 390, height, actual: after.actual, y: after.y, outer: after.outer});
                 expectMobileHoldingV8(await readMobileHoldingV8(page, 'TSLA'), expanded);
-                if (framed) await finishV8Frames(page);
+                const samples = await finishV8Frames(page);
+                // The same stacked viewport must retain its header through the swap and the return from desktop.
+                const heights = samples.filter(s => s.event === 'frame' && s.width === 390).map(s => s.header.height);
+                expect(Math.max(...heights) - Math.min(...heights)).toBeLessThanOrEqual(1);
             });
         }
     }

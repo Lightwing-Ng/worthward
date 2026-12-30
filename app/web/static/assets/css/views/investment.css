@@ -1,4 +1,4 @@
-/* Code version: v1.91.12 */
+/* Code version: v1.91.13 */
 
 :root {
     --investment-broker-filter-chevron-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1.41 1.59 6 6.17l4.59-4.58L12 3l-6 5-6-5z'/%3E%3C/svg%3E");
@@ -2921,6 +2921,12 @@ button.investment-holdings-rewards-toggle:focus-visible {
     flex: 1 1 auto;
     height: auto;
     min-height: 0;
+}
+
+/* A font swap can reflow wrapped labels before the loaded promise resolves.
+   Reserve the final line height while an open detail is anchored to the header. */
+#investment_holdings_panel .investment-holdings-table-shell:has(tr[data-investment-holding-detail]) > [data-table-header] thead th {
+    line-height: 1.2;
 }
 
 /* Keep the leading inset on the same CSS pixel as the chart floor when

@@ -8,7 +8,9 @@ scroll anchoring while details are open. When a provisional header shrinks,
 it can return the extra distance it scrolled while preserving the starting
 offset. A subsequent manual scroll still takes priority. The table keeps
 the live header and the leading space above its first row aligned as local
-fonts load.
+fonts load. While a detail is open, its column labels reserve a line
+height of 1.2 times the font size. Wrapped labels keep their final height
+even when the browser lays out a new face before its load notification.
 
 ## Holdings disclosure and divider correction, 29 Dec 2026
 
@@ -1732,7 +1734,7 @@ those daily signals on real minute bars; this is not minute-frequency model
 training. Adding technical indicators from local OHLCV would add derived
 features, not the missing external observations or independent accuracy proof.
 
-Documentation version: `v1.292.22`
+Documentation version: `v1.292.23`
 
 Price Field display-lattice expansion, 14 Sep 2026: every Price Field strategy
 now publishes one reusable 20-column by 24-row display lattice with 12 rows
