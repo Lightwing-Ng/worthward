@@ -1,4 +1,4 @@
-/* Code version: v1.91.12 */
+/* Code version: v1.91.13 */
 
 :root {
     --investment-broker-filter-chevron-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1.41 1.59 6 6.17l4.59-4.58L12 3l-6 5-6-5z'/%3E%3C/svg%3E");
@@ -2928,6 +2928,12 @@ button.investment-holdings-rewards-toggle:focus-visible {
     container-type: size;
     /* The row controller owns vertical placement across font swaps and divider release. */
     overflow-anchor: none;
+}
+
+/* Keep each wrapped column label at its final line height during a font swap.
+   The browser can lay out the new face before its loaded promise resolves. */
+#investment_holdings_panel .investment-holdings-table-shell:has(tr[data-investment-holding-detail]) > [data-table-header] thead th {
+    line-height: 1.2;
 }
 
 /* The table controller rounds the header up to a device pixel. Match the

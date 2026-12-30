@@ -1,4 +1,4 @@
-/* Code version: v13.0.1
+/* Code version: v13.0.2
  * Exercise the actual E2E checkpoints on synthetic boxes and input transcripts.
  * Only the selected functions and test declarations run, without a browser.
  */
@@ -45,7 +45,7 @@ function rect(top, bottom, left = 12, width = 300) {
     return {top, bottom, height: bottom - top, left, right: left + width, width};
 }
 const frames = runInNewContext('(' + section(spec, 'function assertHoldingsFramesV9(', '// A checkpoint labels') + ')');
-function transient(change) {
+function transient(change, extra = () => []) {
     const frame = {
         event: 'frame', width: 390, height: 568, x: 0, y: 493, max: 550, outer: 0, outerMax: 250,
         screen: [90, 568], horizontal: [8, 370], owner: 'TSLA', rowOwner: 'TSLA', count: 1,
@@ -57,6 +57,7 @@ function transient(change) {
         {phase: 'start'}, frame, frame, frame, check,
         {phase: 'press'}, ...[{}, change, {}].map(v => ({...frame, held: true, ...v})), check,
         {phase: 'release'}, frame, frame, frame, check,
+        ...extra(frame, check),
     ], 'TSLA');
 }
 
@@ -65,6 +66,19 @@ test('stable frames allow a one-pixel edge and reject transient vertical or heig
     assert.throws(() => transient({actual: 521, aria: ['480', '521', '980']}), /press actual/);
     assert.throws(() => transient({chips: rect(180, 590)}), /chipsbottom/);
 });
+test('a viewport change between callbacks needs a trusted resize and matching rendered frames', () => {
+    const pending = {event: 'viewport pending', requested: {width: 390, height: 568}, width: 768, height: 1230};
+    const replay = ({trusted = true, width = 768, actual = 480} = {}) => transient({}, (frame, check) => {
+        const resized = {...frame, width, height: 1230};
+        return [pending, {phase: 'resize', trusted}, {...resized, actual}, resized, resized, check];
+    });
+    replay();
+    assert.throws(() => transient({}, () => [pending]), /missing resize/);
+    assert.throws(() => replay({trusted: false}), /matching resize frame/);
+    assert.throws(() => replay({width: 767}), /matching resize frame/);
+    assert.throws(() => replay({actual: 474}), /resize actual/);
+});
+
 for (const item of ['actions', 'price', 'chips']) {
     test(item + ' must fit inside both horizontal edges throughout a gesture', () => {
         const box = left => item === 'actions' ? rect(131, 170, left) : rect(180, 400, left);

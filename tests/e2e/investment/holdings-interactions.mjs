@@ -1,4 +1,4 @@
-/* Code version: v1.0.0 */
+/* Code version: v1.0.1 */
 import {expect, test} from '@playwright/test';
 import {
     expectHoldingsReady, holdingsScroll, mockStockDetails, openScrollableHoldings,
@@ -51,7 +51,8 @@ export function registerHoldingsInteractions() {
     function assertHoldingsFramesV9(samples, ticker) {
         const groups = [];
         for (const sample of samples) {
-            if (sample.phase) groups.push({input: sample, frames: [], checks: []});
+            if (sample.phase) groups.push({input: sample, frames: [], checks: [], pending: []});
+            if (sample.event === 'viewport pending') groups.at(-1).pending.push(sample);
             if (sample.event === 'frame') groups.at(-1).frames.push(sample);
             if (sample.event === 'check') groups.at(-1).checks.push(sample);
         }
@@ -63,8 +64,16 @@ export function registerHoldingsInteractions() {
         let opening = false;
         let held = false;
         let quiet;
-        for (const {input, frames, checks} of groups) {
+        let awaitingResize = [];
+        for (const {input, frames, checks, pending} of groups) {
             const phase = input.phase;
+            for (const sample of awaitingResize) {
+                require(phase === 'resize' && input.trusted
+                    && (sample.width !== sample.requested.width || sample.height !== sample.requested.height)
+                    && frames[0]?.width === sample.width && frames[0]?.height === sample.height,
+                'expected a matching resize frame', {sample, input});
+            }
+            awaitingResize = pending;
             if (phase === 'open') {
                 require(!checks.length, 'checkpoint before disclosure finish', checks);
                 opening = true;
@@ -158,6 +167,7 @@ export function registerHoldingsInteractions() {
             }
             previous = last;
         }
+        require(!awaitingResize.length, 'missing resize after viewport change', awaitingResize);
         require(!held && !opening && !quiet, 'unfinished input', {held, opening, quiet: !!quiet});
     }
 
@@ -183,7 +193,17 @@ export function registerHoldingsInteractions() {
         await checkpointV9(page, 'wheel', {y: start + dy});
     }
 
+    async function expectHoldingPlotsMounted(page, ticker) {
+        const detail = page.locator(holdingsScroll).locator(`tr[data-investment-holding-detail="${ticker}"]`
+            + ':has(canvas.investment-stock-details-price-chart-canvas)'
+            + ':has(canvas[data-investment-stock-chips-canvas])');
+        await expect(detail, 'Both plots must be mounted for ' + ticker).toBeAttached();
+    }
+
     async function startV8Frames(page, ticker = 'TSLA', waitForClick = false) {
+        // The startup overlay may disappear before the preselected price canvas mounts.
+        // For click-driven disclosures, start observing before the first interaction.
+        if (!waitForClick) await expectHoldingPlotsMounted(page, ticker);
         await page.evaluate(waitForClick => {
             const events = [];
             const controller = new AbortController();
@@ -234,7 +254,7 @@ export function registerHoldingsInteractions() {
                 }
             };
             const box = node => node?.getBoundingClientRect().toJSON();
-            const record = event => {
+            const record = (event, requested) => {
                 const scroll = document.querySelector('#investment_holdings_panel .investment-holdings-table-scroll');
                 if (!scroll) throw new Error('Missing Holdings scrollport');
                 const outer = scroll.closest('.investment-workspace-header');
@@ -250,7 +270,7 @@ export function registerHoldingsInteractions() {
                 const tableLeft = table.left + scroll.clientLeft;
                 const outerLeft = viewport.left + outer.clientLeft;
                 events.push({
-                    event, t: performance.now(), width: innerWidth, height: innerHeight, dpr: devicePixelRatio,
+                    event, requested, t: performance.now(), width: innerWidth, height: innerHeight, dpr: devicePixelRatio,
                     owner: detail?.dataset.investmentHoldingDetail,
                     rowOwner: detail?.previousElementSibling?.dataset.investmentHoldingsTicker,
                     count: scroll.querySelectorAll('tr[data-investment-holding-detail]').length,
@@ -269,7 +289,7 @@ export function registerHoldingsInteractions() {
                     aria: ['min', 'now', 'max'].map(k => bar.getAttribute('aria-value' + k)),
                     held: bar.classList.contains('is-resizing'),
                 });
-                count++;
+                if (event === 'frame') count++;
             };
             const types = ['scroll', 'keydown', 'wheel', 'pointerdown', 'pointermove', 'pointerup', 'pointercancel',
                 'lostpointercapture', 'resize', 'visibilitychange', 'blur'];
@@ -283,11 +303,16 @@ export function registerHoldingsInteractions() {
             let generation = 0;
             const pending = new Map();
             channel.port1.onmessage = ({data}) => {
-                if (pending.get(data) === current) record('frame');
+                const {phase, width, height} = pending.get(data);
                 pending.delete(data);
+                if (phase !== current) return;
+                // The viewport can change between rAF and this task, before the next
+                // resize event. Keep the read as evidence and require a matching resize.
+                if (innerWidth !== width || innerHeight !== height) record('viewport pending', {width, height});
+                else record('frame');
             };
             const frame = () => {
-                pending.set(++generation, current);
+                pending.set(++generation, {phase: current, width: innerWidth, height: innerHeight});
                 channel.port2.postMessage(generation);
                 if (events.length < 4_000) id = requestAnimationFrame(frame);
             };
@@ -1296,10 +1321,7 @@ export function registerHoldingsInteractions() {
                 const start = await scroll.evaluate(el => el.scrollTop);
                 if (framed) {
                     // Keep recording the opening phase while the paused row awaits its charts.
-                    const detail = scroll.locator(`tr[data-investment-holding-detail="${ticker}"]`
-                        + ':has(canvas.investment-stock-details-price-chart-canvas)'
-                        + ':has(canvas[data-investment-stock-chips-canvas])');
-                    await expect(detail).toBeAttached();
+                    await expectHoldingPlotsMounted(page, ticker);
                     await page.evaluate(() => window.holdingsFramesV9.mark('paused'));
                 }
                 await checkpointV9(page, 'paused', {y: start});
@@ -1367,7 +1389,10 @@ export function registerHoldingsInteractions() {
                 await page.setViewportSize({width: 390, height});
                 await checkpointV9(page, 'resize', {width: 390, height, actual: after.actual, y: after.y, outer: after.outer});
                 expectMobileHoldingV8(await readMobileHoldingV8(page, 'TSLA'), expanded);
-                if (framed) await finishV8Frames(page);
+                const samples = await finishV8Frames(page);
+                // Use the same viewport before, during and after the swap, including the return from desktop.
+                const heights = samples.filter(s => s.event === 'frame' && s.width === 390).map(s => s.header.height);
+                expect(Math.max(...heights) - Math.min(...heights)).toBeLessThanOrEqual(1);
             });
         }
     }

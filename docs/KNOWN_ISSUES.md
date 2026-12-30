@@ -2,7 +2,7 @@
 
 ## Holdings disclosure and divider follow-up, 30 Dec 2026
 
-Candidate `v13.0.1` reserves the wrapped transaction heading and the first
+Candidate `v13.0.2` reserves the wrapped transaction heading and the first
 rows in the stacked History track. An opening disclosure can return excess
 workspace scrolling when the provisional header shrinks. A later manual
 scroll still takes priority. The desktop split keeps its existing clamp
@@ -11,6 +11,9 @@ the inset and split together so the selected row stays aligned. The expanded
 table uses the same whole CSS-pixel inset as the divider even when a
 fractional device scale rounds the header reservation upward. Under Reduced
 Motion, the open Holdings layout changes size without intermediate transitions.
+The column labels in the open Holdings header reserve a line height of
+1.2 times their font size. This keeps the stacked rows aligned even if the
+browser paints the new face before notifying the layout controller.
 
 ## Holdings disclosure and divider, 29 Dec 2026
 
@@ -1762,7 +1765,7 @@ those daily signals on real minute bars; this is not minute-frequency model
 training. Adding technical indicators from local OHLCV would add derived
 features, not the missing external observations or independent accuracy proof.
 
-Documentation version: `v1.292.22`
+Documentation version: `v1.292.23`
 
 Price Field display-lattice expansion, 14 Sep 2026: every Price Field strategy
 now publishes one reusable 20-column by 24-row display lattice with 12 rows
