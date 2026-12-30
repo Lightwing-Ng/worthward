@@ -1,4 +1,4 @@
-/* Holdings adapter and shared resizer event tests. Code version: v1.9.0 */
+/* Holdings adapter and shared resizer event tests. Code version: v1.9.1 */
 
 import assert from 'node:assert/strict';
 import {getEventListeners} from 'node:events';
@@ -631,6 +631,27 @@ for (const width of [390, 767]) {
     }
 }
 
+test('stacked History reserves its wrapped transaction heading and two rows before outer scrolling', t => {
+    let headingHeight = 153;
+    const s = split({setup({window, history, Element}) {
+        window.WORTHWARD_RESPONSIVE = {media: () => ({matches: true})};
+        const shell = new Element();
+        const heading = new Element();
+        heading.getBoundingClientRect = () => ({height: headingHeight});
+        shell.querySelector = selector => selector === '[data-table-header]' ? heading : null;
+        shell.matches = () => true;
+        shell.querySelectorAll = () => [];
+        history.children = [shell];
+        history.querySelector = selector => selector.includes('stock_details_table_host') ? shell : null;
+    }});
+    t.after(s.cleanup);
+    const minimum = () => s.header.style.getPropertyValue('--investment-history-min-height');
+    assert.equal(minimum(), '234px');
+    headingHeight = 63;
+    s.resize(800);
+    assert.equal(minimum(), '212px', 'the additional History floor still applies after unwrapping');
+});
+
 for (const screen of [568, 667, 844, 915, 1230]) {
     test(`stacked detail honors the table and workspace scrollports at ${screen}px`, () => {
         let outer, content, owner, innerBottom;
@@ -960,6 +981,61 @@ function measuredInsetSplit(inset, {space = 1122, expanded = true, setup} = {}) 
     }});
     return {s, heading, changeInset(value) { inset = value; }};
 }
+
+for (const pendingAtStartup of [true, false]) {
+    test(`a loaded face updates the inset before the next frame, pending at startup ${pendingAtStartup}`, async () => {
+        const first = Promise.withResolvers();
+        const late = Promise.withResolvers();
+        const faces = [
+            {status: pendingAtStartup ? 'loading' : 'unloaded', loaded: first.promise},
+            {status: 'loading', loaded: late.promise},
+        ];
+        const {s, heading} = measuredInsetSplit(0, {setup({document}) {
+            document.fonts = new EventTarget();
+            document.fonts[Symbol.iterator] = () => faces[Symbol.iterator]();
+        }});
+        const inset = () => s.scroll.parentElement.style.getPropertyValue('--scrollable-data-table-header-height');
+        assert.equal(inset(), '28px');
+        if (!pendingAtStartup) {
+            faces[0].status = 'loading';
+            s.send(s.document.fonts, 'loading');
+        }
+        heading.offsetHeight = 34;
+        faces[0].status = 'loaded';
+        first.resolve();
+        await first.promise;
+        assert.equal(inset(), '34px');
+        assert.equal(s.handle.getAttribute('aria-valuemin'), '486');
+        s.cleanup();
+        assert.equal(getEventListeners(s.document.fonts, 'loading').length, 0);
+        heading.offsetHeight = 40;
+        late.resolve();
+        await late.promise;
+        assert.equal(inset(), '34px', 'a retired split must ignore later face completion');
+        assert.equal(s.frames.size, 0);
+    });
+}
+
+test('a column adjustment updates the stacked floor before the next frame', t => {
+    let notify;
+    // The split begins at its 480 px floor so wrapping the header moves the track.
+    const {s, heading} = measuredInsetSplit(0, {space: 960, setup({window}) {
+        window.WORTHWARD_RESPONSIVE = {media: () => ({matches: true})};
+        window.MutationObserver = class {
+            constructor(callback) { notify = callback; }
+            observe() {}
+            disconnect() {}
+        };
+    }});
+    t.after(s.cleanup);
+    const initial = Number(s.handle.getAttribute('aria-valuenow'));
+    assert.equal(initial, 480);
+    const shell = s.scroll.parentElement;
+    heading.offsetHeight += 39;
+    shell.style.setProperty('--scrollable-data-table-header-height', heading.offsetHeight + 'px');
+    notify([{target: shell, type: 'attributes', attributeName: 'style'}]);
+    assert.equal(Number(s.handle.getAttribute('aria-valuenow')), initial + 39);
+});
 
 function insetSplit(inset) {
     const fixture = measuredInsetSplit(inset);

@@ -1,4 +1,4 @@
-/* Code version: v13.0.0. Synthetic scrollports, real disclosure and divider controllers. */
+/* Code version: v13.0.1. Synthetic scrollports, real disclosure and divider controllers. */
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
@@ -277,6 +277,23 @@ for (const height of [568, 600, 667, 844, 915]) {
             });
         }
     }
+}
+
+for (const manual of [false, true]) {
+    test(`a stacked header returns only its extra travel, manual input ${manual}`, t => {
+        const f = table({screen: 568});
+        t.after(f.end);
+        const initial = f.sample('stable header');
+        f.move(79, 'origin');
+        const provisional = f.resize();
+        assert.equal(provisional.outer, initial.outer + 79);
+        if (manual) f.wheel('outer', -1);
+        f.move(-79, 'origin');
+        const settled = f.resize();
+        assert.equal(settled.outer, manual ? provisional.outer - 1 : initial.outer);
+        assert.equal(settled.top, initial.top);
+        assert.equal(f.resize().writes, settled.writes);
+    });
 }
 
 for (const intent of ['outer', 'inner', 'round trip', 'none']) {

@@ -1,4 +1,4 @@
-/* Code version: v1.91.11 */
+/* Code version: v1.91.12 */
 
 :root {
     --investment-broker-filter-chevron-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1.41 1.59 6 6.17l4.59-4.58L12 3l-6 5-6-5z'/%3E%3C/svg%3E");
@@ -2930,12 +2930,19 @@ button.investment-holdings-rewards-toggle:focus-visible {
     overflow-anchor: none;
 }
 
+/* The table controller rounds the header up to a device pixel. Match the
+   splitter's integer offsetHeight so the two measurements cannot move the row. */
+#investment_holdings_panel .investment-holdings-table-scroll:has(tr[data-investment-holding-detail]) {
+    padding-block-start: round(down, var(--scrollable-data-table-header-height), 1px);
+    scroll-padding-block-start: round(down, var(--scrollable-data-table-header-height), 1px);
+}
+
 /* Apply the header, chart and track dimensions together without the global 1ms transition. */
 @media (prefers-reduced-motion: reduce) {
+    :is(body, main.page, .app-shell, .investment-workspace-header):has(#investment_holdings_panel tr[data-investment-holding-detail]),
+    .investment-workspace-header:has(#investment_holdings_panel tr[data-investment-holding-detail]) *,
     .investment-workspace-header[data-investment-stock-chart-minimum],
-    .investment-workspace-header:has(#investment_holdings_panel tr[data-investment-holding-detail]),
-    #investment_holdings_panel .investment-holdings-table-scroll,
-    #investment_holdings_panel .investment-holding-detail-content :is(.investment-stock-details-overview, .investment-chart-stack) {
+    #investment_holdings_panel .investment-holdings-table-scroll {
         transition-property: none;
     }
 }
@@ -3174,6 +3181,7 @@ button.investment-holdings-overview-toggle {
 
 @media (max-width: 767px) {
     .investment-workspace-header:has(.investment-holding-detail-content) {
+        overflow-anchor: none;
         grid-template-rows:
             auto
             minmax(max(var(--investment-overview-min-height), clamp(480px, 56dvh, 560px)), var(--investment-overview-track, 1fr))

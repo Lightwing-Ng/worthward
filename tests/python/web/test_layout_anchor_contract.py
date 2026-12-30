@@ -1,6 +1,6 @@
 """Static contract tests for the shared spatial layout system.
 
-Code version: v0.26.4
+Code version: v0.26.5
 """
 
 from pathlib import Path
@@ -1150,7 +1150,11 @@ def test_bayesian_backtest_routes_dynamic_grid_minimum_through_shared_resizer() 
         "ignoreMutationSelector",
         "const stackedLayoutMedia = typeof windowRef?.WORTHWARD_RESPONSIVE?.media === 'function'",
         "const isStackedLayout = () => Boolean(stackedLayoutMedia?.matches);",
-        "const clearInlineSplitLayoutStyles = () => {",
+        "const clearInlineSplitLayoutStyles = (retainDetailFloor = false) => {",
+        "if (!retainDetailFloor) removeInlineStyleIfPresent(workspaceHeader, '--investment-overview-min-height');",
+        "if (!retainDetailFloor) removeInlineStyleIfPresent(workspaceHeader, '--investment-history-min-height');",
+        "clearInlineSplitLayoutStyles();",
+        "clearInlineSplitLayoutStyles(Boolean(detail));",
         "overviewRatio = Number.NaN;",
         "if (!isStackedLayout()) {",
         "stackedLayoutMedia.addEventListener('change', onStackedLayoutChange);",

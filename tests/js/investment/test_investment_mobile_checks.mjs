@@ -1,4 +1,4 @@
-/* Code version: v13.0.0
+/* Code version: v13.0.1
  * Exercise the actual E2E checkpoints on synthetic boxes and input transcripts.
  * Only the selected functions and test declarations run, without a browser.
  */
@@ -8,7 +8,7 @@ import test from 'node:test';
 import {runInNewContext} from 'node:vm';
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
-const spec = read('../../e2e/investment/stock-details-effect-bleed.spec.mjs');
+const spec = read('../../e2e/investment/holdings-interactions.mjs');
 const resizer = read('../../../app/web/static/assets/js/resizer.js');
 const filters = read('../../../app/web/static/assets/js/investment/runtime/stock-history-filters.js');
 function section(source, from, to) {
