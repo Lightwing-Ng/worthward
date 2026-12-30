@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-# Code version: v1.5.0
+# Code version: v1.6.0
 
 set -euo pipefail
 
@@ -37,7 +37,13 @@ if (( ${#JS_TEST_FILES[@]} == 0 )); then
 	exit 1
 fi
 
-node --experimental-test-coverage --test \
+TEST_OPTIONS=(--experimental-test-coverage --test)
+if [[ -n "${WORTHWARD_JS_REPORT:-}" ]]; then
+    TEST_OPTIONS+=(--test-reporter=spec --test-reporter-destination=stdout)
+    TEST_OPTIONS+=(--test-reporter=junit --test-reporter-destination="$WORTHWARD_JS_REPORT")
+fi
+
+node "${TEST_OPTIONS[@]}" \
 	--test-coverage-lines="$LINES_MINIMUM" \
 	--test-coverage-branches="$BRANCHES_MINIMUM" \
 	--test-coverage-functions="$FUNCTIONS_MINIMUM" \

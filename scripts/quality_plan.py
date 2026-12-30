@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Plan composable checks without importing their optional dependencies.
 
-Code version: v1.1.0
+Code version: v1.2.0
 """
 
 from __future__ import annotations
@@ -197,6 +197,8 @@ def build_plan(
         }[ml]
         if options.full:
             env = os.environ if environment is None else environment
+            if env.get("WORTHWARD_MACOS_CI_PASSED") == "1":
+                marker += " and not macos_ci"
             if report := env.get("WORTHWARD_PYTEST_REPORT"):
                 command.append(f"--junitxml={report}")
             minimum = (
