@@ -1,4 +1,4 @@
-/* Tests for shared workspace split-layout calculations. Code version: v1.3.5 */
+/* Tests for shared workspace split-layout calculations. Code version: v1.3.6 */
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -71,6 +71,31 @@ test('only the current disclosure can continue its own vertical positioning', ()
     reopened.isConnected = false;
     settleInvestmentHoldingRow(scroll, reopened);
     assert.deepEqual(moves, [70, 10, 70]);
+});
+
+test('a shrinking startup header returns only the outer travel consumed by the current disclosure', () => {
+    const workspace = Object.assign(new EventTarget(), box(0, 300), {
+        clientTop: 0, clientHeight: 300, scrollTop: 24, scrollHeight: 600,
+        scrollBy({top}) { this.scrollTop += top; },
+    });
+    const scroll = Object.assign(new EventTarget(), tableScroll(160), {
+        scrollTop: 0, scrollHeight: 600,
+        closest: () => workspace,
+        scrollBy({top}) { this.scrollTop += top; },
+    });
+    const detail = {...box(255, 360), previousElementSibling: box(215, 255), isConnected: true};
+    trackInvestmentHoldingPosition(scroll, detail);
+    settleInvestmentHoldingRow(scroll, detail);
+    assert.equal(workspace.scrollTop, 84);
+    settleInvestmentHoldingRow(scroll, detail, box(255, 270));
+    assert.equal(workspace.scrollTop, 84, 'desktop does not return the provisional offset');
+    settleInvestmentHoldingRow(scroll, detail, box(255, 270), {stacked: true});
+    assert.equal(workspace.scrollTop, 54);
+    settleInvestmentHoldingRow(scroll, detail, box(228, 250), {stacked: true});
+    assert.equal(workspace.scrollTop, 24);
+    workspace.scrollTop = 33;
+    settleInvestmentHoldingRow(scroll, detail);
+    assert.equal(workspace.scrollTop, 33);
 });
 
 test('a temporary scroll clamp preserves positioning, but an independent scroll relinquishes it', () => {

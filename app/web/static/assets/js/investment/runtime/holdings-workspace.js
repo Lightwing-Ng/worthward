@@ -1,7 +1,7 @@
 /**
  * Holdings workspace rendering and navigation.
  *
- * Code version: v1.15.14
+ * Code version: v1.15.15
  * - Fixed: Measure the focused ticker after releasing the chart minimum on collapse.
  * - Fixed: Expose the focused link after collapse and identify completed disclosure positioning.
  * - Fixed: Finish the disclosure against its live content after releasing the animation.
@@ -29,7 +29,7 @@
  * - Added: Extracted from the Investment workspace composition root.
  */
 
-import {getInvestmentTableViewport, settleInvestmentHoldingRow, trackInvestmentHoldingPosition} from '../layout.js?v=investment-layout-v1.10.2';
+import {getInvestmentTableViewport, settleInvestmentHoldingRow, trackInvestmentHoldingPosition} from '../layout.js?v=investment-layout-v1.10.3';
 import {requestInvestmentHoldingsPlotAlignment} from '../holdings-chart-alignment.js?v=investment-holdings-chart-alignment-v1.1.0';
 
 export function createInvestmentHoldingsWorkspaceRuntime(runtime) {

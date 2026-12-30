@@ -1,5 +1,15 @@
 # Known issues and operating constraints
 
+## Stacked Holdings and transaction visibility, 30 Dec 2026
+
+Stacked Holdings reserves space for the active transaction header and its
+first rows when narrow columns wrap. The disclosure controller owns outer
+scroll anchoring while details are open. When a provisional header shrinks,
+it can return the extra distance it scrolled while preserving the starting
+offset. A subsequent manual scroll still takes priority. The table keeps
+the live header and the leading space above its first row aligned as local
+fonts load.
+
 ## Holdings disclosure and divider correction, 29 Dec 2026
 
 Offline repair v1.0.0 for the fixed v10.0.0 candidate. A collapsed
@@ -1722,7 +1732,7 @@ those daily signals on real minute bars; this is not minute-frequency model
 training. Adding technical indicators from local OHLCV would add derived
 features, not the missing external observations or independent accuracy proof.
 
-Documentation version: `v1.292.21`
+Documentation version: `v1.292.22`
 
 Price Field display-lattice expansion, 14 Sep 2026: every Price Field strategy
 now publishes one reusable 20-column by 24-row display lattice with 12 rows

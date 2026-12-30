@@ -1,4 +1,4 @@
-/* Code version: v10.0.2 */
+/* Code version: v10.0.3 */
 import {expect, test} from '@playwright/test';
 import {assertHoldingsFramesV9} from './holdings-frame-assertions.mjs';
 import {
@@ -1262,7 +1262,12 @@ export function registerHoldingsInteractions() {
                 await clickMobileHoldingV8(page, ticker, {pause: true});
                 await page.waitForFunction(() => window.v8Opening.playState === 'paused');
                 const start = await scroll.evaluate(el => el.scrollTop);
-                if (framed) await page.evaluate(() => window.holdingsFramesV9.mark('paused'));
+                if (framed) {
+                    // Pausing the height animation does not pause asynchronous plot mounting.
+                    // Keep checking the opening frames until both canvases are attached.
+                    await expectHoldingPlotsV10(page, ticker);
+                    await page.evaluate(() => window.holdingsFramesV9.mark('paused'));
+                }
                 await checkpointV9(page, 'paused', {y: start});
                 let fixed;
                 if (framed) {

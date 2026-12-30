@@ -1,4 +1,4 @@
-/* Code version: v1.0.1. Exercise the real split and Backtest adapters without a renderer. */
+/* Code version: v1.0.2. Exercise the real split and Backtest adapters without a renderer. */
 import assert from 'node:assert/strict';
 import {getEventListeners} from 'node:events';
 import {readFileSync} from 'node:fs';
@@ -85,7 +85,7 @@ function split(backtest = false) {
         emit(window, 'focus');
         flush();
     };
-    return {window, document, media, bar, root, history, bind, frames, observers, pair, key, pointer, flush, restore, cleanup, Element};
+    return {window, document, media, bar, root, card, history, bind, frames, observers, pair, key, pointer, flush, restore, cleanup, Element};
 }
 
 for (const route of ['focus', 'visible', 'retained', 'double', 'held', 'permanent']) {
@@ -124,7 +124,7 @@ for (const route of ['focus', 'visible', 'retained', 'double', 'held', 'permanen
         assert.deepEqual(s.pair(), [561, 561]);
         const active = Number(route !== 'permanent');
         for (const [target, name] of [[bar, 'keydown'], [bar, 'pointerdown'], [bar, 'lostpointercapture'],
-            [window, 'resize'], [s.media, 'change'], [document.fonts, 'loadingdone']]) {
+            [window, 'resize'], [s.media, 'change'], [document.fonts, 'loading'], [document.fonts, 'loadingdone']]) {
             assert.equal(listeners(target, name), active, name);
         }
         assert.equal(s.observers.filter(o => o.targets.size).length, active * 2);
@@ -141,6 +141,24 @@ for (const route of ['focus', 'visible', 'retained', 'double', 'held', 'permanen
         s.cleanup();
         s.cleanup();
         assert.equal(listeners(window, 'pagehide') + listeners(window, 'pageshow'), 0);
+    });
+}
+
+for (const detached of [false, true]) {
+    test(`a pending font updates only the live Holdings binding (detached: ${detached})`, async t => {
+        const s = split();
+        t.after(s.cleanup);
+        s.card.querySelector = selector => selector === '#investment_holdings_panel:not([hidden])' ? s.card : null;
+        const face = Promise.withResolvers();
+        const fonts = s.document.fonts;
+        fonts[Symbol.iterator] = function* () { yield {status: 'loading', loaded: face.promise}; };
+        emit(fonts, 'loading');
+        if (detached) emit(s.window, 'pagehide', {persisted: true});
+        s.root.clientHeight = 2254;
+        face.resolve();
+        await face.promise;
+        assert.deepEqual(s.pair(), detached ? [561, 561] : [1122, 1122]);
+        if (detached) assert.equal(s.frames.size, 0);
     });
 }
 

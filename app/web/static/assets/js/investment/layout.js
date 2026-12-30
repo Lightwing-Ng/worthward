@@ -1,7 +1,8 @@
 /**
  * Shared investment and workspace split-layout and resizer helpers.
  *
- * Code version: v1.10.2
+ * Code version: v1.10.3
+ * - Fixed: Size stacked History and update the Holdings header as each pending font settles.
  * - Fixed: Restore pending desktop geometry before sampling a held pointer.
  * - Fixed: Refine passive chart limits and settle a closed disclosure before checking focus.
  * - Fixed: Retire a previous binding on the same divider.
@@ -32,7 +33,7 @@
  * - Fixed: Keep Stock-details effects visible until real workspace scrolling is required.
  */
 
-export const INVESTMENT_LAYOUT_MODULE_VERSION = 'v1.10.2';
+export const INVESTMENT_LAYOUT_MODULE_VERSION = 'v1.10.3';
 
 export function getInvestmentTableViewport(scroll) {
     // The real rows scroll behind the header. Only the area below it is readable.
@@ -99,12 +100,15 @@ function onWorkspaceScroll({currentTarget}) {
 
 export function trackInvestmentHoldingPosition(scroll, detailRow) {
     const workspace = scroll.closest?.('.investment-workspace-header');
-    holdingPositions.set(detailRow, {top: scroll.scrollTop, follow: true, workspace, outerTop: workspace?.scrollTop});
+    holdingPositions.set(detailRow, {
+        top: scroll.scrollTop, follow: true, workspace,
+        outerTop: workspace?.scrollTop, initialOuterTop: workspace?.scrollTop,
+    });
     scroll.addEventListener('scroll', onHoldingScroll, {passive: true});
     workspace?.addEventListener('scroll', onWorkspaceScroll, {passive: true});
 }
 
-export function settleInvestmentHoldingRow(scroll, detailRow, content = detailRow, {disclosure = false} = {}) {
+export function settleInvestmentHoldingRow(scroll, detailRow, content = detailRow, {disclosure = false, stacked = false} = {}) {
     const position = currentHoldingPosition(scroll, detailRow);
     if (!position?.follow) return;
     const owner = detailRow.previousElementSibling;
@@ -118,11 +122,16 @@ export function settleInvestmentHoldingRow(scroll, detailRow, content = detailRo
         const top = Math.max(0, origin);
         const bottom = Math.min(origin + workspace.clientHeight, scroll.ownerDocument?.defaultView?.innerHeight ?? Infinity);
         const visibleEnd = Math.min(content.getBoundingClientRect().bottom, getInvestmentTableViewport(scroll).bottom);
-        const shift = Math.min(Math.floor(owner.getBoundingClientRect().top - top), Math.max(0, Math.ceil(visibleEnd - bottom)));
+        // A provisional header can shrink after startup. Give back only the
+        // travel this disclosure consumed, preserving the user's starting point.
+        const available = stacked ? Math.max(0, workspace.scrollTop - position.initialOuterTop) : 0;
+        const shift = Math.min(Math.floor(owner.getBoundingClientRect().top - top),
+            Math.max(-available, Math.ceil(visibleEnd - bottom)));
         if (shift) workspace.scrollBy({top: shift, behavior: 'instant'});
     }
     // Read back the actual position after rounding and scroll range clamping.
-    trackInvestmentHoldingPosition(scroll, detailRow);
+    position.top = scroll.scrollTop;
+    position.outerTop = workspace?.scrollTop;
     if (disclosure) {
         // Keep independent copies. A temporary clamp mutates the live samples.
         disclosureSettles.set(detailRow, {top: scroll.scrollTop, outerTop: workspace?.scrollTop});
@@ -448,7 +457,7 @@ export function bindInvestmentSectionResizer({
         inlineDetailSizes.set(detail, {height: bounds.height, viewportHeight, headerHeight, outerHeight, anchors});
         if (!followDivider && detail.parentElement.getAnimations().length) return;
         if (detailRow?.previousElementSibling && !followDivider) {
-            settleInvestmentHoldingRow(scroll, detailRow, detail);
+            settleInvestmentHoldingRow(scroll, detailRow, detail, {stacked: isStackedLayout()});
             return;
         }
         if (detailRow && !currentHoldingPosition(scroll, detailRow)?.follow) return;
@@ -591,7 +600,9 @@ export function bindInvestmentSectionResizer({
     const clearInlineSplitLayoutStyles = (retainDetailFloor = false) => {
         removeInlineStyleIfPresent(workspaceHeader, '--investment-overview-track');
         if (!retainDetailFloor) removeInlineStyleIfPresent(workspaceHeader, '--investment-overview-min-height');
-        removeInlineStyleIfPresent(workspaceHeader, '--investment-history-min-height');
+        if (!isStackedLayout() || !hasHoldingsPanel()) {
+            removeInlineStyleIfPresent(workspaceHeader, '--investment-history-min-height');
+        }
         workspaceHeader.removeAttribute('data-investment-stock-chart-minimum');
         workspaceHeader.removeAttribute('data-investment-workspace-scrollable');
     };
@@ -823,12 +834,20 @@ export function bindInvestmentSectionResizer({
         const rowGap = Number.parseFloat(windowRef.getComputedStyle(workspaceHeader).rowGap) || 0;
         return clientY - reportRect.top - rowGap - (handleRect.height / 2);
     };
+    let mutationObserver;
+    let stackedShell;
+    let stackedHeaderHeight;
     const applyRatio = () => {
         const detail = getInlineHoldingsDetail();
         const shell = detail?.closest('.investment-holdings-table-shell');
         const header = shell?.querySelector(':scope > [data-table-header]');
         // Grow header space before the track expands, and shrink it only after the track contracts.
         const headerHeight = header?.offsetHeight;
+        if (stackedShell !== shell) {
+            stackedShell = shell;
+            if (shell) mutationObserver?.observe(shell, {attributes: true, attributeFilter: ['style']});
+        }
+        stackedHeaderHeight = headerHeight;
         const syncHeader = () => setInlineStyleIfChanged(shell, '--scrollable-data-table-header-height', `${header.offsetHeight}px`);
         if (headerHeight && headerHeight > readPixelProperty(shell, '--scrollable-data-table-header-height')) syncHeader();
         if (isStackedLayout()) {
@@ -838,6 +857,11 @@ export function bindInvestmentSectionResizer({
             if (!desktopRestorePending) overviewRatio = Number.NaN;
             if (holdingGrab) holdingGrab.stacked = true;
             clearInlineSplitLayoutStyles(Boolean(detail));
+            if (hasHoldingsPanel()) {
+                // A wrapped transaction header needs its own space even when the grid owns both tracks.
+                const historyMinimum = getHistoryMinimumHeight(getBaselineMinimumHeight());
+                setInlineStyleIfChanged(workspaceHeader, '--investment-history-min-height', `${historyMinimum}px`);
+            }
             if (detail || reportCard.querySelector('.investment-holdings-summary-group [data-investment-holdings-overview-row]')) {
                 // The mobile summary clearance sits outside the measured report card.
                 const minimum = Math.max(
@@ -944,7 +968,7 @@ export function bindInvestmentSectionResizer({
         const latest = disclosureSettles.get(row);
         const completed = latest !== grab.disclosure && grab.startFollow;
         if (position.follow && (changed || completed)) {
-            settleInvestmentHoldingRow(scroll, row, getInlineHoldingsDetail() || row);
+            settleInvestmentHoldingRow(scroll, row, getInlineHoldingsDetail() || row, {stacked: isStackedLayout()});
             return;
         }
         const inner = position.userTop
@@ -1009,8 +1033,15 @@ export function bindInvestmentSectionResizer({
         observer?.observe(workspaceHeader);
         observer?.observe(reportCard);
         if (observeHistorySurfaceResize) observer?.observe(historySurface);
-        const mutationObserver = typeof MutationObserverClass === 'function'
+        mutationObserver = typeof MutationObserverClass === 'function'
             ? new MutationObserverClass(whileAttached((records) => {
+                // Column alignment can wrap the header later in the same resize frame.
+                // Recalculate the stacked floor before that width change paints.
+                if (stackedShell && isStackedLayout()
+                    && records.some(record => record.target === stackedShell && record.attributeName === 'style')
+                    && stackedHeaderHeight !== stackedShell.querySelector(':scope > [data-table-header]')?.offsetHeight) {
+                    applyRatio();
+                }
                 const hasRelevantMutation = records.some((record) => {
                     const target = isElement(record.target)
                         ? record.target
@@ -1036,6 +1067,21 @@ export function bindInvestmentSectionResizer({
             subtree: true,
         });
         mutationObserver?.observe(historySurface, {childList: true, subtree: true});
+        // A face can change header wrapping before the FontFaceSet fires loadingdone.
+        // Reconcile the overlay and the row padding before the next frame reads either box.
+        const watchedFaces = new WeakSet();
+        const onFaceLoaded = whileAttached(() => {
+            if (hasHoldingsPanel()) applyRatio();
+        });
+        const watchPendingFonts = () => {
+            for (const face of Array.from(fonts || [])) {
+                if (face.status !== 'loading' || watchedFaces.has(face)) continue;
+                watchedFaces.add(face);
+                face.loaded.then(onFaceLoaded, onFaceLoaded);
+            }
+        };
+        watchPendingFonts();
+        fonts?.addEventListener?.('loading', watchPendingFonts);
         fonts?.addEventListener?.('loadingdone', onFontLayout);
         if (restoring) {
             applyRatio();
@@ -1052,6 +1098,8 @@ export function bindInvestmentSectionResizer({
             generation++;
             observer?.disconnect();
             mutationObserver?.disconnect();
+            stackedShell = null;
+            fonts?.removeEventListener?.('loading', watchPendingFonts);
             fonts?.removeEventListener?.('loadingdone', onFontLayout);
             windowRef.removeEventListener('resize', onWindowResize);
             if (ownsHoldingsSplit) workspaceHeader.removeEventListener?.('investment:holding-detail-closed', applyRatio);

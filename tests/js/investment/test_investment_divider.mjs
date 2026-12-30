@@ -1,4 +1,4 @@
-/* Holdings adapter and shared resizer event tests. Code version: v1.5.2 */
+/* Holdings adapter and shared resizer event tests. Code version: v1.5.3 */
 
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -303,11 +303,20 @@ for (const key of ['Home', 'End']) {
 test('stacked Holdings reserves the live header and fits a deep link until a vertical scroll', () => {
     let shell;
     let panel;
+    let onStyleChange;
     let overview = true;
     const padding = () => parseFloat(shell.style.getPropertyValue('--scrollable-data-table-header-height'));
     const s = split({setup({window, header, card, scroll, row, detail, Element}) {
         window.WORTHWARD_RESPONSIVE = {media: () => ({matches: true})};
         panel = header;
+        window.MutationObserver = class {
+            constructor(notify) { this.notify = notify; }
+            observe(target, options) {
+                if (target === shell && options.attributeFilter?.includes('style')) {
+                    onStyleChange = () => this.notify([{type: 'attributes', target, attributeName: 'style'}]);
+                }
+            }
+        };
         const tableHeader = new Element();
         Object.defineProperty(tableHeader, 'offsetHeight', {get: () => overview ? 448 : 216});
         tableHeader.getBoundingClientRect = () => ({height: tableHeader.offsetHeight, bottom: tableHeader.offsetHeight});
@@ -336,6 +345,15 @@ test('stacked Holdings reserves the live header and fits a deep link until a ver
     assert.equal(padding(), 448);
     assert.equal(s.scroll.scrollLeft, 54);
     assert.equal(panel.style.getPropertyValue('--investment-overview-min-height'), '802px');
+    assert.equal(panel.style.getPropertyValue('--investment-history-min-height'), '212px');
+    // The table finishes aligning its columns after the resize callback and before paint.
+    overview = false;
+    onStyleChange();
+    assert.equal(padding(), 216);
+    overview = true;
+    onStyleChange();
+    assert.equal(padding(), 448);
+    assert.equal(s.scroll.scrollTop, 494);
     s.userScroll(493);
     overview = false;
     s.resize(1122);
