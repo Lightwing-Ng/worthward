@@ -1,4 +1,4 @@
-/* Code version: v1.1.6 */
+/* Code version: v1.1.7 */
 import {unlockTradingFixture} from '../support/live-trading.mjs';
 import {
     expect,
@@ -12,6 +12,7 @@ import {
     readPriceLogoThemeAlignment,
     recordCostDistributionGuideStrokes,
     fulfillInertPriceLiveResponse,
+    expectInvestmentReady,
     mockInvestmentReadApis,
     assertCompleteStandardInvestmentExportPayload,
 } from './support.mjs';
@@ -32,7 +33,11 @@ test('matches Stock details numeric typography to Transaction history', async ({
     });
     await page.goto('/trade/investment?ticker=QQQ#stock_panel');
 
-    const typographyPairs = await page.locator('[data-investment-stock-detail-ledger="2"]').evaluate((stockRow) => {
+    // Startup replaces the first ledger rows. Read both tables in one DOM snapshot.
+    await expectInvestmentReady(page);
+    await expect(page.locator('[data-investment-stock-detail-ledger="2"]')).toHaveCount(1);
+    const typographyPairs = await page.evaluate(() => {
+        const stockRow = document.querySelector('[data-investment-stock-detail-ledger="2"]');
         const stockBuyRow = document.querySelector('[data-investment-stock-detail-ledger="1"]');
         const historyBuyRow = document.querySelector('#investment_history_row_1');
         const historyRow = document.querySelector('#investment_history_row_2');
@@ -59,6 +64,9 @@ test('matches Stock details numeric typography to Transaction history', async ({
     });
 
     for (const pair of typographyPairs) {
+        expect(pair.history.hasMajor).toBe(true);
+        expect(pair.history.majorFontSize).not.toBe('');
+        expect(pair.history.minorFontSize).not.toBe('');
         expect(pair.stock.hasMetric).toBe(true);
         expect(pair.stock.hasMajor).toBe(true);
         expect(pair.stock.majorFontSize).toBe(pair.history.majorFontSize);
