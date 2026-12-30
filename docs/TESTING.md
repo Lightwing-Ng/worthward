@@ -1,20 +1,22 @@
 # Testing guide
 
-Documentation version: `v1.107.0`
+Documentation version: `v1.110.0`
 
 ## Isolated UI regression gate
 
-Run `./scripts/check.sh --full` for the complete gate. Each CI Python version
+Run `./scripts/check.sh --full` for the complete gate. The Linux job on Python 3.14
 collects Playwright IDs with the locked launcher and requires exactly one pass
 per collected test and project in the full run. Missing cases, skips, retries
 and expected failures fail the gate. Keep focused filters out of this run.
 
 The launcher owns a temporary home as well as the port lock. Both pytest
-and Playwright reuse installed browser binaries and discard inherited account,
-broker, data-root and trading settings before application imports. The fixture
-server supplies its own test PIN. Trading dialogs stub account responses and
-block order submissions. Card imports dispatch synthetic clipboard events
-without reading or writing the system clipboard.
+and Playwright reuse installed browser binaries. When the selected Python
+already loads packages from its user site, child processes keep that package
+base through `PYTHONUSERBASE` even after `HOME` changes. Both runners discard
+inherited account, broker, data-root and trading settings before application
+imports. The fixture server supplies its own test PIN. Trading dialogs stub
+account responses and block order submissions. Card imports dispatch synthetic
+clipboard events without reading or writing the system clipboard.
 
 ## Warnings and environment-dependent checks
 
@@ -23,16 +25,74 @@ warnings, and unraisable exceptions. A SQLite connection context manages its
 transaction but leaves the connection open. Use `contextlib.closing` around the
 connection and nest the transaction inside it when a fixture writes to SQLite.
 
-The two case-variant output guards require a case-insensitive filesystem. The
-GPU walk-forward check requires confirmed Apple MPS execution. The JavaScript
-runtime comparison needs a separate sibling checkout. Run these checks on a
-compatible host and retain the skip reasons on hosts without those capabilities.
-Futu HK and Longbridge HK and SG file replays require the matching source
-documents. The independent SG booking-date check runs without those documents.
-
 The [animated number preview](../tests/e2e/shared/animated-number.spec.mjs)
 verifies automatic updates and stopping in the browser suite. Only the
 interactive pause requires the preview flag.
+
+## Required platform checks
+
+On pushes and pull requests, the macOS job runs the three `macos_ci`
+cases on Apple Silicon with Python 3.14. The two case-variant output guards
+must reject a path on a case-insensitive volume before any provider access.
+The LSTM walk-forward test requires actual Apple MPS training with PyTorch CPU
+fallback disabled. Run the checks locally on a compatible Mac with the
+application dependencies installed.
+
+```bash
+report_dir="$(mktemp -d)"
+python -m pytest -v -m 'macos_ci and not ml and not private_broker' --junitxml="$report_dir/paths.xml"
+python scripts/verify_platform_tests.py filesystem "$report_dir/paths.xml"
+PYTORCH_ENABLE_MPS_FALLBACK=0 python -m pytest -v -m 'macos_ci and ml and not private_broker' --junitxml="$report_dir/mps.xml"
+python scripts/verify_platform_tests.py mps "$report_dir/mps.xml"
+```
+
+PyTorch 2.15 [rejects the hosted Metal device](https://github.com/pytorch/pytorch/issues/202529).
+CI installs PyTorch 2.16.0 into a temporary directory and adds it to
+`PYTHONPATH` only for the hosted GPU step. Keep the application pin for
+physical Macs and CPU inference. The macOS job also checks single-sample
+TFT inference with the application pin before loading the GPU wheel.
+
+The Linux job requires the macOS job to pass before setting
+`WORTHWARD_MACOS_CI_PASSED=1` to exclude these three cases from the
+Linux run. Local full runs still include them and report unsupported hardware
+or filesystems as skips.
+
+The full Node.js suite compares the Worthward runtime byte for byte with
+the [agenticContext reference](https://github.com/Lightwing-Ng/agenticContext/blob/a73c5b03318f0211143eb2044b792a49ed06aedc/app/web/static/agent-optimization.js).
+CI downloads only that file to the runner's temporary directory and never
+executes it. Update the pinned revision in the workflow and this link together
+when adopting a new shared runtime. Locally, use a sibling checkout or set
+`WORTHWARD_AGENTIC_CONTEXT_RUNTIME` to the reference file. An explicitly
+configured missing file fails the test. Without either source the local check
+skips. Set `WORTHWARD_JS_REPORT` to a JUnit output path to reproduce the CI
+verification with `python scripts/verify_platform_tests.py javascript "$WORTHWARD_JS_REPORT"`
+after running `./scripts/test_js.sh`.
+
+The report checks require each named case to pass exactly once. A skipped,
+missing, duplicate, errored or failing case blocks the workflow.
+
+## Synthetic broker imports in CI
+
+The six synthetic import scenarios run without original broker documents.
+Every quality plan excludes tests marked `private_broker`.
+
+The Linux job checks six named outcomes in the full pytest JUnit report with
+`scripts/verify_broker_replays.py`. Missing, duplicate, skipped or failed cases
+block the job. Run the same cases locally with Poppler's `pdftotext` installed.
+
+```bash
+./scripts/test.sh tests/python/services/test_synthetic_{futu,longbridge_hk,longbridge_sg}_import.py
+```
+
+| Synthetic source | Checks | Expected behavior |
+| --- | ---: | --- |
+| Futu HK monthly PDFs | 1 | Extract both months, combine trades, fees, a transfer and a dividend, and retain source identity. |
+| Longbridge HK TXT and XLSX | 3 | Scope calibrations to one broker and account, preserve cash rounding, and keep booking dates for 3,006 contracts even with sparse order history. |
+| Longbridge SG TXT and XLSX | 2 | Reconcile 56 cash entries with filled orders, reject the expired order, close both positions, and preserve both legs of each currency conversion across UTC midnight. |
+
+The files and SQLite evidence live in pytest temporary directories. The tests
+exercise the real file parsers and make no broker requests. They check importer
+behavior only. Original document provenance still requires local verification.
 
 ## Local broker file replays
 
@@ -54,11 +114,7 @@ With the variables set, run the six checks locally with private failure
 details hidden.
 
 ```bash
-./scripts/test.sh --tb=no --show-capture=no -W error \
-  tests/python/services/test_investment_import.py::InvestmentImportIntegrationTests::test_futuhk_statement_pdf_import_parses_trades_and_cash_flows \
-  tests/python/services/test_longbridge_import.py::LongbridgeHkImportTest \
-  tests/python/services/test_longbridge_sg_import.py::LongbridgeSgImportTests::test_source_files_replay_flat_tqqq_and_nvda_positions \
-  tests/python/services/test_longbridge_sg_import.py::LongbridgeSgImportTests::test_fund_details_booking_date_uses_new_york_convention_without_splitting_fx_legs
+./scripts/test.sh -m private_broker --tb=no --show-capture=no -W error
 ```
 
 The tests compare imported trades and cash flows with the regression
@@ -253,7 +309,7 @@ Report which affected boundaries were covered and any that remain untested.
 The repository report lock, isolated pytest stores, host E2E lock, and user-owned
 port `8688` boundary remain in force for every selection.
 
-Each hosted Python matrix job has a 90-minute budget for the complete gate.
+The Linux job has a 90-minute budget for setup and the complete gate.
 Slower runners can exceed one hour while tests continue making progress; this
 job budget preserves all model execution, individual test timeouts, assertions,
 and coverage thresholds.
@@ -882,7 +938,7 @@ Price comparison coverage verifies HK and KR Longbridge daily timestamps against
 
 Leveraged Rotation browser coverage includes integer-step allocation-limit bars, cross-asset bounds, centered interior and edge-aligned endpoint labels, foundation-token ownership, both Style tokens variants, generic causal trigger labels, untruncated Return window labels, collision-free zero/full-allocation handles, a single primary price curve with exact-time cross-asset trade-marker projection, and two muted-gray all-in equity references with matching one-pixel widths. Python coverage verifies that the primary decline uses the selected Return window, the leveraged exit gain starts at the actual next-open entry price, and a same-day post-entry exit signal remains executable at the following open. Research coverage also proves that pre-fold observations remain available for rolling warmup without permitting a trade before the scored fold begins. Both benchmarks use their own first open, aligned closes, residual cash, and dividend columns. The isolated CLI smoke run on 9 Sep 2026 completed two genetic-search trials using local QQQ/TQQQ history with separate validation and holdout evaluation. Objective coverage proves that `net-return` maps each fold's score directly to net return while the existing risk-adjusted default remains backward compatible. This is an integration check, not a recommended parameter set.
 
-Use Python 3.13 or newer. The shell wrappers support macOS and Linux;
+Run tests on Python 3.14. The shell wrappers support macOS and Linux.
 Windows Python commands are supported, but the Bash/fcntl quality gate requires
 WSL or a Unix host. No native PowerShell full gate is provided.
 
@@ -933,10 +989,12 @@ Install all runtime and development dependencies:
 ./scripts/setup_python.sh
 ```
 
-The minimum host interpreter version is Python `3.13`, with no upper version
-limit. CI versions are test coverage targets, not a runtime allowlist. On Windows,
-install the same dependencies with `py -3 -m pip install -r
-requirements.txt`.
+The app and training workers accept Python 3.14 or newer. CI, the local test
+launchers, and direct pytest runs use only Python 3.14. Ruff targets `py314`.
+On a host with multiple interpreters, set `WORTHWARD_PYTHON` to the Python 3.14
+executable before setup and testing. An incompatible override fails without
+falling back to `PATH`. On Windows, install the same dependencies with
+`py -3.14 -m pip install -r requirements.txt`.
 
 The requirements include explicit security-reviewed pins for transitive
 packages found by the dependency audit. The setup command upgrades the selected
@@ -994,20 +1052,22 @@ GitHub Actions runs this explicit `--full` command on every push and pull reques
 `.github/workflows/quality.yml`. The workflow uses the project Node.js version for
 first-party tests and Node.js 24-based `v7` releases of the official checkout, setup, and
 artifact actions.
-Each Python matrix job has a 90-minute budget for dependency installation and
-the complete gate. On 15 Sep 2026, the former 30-minute limit cancelled both
+The Linux job uploads `coverage.json` as `python-coverage-3.14`.
+Failed CI browser runs upload `test-results/` as the seven-day diagnostic
+artifact `playwright-failure-3.14`.
+
+## Historical CI timing
+
+On 15 Sep 2026, the former 30-minute limit canceled both
 matrix jobs after only 333 and 353 of 420 browser cases had completed; the
 GitHub check annotation explicitly reported the maximum execution time. The
 larger budget preserves the single-worker browser isolation and every test.
 On 16 Sep 2026, the first 60-minute-budget run completed the Python 3.13 matrix
 job successfully. Python 3.14 reached 422 of 423 browser cases before one test
 that serially covered two DRAM Price Field URLs exhausted its own 180-second
-limit during the second navigation. Each URL now runs as an independent test
-with the same assertions and its own 180-second bound. Post-change remote
-acceptance remains pending.
-Failed CI browser runs upload `test-results/` as a seven-day
-`playwright-failure-<python-version>` artifact. The artifact is
-diagnostic evidence, not a repository fixture.
+limit during the second navigation. Each URL was then split into an independent
+test with the same assertions and its own 180-second bound. Post-change remote
+acceptance was pending at the time.
 
 ## Historical coverage baseline
 

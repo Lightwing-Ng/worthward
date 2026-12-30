@@ -1,6 +1,6 @@
 # Worthward
 
-Documentation version: `v3.52.0`
+Documentation version: `v3.53.0`
 
 `Worthward` is a local-first Flask web app for comparing supported-market stock tickers and historical market caps, building weighted portfolios, simulating dollar-cost averaging, running single- and multi-ticker strategy backtests, and inspecting locally imported investment records from a server-rendered workspace backed by on-disk caches. Optional Longbridge connectivity powers protected live-trading workflows, while IBKR remains file-import-only.
 
@@ -45,22 +45,22 @@ read-compatible interfaces; the application writes only the Worthward names.
 
 ## Runtime requirements
 
-- Python `3.13` or newer
+- Python `3.14` or newer for the app and training, Python `3.14` for tests
 - Dependencies from `requirements.txt`
 - `pyarrow` for typed Arrow frames and explicit legacy Parquet interchange
 - Node.js `24.x` (at least `24.21.0`) for the JavaScript and browser quality gate
 - Optional Longbridge credentials for broker-backed market-data fallback
 - Yahoo Mail app password for SMTP alerts
 
-The supported launch and test workflows use host Python `3.13` or newer.
-Direct `python3` commands must resolve to Python `3.13` or newer.
-The helper scripts use the first supported `python3` or `python` on PATH.
-There is no upper version limit or pinned interpreter path.
+The helper scripts check `python3`, `python`, then `python3.14` on `PATH` and use
+the first interpreter that meets the command's requirements. An explicit
+`WORTHWARD_PYTHON` must meet the same requirements. Use Python 3.14 for setup
+to run both the app and the test suite in one environment.
 
 Keep the host interpreter on a maintained security patch. For the additional
 proxy-tunnel invalid-character safeguards described in the
 [urllib3 changelog](https://urllib3.readthedocs.io/en/stable/changelog.html),
-Python 3.13 and 3.14 require at least `3.13.14` and `3.14.5`, respectively.
+use at least `3.14.5` on the Python 3.14 line.
 Upgrading the dependencies alone does not patch the Python standard library.
 
 ## Quick start
@@ -71,10 +71,10 @@ Install dependencies into the selected host interpreter:
 ./scripts/setup_python.sh
 ```
 
-If your Python `3.13` or newer executable lives elsewhere, override it explicitly:
+To select a specific Python 3.14 installation, set the override explicitly:
 
 ```bash
-WORTHWARD_PYTHON=/absolute/path/to/python3 ./scripts/setup_python.sh
+WORTHWARD_PYTHON=/absolute/path/to/python3.14 ./scripts/setup_python.sh
 ```
 
 For a PEP 668 externally managed host Python, including Homebrew Python, the
@@ -93,9 +93,8 @@ Run the app from the project root with the selected interpreter:
 ./scripts/run_app.sh
 ```
 
-The launcher invokes Python `3.13` or newer. Direct `python3 main.py` is
-supported when `python3 --version` reports 3.13 or newer; otherwise the
-entrypoint exits with an explicit version error.
+Direct `python3 main.py` requires `python3` to resolve to Python 3.14 or newer.
+The entrypoint reports the detected version if it is too old.
 
 The local launcher uses `debug = true` from `config.toml`: Python source and
 configuration edits automatically restart the serving process. Template edits
@@ -112,8 +111,8 @@ On Windows PowerShell, install dependencies and launch with the Python
 Launcher for Windows:
 
 ```powershell
-py -3 -m pip install --upgrade -r requirements.txt
-py -3 main.py
+py -3.14 -m pip install --upgrade -r requirements.txt
+py -3.14 main.py
 ```
 
 The default server bind is:
@@ -535,11 +534,11 @@ or curl error `60` with `verify=False`; configure the corporate CA PEM instead.
 The focused offline regression command is documented in
 [the testing guide](docs/TESTING.md).
 
-After pulling a dependency update on Windows, refresh the active Python `3.13` or newer
+After pulling a dependency update on Windows, refresh the active Python `3.14`
 environment before launching the app:
 
 ```powershell
-py -3 -m pip install --upgrade -r requirements.txt
+py -3.14 -m pip install --upgrade -r requirements.txt
 ```
 
 ### Metadata and search caches
@@ -885,13 +884,13 @@ On Windows PowerShell, inspect the local ledger and any evidence sidecar before
 performing another broker import:
 
 ```powershell
-py -3 scripts/verify_investment_evidence.py
+py -3.14 scripts/verify_investment_evidence.py
 ```
 
 For a non-default ledger location, pass its ledger path explicitly:
 
 ```powershell
-py -3 scripts/verify_investment_evidence.py --store D:\worthward\settings_store\investment.sqlite3
+py -3.14 scripts/verify_investment_evidence.py --store D:\worthward\settings_store\investment.sqlite3
 ```
 
 If verification reports a missing or changed artifact, read-only startup remains
@@ -901,7 +900,7 @@ that directory, or the original broker export files, into a temporary Windows
 folder, safely materialize only exact manifest matches:
 
 ```powershell
-py -3 scripts/verify_investment_evidence.py --restore-from D:\worthward-evidence-recovery
+py -3.14 scripts/verify_investment_evidence.py --restore-from D:\worthward-evidence-recovery
 ```
 
 The recovery mode does not rewrite the ledger and does not overwrite an existing

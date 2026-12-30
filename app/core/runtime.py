@@ -1,13 +1,13 @@
 """Runtime compatibility helpers.
 
-Code version: v0.2.0
+Code version: v0.3.0
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 
-MINIMUM_PYTHON_VERSION = (3, 13)
+MINIMUM_PYTHON_VERSION = (3, 14)
 
 
 def require_supported_python(version_info: Sequence[int]) -> None:

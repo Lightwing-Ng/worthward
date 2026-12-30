@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Serialize composable quality checks and complete coverage runs.
 
-Code version: v1.1.0
+Code version: v1.2.0
 """
 
 from __future__ import annotations
@@ -40,9 +40,6 @@ def run(root: Path, command: list[str]) -> int:
 
 def main(argv: Sequence[str] | None = None) -> int:
     arguments = list(sys.argv[1:] if argv is None else argv)
-    if sys.version_info[:2] < (3, 13):
-        print("Python 3.13 or newer is required.", file=sys.stderr)
-        return 1
     plan = parse_plan(arguments)
     if plan.list_only:
         print(describe_plan(plan))

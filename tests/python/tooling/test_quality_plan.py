@@ -1,6 +1,6 @@
 """Behavioral checks for composable, scoped verification plans.
 
-Code version: v1.0.0
+Code version: v1.2.0
 """
 
 from __future__ import annotations
@@ -59,7 +59,7 @@ def test_default_plan_excludes_browsers_ml_and_global_coverage(quality_root: Pat
     assert plan.ml == "exclude"
     assert plan.full is False
     assert "-m" in command_for(plan, "python")
-    assert command_for(plan, "python")[-2:] == ("-m", "not ml")
+    assert command_for(plan, "python")[-2:] == ("-m", "not private_broker and not ml")
     assert command_for(plan, "js")[:2] == ("node", "--test")
     assert all(
         "--cov" not in argument and "coverage.json" not in argument
@@ -80,15 +80,28 @@ def test_groups_are_composed_deduplicated_and_ordered(quality_root: Path) -> Non
     assert command_for(plan, "e2e")[-1] == r"@ml\b"
 
 
+def test_only_the_split_ci_plan_excludes_macos_cases(quality_root: Path) -> None:
+    split = {"WORTHWARD_MACOS_CI_PASSED": "1"}
+    plan = make_plan(quality_root, "--full", environment=split)
+    assert command_for(plan, "python")[-2:] == ("-m", "not private_broker and not macos_ci")
+    selected = make_plan(quality_root, "--group", "python", "--ml", "include", environment=split)
+    assert command_for(selected, "python")[-2:] == ("-m", "not private_broker")
+
+
 def test_full_plan_retains_complete_coverage_and_includes_ml(quality_root: Path) -> None:
     plan = make_plan(
-        quality_root, "--full", environment={"WORTHWARD_COVERAGE_MINIMUM": "61"}
+        quality_root, "--full", environment={
+            "WORTHWARD_COVERAGE_MINIMUM": "61",
+            "WORTHWARD_PYTEST_REPORT": "runner temp/python.xml",
+        }
     )
 
     assert plan.groups == GROUP_ORDER
     assert plan.ml == "include"
     assert plan.full is True
     python_command = command_for(plan, "python")
+    assert python_command[-2:] == ("-m", "not private_broker")
+    assert "--junitxml=runner temp/python.xml" in python_command
     assert "--cov=app" in python_command
     assert "--cov=strategies" in python_command
     assert "--cov-report=json:coverage.json" in python_command
@@ -235,7 +248,7 @@ def test_ml_only_combines_with_python_and_browser_name_filters(quality_root: Pat
         "--python-k", "model", "--e2e-grep", "model|training",
     )
 
-    assert command_for(plan, "python")[-4:] == ("-m", "ml", "-k", "model")
+    assert command_for(plan, "python")[-4:] == ("-m", "not private_broker and ml", "-k", "model")
     pattern = command_for(plan, "e2e")[-1]
     assert re.search(pattern, "chromium model renders @ml")
     assert re.search(pattern, "chromium training @ml")
@@ -243,11 +256,11 @@ def test_ml_only_combines_with_python_and_browser_name_filters(quality_root: Pat
     assert re.search(pattern, "chromium metrics @ml") is None
 
 
-def test_ml_include_has_no_exclusion_filters(quality_root: Path) -> None:
+def test_ml_include_only_excludes_local_broker_replays(quality_root: Path) -> None:
     plan = make_plan(quality_root, "--group", "python,e2e", "--ml", "include")
 
     assert command_for(plan, "python") == (
-        sys.executable, "-m", "pytest", "-q", "tests/python",
+        sys.executable, "-m", "pytest", "-q", "tests/python", "-m", "not private_broker",
     )
     assert command_for(plan, "e2e") == (str(quality_root / "scripts/test_e2e.sh"),)
 
@@ -301,7 +314,7 @@ def test_list_plan_never_locks_checks_dependencies_or_executes(
     assert quality_checks.execute_plan(make_plan(quality_root, "--group", "python", "--list")) == 0
     output = capsys.readouterr().out
     assert "Groups: python" in output
-    assert "pytest -q tests/python -m 'not ml'" in output
+    assert "pytest -q tests/python -m 'not private_broker and not ml'" in output
     assert "Suite-wide coverage: disabled; existing reports preserved" in output
 
 
