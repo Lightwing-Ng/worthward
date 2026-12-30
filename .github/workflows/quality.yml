@@ -1,4 +1,4 @@
-# Code version: v1.6.0
+# Code version: v1.6.1
 
 name: Quality gate
 
@@ -36,10 +36,6 @@ jobs:
         env:
           PYTORCH_ENABLE_MPS_FALLBACK: '0'
         run: |
-          # The application pin rejects this virtual GPU (pytorch/pytorch#202529).
-          # Keep the compatibility wheel local to this step and check its dependencies.
-          python -m pip install --no-deps --target "$RUNNER_TEMP/mps" torch==2.16.0
-          export PYTHONPATH="$RUNNER_TEMP/mps"
           python -m pip check
           python -m pytest -v -m 'macos_ci and ml and not private_broker' --junitxml="$RUNNER_TEMP/mps.xml"
           python scripts/verify_platform_tests.py mps "$RUNNER_TEMP/mps.xml"
