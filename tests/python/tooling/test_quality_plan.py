@@ -1,6 +1,6 @@
 """Behavioral checks for composable, scoped verification plans.
 
-Code version: v1.1.0
+Code version: v1.2.0
 """
 
 from __future__ import annotations
@@ -78,6 +78,14 @@ def test_groups_are_composed_deduplicated_and_ordered(quality_root: Path) -> Non
     assert plan.groups == ("python-lint", "python", "e2e")
     assert "--grep-invert" in command_for(plan, "e2e")
     assert command_for(plan, "e2e")[-1] == r"@ml\b"
+
+
+def test_only_the_split_ci_plan_excludes_macos_cases(quality_root: Path) -> None:
+    split = {"WORTHWARD_MACOS_CI_PASSED": "1"}
+    plan = make_plan(quality_root, "--full", environment=split)
+    assert command_for(plan, "python")[-2:] == ("-m", "not private_broker and not macos_ci")
+    selected = make_plan(quality_root, "--group", "python", "--ml", "include", environment=split)
+    assert command_for(selected, "python")[-2:] == ("-m", "not private_broker")
 
 
 def test_full_plan_retains_complete_coverage_and_includes_ml(quality_root: Path) -> None:
