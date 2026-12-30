@@ -1,6 +1,6 @@
 # Compatibility routes and reserved source
 
-Documentation version: `v1.5.0`
+Documentation version: `v1.6.0`
 
 This document separates supported compatibility behavior from obsolete
 renderers. Compatibility is a tested redirect or normalization contract, not a
@@ -114,8 +114,9 @@ account-page importer.
 Web and durable training processes may use different installed Python interpreters.
 The training CLI can replace its interpreter before creating run output when an
 explicit GPU request cannot use the web process's environment. Candidates must
-support Python 3.13 or newer, import the project, and confirm MPS/CUDA execution.
+run Python 3.14 or newer, import the project, and confirm MPS/CUDA execution.
 Set `WORTHWARD_TRAINING_PYTHON` to require a particular environment. Existing
-training records and process identifiers are preserved; Auto/CPU are unaffected.
+training records and process identifiers are preserved. LSTM Auto and CPU keep
+the launching interpreter, which must meet the same Python minimum.
 The current English overview heading is upgraded in cached page shells while
 custom and localized headings remain under their normal label configuration.
