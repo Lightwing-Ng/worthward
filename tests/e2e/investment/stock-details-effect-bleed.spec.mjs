@@ -1,4 +1,4 @@
-/* Code version: v1.4.11
+/* Code version: v1.4.12
  * The inline Holdings share drawer follows its owning row.
  */
 import {expect, test} from '@playwright/test';
@@ -569,6 +569,24 @@ test('keeps the clicked ticker visible when switching after scrolling past an ex
     await expectHoldingsReady(page);
     await expect(page.locator('#workspace_modal_overlay')).toBeHidden();
     await page.evaluate(() => document.fonts.ready);
+    // Releasing the temporary surface height queues a splitter reflow that
+    // can reveal DRAM again. Let it finish before the one manual scroll.
+    await expect.poll(() => page.evaluate(async () => {
+        const surface = document.querySelector('#investment_view_surface');
+        const detail = surface.querySelector('tr[data-investment-holding-detail="DRAM"]');
+        const reveal = detail?.querySelector('.investment-holding-detail-reveal');
+        const canvas = detail?.querySelector('.investment-stock-details-price-chart-canvas');
+        const ready = () => !surface.style.height && !surface.style.overflow
+            && canvas?.isConnected && window.Chart?.getChart(canvas)
+            && reveal?.getAnimations().length === 0;
+        if (!ready()) return false;
+        const height = detail.getBoundingClientRect().height;
+        for (let frame = 0; frame < 2; frame++) {
+            await new Promise(requestAnimationFrame);
+            if (!ready() || detail.getBoundingClientRect().height !== height) return false;
+        }
+        return true;
+    })).toBe(true);
     await aaplRow.evaluate((row) => {
         const viewport = row.closest('.investment-holdings-table-scroll');
         const header = viewport.parentElement.querySelector(':scope > [data-table-header]');
