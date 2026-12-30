@@ -1,4 +1,4 @@
-"""Shared pytest fixtures for Flask integration tests. Code version: v1.4.1."""
+"""Shared pytest fixtures for Flask integration tests. Code version: v1.5.0."""
 
 from __future__ import annotations
 
@@ -10,8 +10,14 @@ import pytest
 from flask import Flask
 from flask.testing import FlaskClient
 
+from scripts.quality_plan import require_test_python
 from scripts.ui_test_environment import isolate_test_environment
 from tests.support.archived_test_files import is_archived_test_copy
+
+try:
+    require_test_python()
+except ValueError as exc:
+    raise pytest.UsageError(str(exc)) from exc
 
 # Configure the settings store before importing the application so every module-level
 # derived path remains isolated for the complete pytest process.

@@ -1,4 +1,4 @@
-# Code version: v1.5.0
+# Code version: v1.6.0
 
 name: Quality gate
 
@@ -15,18 +15,14 @@ concurrency:
 
 jobs:
   macos:
-    name: Python ${{ matrix.python-version }} Apple MPS and case-insensitive paths
+    name: Python 3.14 Apple MPS and case-insensitive paths
     runs-on: macos-26
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        python-version: ['3.13', '3.14']
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
-          python-version: ${{ matrix.python-version }}
+          python-version: '3.14'
           cache: pip
       - run: python -m pip install -r requirements.txt
       - name: Check CPU inference and both protected output paths with the application dependencies
@@ -50,29 +46,25 @@ jobs:
 
   check:
     # Fail closed on missing macOS results. After macOS succeeds, let a
-    # newer commit cancel the long Linux runs via the concurrency group.
+    # newer commit cancel the long Linux run via the concurrency group.
     needs: macos
     if: ${{ !cancelled() || needs.macos.result != 'success' }}
-    name: Python ${{ matrix.python-version }}, JavaScript, and browser checks
+    name: Python 3.14, JavaScript, and browser checks
     runs-on: ubuntu-latest
     # Preserve the complete gate on slower hosted runners, including real models.
     timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        python-version: ['3.13', '3.14']
 
     steps:
-      - name: Require both macOS checks to pass
+      - name: Require the macOS job to pass
         run: test "${{ needs.macos.result }}" = success
 
       - name: Check out repository
         uses: actions/checkout@v7
 
-      - name: Set up Python ${{ matrix.python-version }}
+      - name: Set up Python
         uses: actions/setup-python@v7
         with:
-          python-version: ${{ matrix.python-version }}
+          python-version: '3.14'
           cache: pip
 
       - name: Install Python dependencies
@@ -157,7 +149,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: python-coverage-${{ matrix.python-version }}
+          name: python-coverage-3.14
           path: coverage.json
           if-no-files-found: warn
 
@@ -165,7 +157,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: playwright-failure-${{ matrix.python-version }}
+          name: playwright-failure-3.14
           path: test-results/
           if-no-files-found: ignore
           retention-days: 7

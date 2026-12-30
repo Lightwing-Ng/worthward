@@ -1,6 +1,6 @@
 # Documentation map and repository ownership
 
-Documentation version: `v1.7.0`
+Documentation version: `v1.7.1`
 
 This file is the entrypoint for project documentation. It defines which files
 are authoritative, which records are historical, and how local artifacts must
@@ -39,6 +39,9 @@ the same change.
 historical record. It can explain why a change was made, but it is not a current
 implementation contract. Git history is the authority for deleted historical
 files and superseded code.
+
+The [Vibe symbol guide](vibe-symbols/README.md) maps control states to
+existing symbols and optional design candidates.
 
 Component documentation applies only within its directory:
 

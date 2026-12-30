@@ -1,0 +1,31 @@
+id	label	symbol	page	controls	related_assets	family	macOS	iOS	evidence	guidance	sha256
+X001	Unlocked	lock.open.fill	4	D57	P01 P03	access	11.0	13.0	source-context	Show only after a successful unlock.	70f9dcfa161821b123805160bcda833ec05f496c1187149261d21b02743bca89
+X002	Approval pending	lock.badge.clock.fill	4	D57	P01 P03	access	14.0	17.0	source-context	Keep the waiting state until a reply arrives.	02908cda332cbeae5b37da25cf8cff83e099db95c9302631a6bae275cf549f80
+X003	Access denied	lock.badge.xmark.fill	4	D57	P03 P06	access	26.0	26.0	source-context	Use for explicit rejection only.	9ff2fa0bf532c565900081c7dd8e624b3f95039eb3c0a2366bf6317b80d3486e
+X005	Verified	checkmark.shield.fill	4	-	P06	access	11.0	13.0	source-context	Name the account or permission checked.	98f43d11b7b03289fb0ca0d2964bd24e4cf4c02b81122599ebfa56802e7c4d0d
+X006	Verification failed	xmark.shield.fill	4	-	P06	access	11.0	13.0	source-context	Show the reason and offer a recheck.	79642d484df213152049c2aca8629b2d4d574ad2237dc40d0161d92973941b1d
+X008	Reveal values	eye.fill	4	D65	P05	sensitive_values	11.0	13.0	source-context	Pair with Mask in a private preview.	02d7f052382529922d8dba540e3a32eceae049b7b7d7758af6a9456bf9e40a13
+X011	Service unreachable	network.slash	5	-	E10	connection	14.0	17.0	source-context	Preserve the last known task state.	8136f5f09a1b2904fde8d266b23c2015771e7c13552b02d1fb77f59e3ab54c16
+X012	Sync interrupted	exclamationmark.arrow.trianglehead.2.clockwise.rotate.90	5	D28 D39	-	connection	15.0	18.0	source-context	Check the stored revision before retrying.	e16f6ee39bd353c0cb0e950c80959d6f1b23310c9d93b80db55460c7749dfa14
+X013	Local store	externaldrive.fill	5	D23 D29	F04	storage	11.0	14.0	source-context	Identify the store before a status check.	dc0e1df4495074a053f28629a17ae7c3d0ac6bd420bf8aaac0e6f4c4876d9fbc
+X014	Incomplete store	externaldrive.fill.badge.exclamationmark	5	D23 D29	F04	storage	13.0	16.0	source-context	Say which data is short or out of date.	60662231f475f76eb96240ead41fe90ebd9b58ca290984e8b119b2b48e73e842
+X033	Filter active	line.3.horizontal.decrease.circle.fill	8	D13 D29	T03	filter	12.0	15.0	source-context	Keep the chosen value visible.	9fd73e60d393be1aefbd9a11f55561e1e964626d4512fb2416259b40eee0bfea
+X034	Page ranges	ellipsis	8	D30	V01 V02	pagination	11.0	13.0	source-context	Open hidden ranges. Select the nearest page.	87052434ef9a22321c6b021fb752cd0dfa4dc397721df4650c97bf4beca1725b
+X035	Choose date	calendar	8	D50	C07 C08	calendar	11.0	13.0	source-context	Open the calendar for the named field.	a201a0bf8a71d9c828ea716f9ba3314a0c53c1b6bcee2c703efa6d0d29f4a546
+X036	Language	character.bubble	8	D01	G02b G03b	language	11.3	14.5	source-context	Keep language separate from appearance.	e77edbb7952ae7f0046ea859882ade9fdc1c09ede8fd9ba6bffcfe9109fa32e3
+X041	Delayed quote	chart.bar.xaxis.ascending.badge.clock	9	D25 D31 D34	R07	quote_age	14.0	17.0	source-context	Include the observation time. Never pulse.	457c0b1b462e6eabfdf73355f51caa56c765e8800ade583883071b9c8216cb1f
+X042	Last available	clock.badge.exclamationmark	9	D25 D31 D34	C01	quote_age	12.0	15.0	source-context	Show the timestamp of the last observation.	87654d2da3c63d70d65a715008641f7d7f189e1d208db018c83d45e35b2af38a
+X043	Market closed	calendar.badge.lock	9	D25 D31	C06	quote_age	26.0	26.0	source-context	Identify the market and trading session.	8652f7e7d1eef8a0a2427e8f9592508ec1e7cded129d3d8d67873f2c633c82fc
+X044	No observation	clock.badge.questionmark	9	D31 D34	C01	quote_age	13.0	16.0	source-context	Keep missing values distinct from zero.	682893d0e62abece82353bf0f3de4f335fc5f9bee2f4c8429dfcb5a580e1bd32
+X045	Deposit	arrow.down.left.circle.fill	9	D29 D46	E05	cash_flow	11.0	13.0	source-context	Read direction from the ledger account.	61b27738bd5dfc5282b5ad82c6152ef169aafa4507b760ff5d9596c953055e2e
+X046	Withdrawal	arrow.up.right.circle.fill	9	D29 D46	E05	cash_flow	11.0	13.0	source-context	Preserve the amount and its sign.	f161fdd84598026c01560f916dfd5c08be69197f756038ce3e725e82d1426429
+X047	Allocation view	chart.pie	9	D32 D33	R06	allocation	11.0	13.0	source-context	Use the outline before selecting the view.	6fe3032fd1c3088769139046028b56d51e57073bde3f8baa0e93a016f1a0f37a
+X048	Link evidence	link.badge.plus	9	D29	F15	matching	11.0	14.0	source-context	Select a matching transfer or expense.	51f155507978a237cec8232866595f5c00e4deb229aba06fd5235cf40bcaca9a
+X049	Cash	banknote	10	D56	-	payment	11.0	14.0	source-context	Name the currency of the cash item.	219501ea55161d99332794f846d5639750b660ad5285ad5e6a5fa73fb5902501
+X050	Wallet	wallet.bifold	10	D56	-	payment	15.0	18.0	source-context	Identify the container holding the cash.	814ebcace089ca374add913600c7e2a8b055a8a0a9139f751e17036352dede3f
+X051	Payment card	creditcard	10	D39	P01	payment	11.0	13.0	source-context	Keep the card type in the label.	155be4a031bd4ccb147cba1e305519d97556daec105af687a325523e160a9de3
+X052	Card rewards	creditcard.rewards	10	D55	E13	credit	26.0	26.0	source-context	Separate reward cash from a purchase.	25a8a62b57ba3f959320a28b46adb5353deea122a3d0afb273f1eb9536c78ab9
+X053	Check card input	creditcard.trianglebadge.exclamationmark	10	D39 D40	S15	credit	12.0	15.0	source-context	Keep mixed captures intact for correction.	55e22d53c696abaec53df6591e95fc48f9967a0fb69ca73c18d5334008963db3
+X056	Receipt	receipt	10	D39 D46	P10	payment	15.2	18.2	source-context	Keep the posted total and source together.	72a94bad7fcb3090db790b3015f4cfe742fff048233da2ee2ca5334e60313318
+X083	Card repayment	creditcard.arrow.trianglehead.2.clockwise.rotate.90	14	D39 D55	E05	credit	26.0	26.0	source-context	Keep a repayment separate from a purchase.	108f5058f959a0f757ab209f2941ff09298e8997c9bdf2bdc99346a270e7ae80
+X085	Statement	text.page	14	D39	P10	records	15.0	18.0	source-context	Use for a report that contains many entries.	1016760f8d138df32e8066b81270c597f7678c7c473c33b7eb3570e163d926b6

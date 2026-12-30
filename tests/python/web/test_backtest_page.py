@@ -1,7 +1,7 @@
 """
 Tests for backtest page defaults and rendering.
 
-Code version: v0.23.5
+Code version: v0.23.6
 - Added: Exercise escaped template attributes and the DCA history wrapper.
 - Fixed: Pin the 1m lookback start so fixed-date intraday fixtures do not age out
   of the six-month window as the calendar advances.
@@ -1443,6 +1443,7 @@ class BacktestPageTests(unittest.TestCase):
         report = response.get_data(as_text=True)
         self.assertEqual(response.status_code, 200)
         self.assertIn("## Backtest Report: QQQ / TQQQ", report)
+        self.assertIn("Python >=3.14", report)
         self.assertIn(
             "| No. | Date time | Ticker | Side | Price | Quantity | Realized P&L | Unrealized P&L | Cash | Market value | Equity |",
             report,
