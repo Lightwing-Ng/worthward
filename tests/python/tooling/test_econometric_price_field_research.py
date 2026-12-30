@@ -1,4 +1,4 @@
-"""Econometric Price Field provenance CLI contracts. Code version: v1.0.2."""
+"""Econometric Price Field provenance CLI contracts. Code version: v1.0.3."""
 
 from __future__ import annotations
 
@@ -146,6 +146,7 @@ def test_store_outputs_are_refused_before_data_access(root, mode, monkeypatch, c
     assert not output.exists()
 
 
+@pytest.mark.macos_ci
 def test_case_variant_output_cannot_reach_a_protected_store(tmp_path, monkeypatch, capsys):
     store = tmp_path / "store"
     store.mkdir()

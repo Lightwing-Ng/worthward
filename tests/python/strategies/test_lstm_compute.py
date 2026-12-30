@@ -1,4 +1,4 @@
-"""LSTM compute backend and causality tests. Code version: v1.6.3."""
+"""LSTM compute backend and causality tests. Code version: v1.6.4."""
 
 from __future__ import annotations
 
@@ -333,6 +333,7 @@ class LstmComputeTests(unittest.TestCase):
         self.assertTrue(np.isfinite(first[50]) or np.isnan(first[50]))
 
     @pytest.mark.ml
+    @pytest.mark.macos_ci
     def test_confirmed_gpu_walk_forward_reports_mps_not_the_request(self) -> None:
         capabilities = detect_lstm_capabilities()
         if not capabilities["mps"]["confirmed"]:

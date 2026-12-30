@@ -1,6 +1,6 @@
 """Regression tests for Longbridge SG file imports.
 
-Code version: v0.5.3
+Code version: v0.6.1
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ from io import BytesIO
 from unittest.mock import patch
 from zipfile import ZIP_DEFLATED, ZipFile
 
+import pytest
 from openpyxl import Workbook, load_workbook
 
 import app.services.investment_import as investment_import_service
@@ -26,6 +27,7 @@ from app.services.investment_import import (
     _replay_holdings,
     build_investment_payload_from_longbridge_sg_files,
 )
+from tests.factories.longbridge import Order, history_orders_workbook
 from tests.support.investment_import.private_broker_files import longbridge_files
 
 
@@ -140,6 +142,7 @@ class LongbridgeSgImportTests(unittest.TestCase):
         )
         return payload, fund_text, workbook
 
+    @pytest.mark.private_broker
     def test_source_files_replay_flat_tqqq_and_nvda_positions(self) -> None:
         payload, fund_text, workbook = self._source_replay()
         replayed = _replay_holdings(payload["transactions"])
@@ -252,6 +255,7 @@ class LongbridgeSgImportTests(unittest.TestCase):
             self.assertEqual(row["booking_date"], booking_date)
             self.assertTrue(str(row["time"]))
 
+    @pytest.mark.private_broker
     def test_fund_details_booking_date_uses_new_york_convention_without_splitting_fx_legs(self) -> None:
         payload, _, _ = self._source_replay()
         target_amounts = {"-600.00", "76.62", "79.24", "-103.90"}
@@ -303,108 +307,17 @@ def _reference_order_ids(workbook: bytes) -> tuple[str, str]:
 
 
 def _build_history_orders_workbook_bytes() -> bytes:
-    workbook = Workbook()
-    orders_sheet = workbook.active
-    orders_sheet.title = "Orders"
-    orders_sheet.append([
-        "Order Status",
-        "Market",
-        "Symbol",
-        "Stock Name",
-        "Direction",
-        "Order Type",
-        "Quantity",
-        "Price",
-        "Trigger Price",
-        "Currency",
-        "Order Time",
-        "Avg Price",
-        "Executed Qty",
-        "Turnover",
-        "Remaining Orders",
-        "Canceled/Invalid Orders",
-        "Validity",
-        "Session",
-        "Trigger Status",
-        "Order No.",
-        "Reason",
+    return history_orders_workbook([
+        Order(
+            "TEST-ORDER-SG-001", "TQQQ", "Buy", 1, "78.50",
+            "2024-11-15 00:57:36 ET", "2024-11-15 01:12:24 ET",
+            stock_name="Proshares UltraPro QQQ", session="Overnight Trading",
+        ),
+        Order(
+            "TEST-ORDER-SG-002", "NVDA", "Sell", 1, "142.00",
+            "2025-02-19 09:00:38 ET", status="Expired", stock_name="NVIDIA",
+        ),
     ])
-    orders_sheet.append([
-        "Filled",
-        "US",
-        "TQQQ",
-        "Proshares UltraPro QQQ",
-        "Buy",
-        "Limit",
-        1,
-        78.5,
-        "--",
-        "USD",
-        "2024-11-15 00:57:36 ET",
-        78.5,
-        1,
-        78.5,
-        0,
-        0,
-        "Valid for the day",
-        "Overnight Trading",
-        "Untriggered",
-        "TEST-ORDER-SG-001",
-        "Execution of 1",
-    ])
-    orders_sheet.append([
-        "Expired",
-        "US",
-        "NVDA",
-        "NVIDIA",
-        "Sell",
-        "Limit",
-        1,
-        142.0,
-        "--",
-        "USD",
-        "2025-02-19 09:00:38 ET",
-        0,
-        0,
-        0,
-        0,
-        1,
-        "Valid for the day",
-        "RTH+Pre/Post-Mkt",
-        "Untriggered",
-        "TEST-ORDER-SG-002",
-        None,
-    ])
-
-    trade_log_sheet = workbook.create_sheet("Trade Log")
-    trade_log_sheet.append([
-        "Order No.",
-        "Market",
-        "Symbol",
-        "Stock Name",
-        "Direction",
-        "Time",
-        "Order Status",
-        "Price",
-        "Quantity",
-        "Message",
-    ])
-    trade_log_sheet.append([
-        "TEST-ORDER-SG-001",
-        "US",
-        "TQQQ",
-        "Proshares UltraPro QQQ",
-        "Buy",
-        "2024-11-15 01:12:24 ET",
-        "Filled",
-        78.5,
-        1,
-        "Execution of 1",
-    ])
-
-    buffer = BytesIO()
-    workbook.save(buffer)
-    return buffer.getvalue()
 
 
 if __name__ == "__main__":
