@@ -1,17 +1,21 @@
 """Keep the test process independent of local accounts and application state.
 
-Code version: v1.0.1
+Code version: v1.0.2
 """
 
 from __future__ import annotations
 
 from collections.abc import MutableMapping
 from pathlib import Path
+import site
 import sys
 
 
 def isolate_test_environment(environment: MutableMapping[str, str], home: Path) -> None:
-    """Preserve the installed browser binaries while replacing profile and data roots."""
+    """Keep installed test dependencies while replacing profile and data roots."""
+    # Homebrew setup uses the user site. Changing HOME would hide it from child Python processes.
+    if site.ENABLE_USER_SITE and site.getusersitepackages() in sys.path:
+        environment.setdefault("PYTHONUSERBASE", site.getuserbase())
     if sys.platform == "darwin":
         cache = Path.home() / "Library/Caches"
     elif sys.platform == "win32":
