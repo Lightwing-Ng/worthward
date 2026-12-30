@@ -1,6 +1,6 @@
 # Shared UI workflow
 
-Documentation version: `v1.5.5`
+Documentation version: `v1.5.6`
 
 This is the public entrypoint for shared visual and interaction work. A private
 sibling synchronization ledger may exist in a maintainer checkout, but it is not
@@ -178,3 +178,9 @@ verify the production DOM at desktop and narrow widths in every applicable proje
 
 Before handoff, report exact commands, pass/fail counts, live verification, and any
 unrelated failures. Update the central ledger only after every applicable project has evidence.
+
+## Symbol reference
+
+Use the [Vibe symbol guide](vibe-symbols/README.md) to look up control
+states, design candidates and source locations. Reserve IDs are proposals.
+The running interface continues to use its existing assets.
