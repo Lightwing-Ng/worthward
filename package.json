@@ -13,6 +13,6 @@
     "test": "npm run test:js && npm run test:e2e"
   },
   "devDependencies": {
-    "@playwright/test": "1.66.0"
+    "@playwright/test": "1.66.1"
   }
 }
