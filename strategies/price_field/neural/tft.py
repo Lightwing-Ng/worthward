@@ -7,12 +7,14 @@ attributes; they are model intercepts, not invented asset metadata. The common
 Gaussian head is a Worthward adaptation of TFT's original quantile head.
 
 Primary reference: https://arxiv.org/abs/1912.09363
-Code version: v1.0.1
+Code version: v1.0.2
 """
 
 from __future__ import annotations
 
 import math
+import platform
+import sys
 from typing import Any
 
 
@@ -47,6 +49,11 @@ def make_tft_model(
     features = channels // 2
     heads = next(candidate for candidate in (4, 2, 1) if hidden % candidate == 0)
     attention_width = hidden // heads
+    single_cpu_lstm_bug = (
+        sys.platform == "darwin"
+        and platform.machine() == "arm64"
+        and torch.__version__.split("+", 1)[0] == "2.16.0"
+    )
 
     class GatedResidualNetwork(nn.Module):
         def __init__(self, input_width, output_width=hidden, *, context=False):
@@ -149,6 +156,26 @@ def make_tft_model(
             nn.init.normal_(self.head.weight, std=0.01)
             nn.init.zeros_(self.head.bias)
 
+        def _local_sequence(self, observed, future, initial_state):
+            # pytorch/pytorch#210121: oneDNN cannot run a single CPU sequence
+            # without gradients. Keep the workaround local to the two LSTMs
+            # so concurrent requests retain their normal backend settings.
+            single = (
+                single_cpu_lstm_bug
+                and observed.device.type == "cpu"
+                and observed.size(0) == 1
+                and not torch.is_grad_enabled()
+            )
+            if single:
+                observed = observed.expand(2, -1, -1)
+                future = future.expand(2, -1, -1)
+                initial_state = tuple(value.expand(-1, 2, -1).contiguous() for value in initial_state)
+            past_local, state = self.encoder(observed, initial_state)
+            future_local, _ = self.decoder(future, state)
+            if single:
+                return past_local[:1], future_local[:1]
+            return past_local, future_local
+
         def forward(self, values):
             if values.ndim != 3 or tuple(values.shape[1:]) != (lookback, channels):
                 raise ValueError(f"TFT expects [batch, {lookback}, {channels}] observations and masks.")
@@ -163,8 +190,7 @@ def make_tft_model(
                 self.hidden_context(neutral).unsqueeze(0).contiguous(),
                 self.cell_context(neutral).unsqueeze(0).contiguous(),
             )
-            past_local, state = self.encoder(observed, initial_state)
-            future_local, _ = self.decoder(future, state)
+            past_local, future_local = self._local_sequence(observed, future, initial_state)
             local = self.local_gate(
                 torch.cat((past_local, future_local), dim=1),
                 torch.cat((observed, future), dim=1),
