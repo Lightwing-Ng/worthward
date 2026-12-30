@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Plan composable checks without importing their optional dependencies.
 
-Code version: v1.2.0
+Code version: v1.3.0
 """
 
 from __future__ import annotations
@@ -246,6 +246,12 @@ def build_plan(
     return QualityPlan(root, tuple(checks), ml, options.full, options.list_only)
 
 
+def require_test_python() -> None:
+    """Use the same Python minor for direct pytest runs and both gate entrypoints."""
+    if sys.version_info[:2] != (3, 14):
+        raise ValueError("Worthward tests require Python 3.14.")
+
+
 def parse_plan(
     argv: Sequence[str] | None = None,
     *,
@@ -255,6 +261,7 @@ def parse_plan(
     parser = argument_parser()
     options = parser.parse_args(argv)
     try:
+        require_test_python()
         return build_plan(options, python=python, environment=environment)
     except ValueError as exc:
         parser.error(str(exc))

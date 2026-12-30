@@ -1,6 +1,6 @@
 # Neural Price Field research
 
-Documentation version: `v1.5.0`
+Documentation version: `v1.6.0`
 
 ## Scope and model evidence
 
@@ -209,8 +209,8 @@ state stays outside market, settings, and investment stores.
 `Auto` for these models probes actual PyTorch MPS, then CUDA, then CPU.
 Explicit `GPU` fails closed when acceleration cannot run. The runtime bridge can
 use an installed compatible Python interpreter when the application interpreter
-does not have PyTorch; Python 3.13 or newer is required without an upper minor
-version cap. `WORTHWARD_TRAINING_PYTHON` can select that environment. The bridge
+does not have PyTorch. Both interpreters require Python 3.14 or newer.
+`WORTHWARD_TRAINING_PYTHON` can select the worker environment. The bridge
 uses owned subprocesses and pipes, preserving progress and cancellation.
 Backend metadata reports the actual device; CPU fallback is never labeled GPU.
 See the [official PyTorch MPS documentation](https://docs.pytorch.org/docs/main/notes/mps.html).

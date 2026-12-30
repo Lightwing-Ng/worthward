@@ -1,6 +1,6 @@
 """Build the pages settings web-runtime context.
 
-Code version: v0.6.0
+Code version: v0.6.1
 """
 
 from __future__ import annotations
@@ -723,7 +723,7 @@ def build_pages_settings_context(context: dict[str, object]) -> dict[str, object
                     "",
                     "5. **Output Format**:",
                     "   - Provide ONLY the Python code block. No surrounding markdown explanations.",
-                    "   - The code must be pristine, strictly typed (Python >=3.13), and adhere to standard Black formatting.",
+                    "   - The code must be pristine, strictly typed (Python >=3.14), and adhere to standard Black formatting.",
                     "",
                     "### Gold Standard Reference (MACD Strategy)",
                     "```python",
