@@ -1,6 +1,6 @@
 # Testing guide
 
-Documentation version: `v1.110.0`
+Documentation version: `v1.110.1`
 
 ## Isolated UI regression gate
 
@@ -46,11 +46,12 @@ PYTORCH_ENABLE_MPS_FALLBACK=0 python -m pytest -v -m 'macos_ci and ml and not pr
 python scripts/verify_platform_tests.py mps "$report_dir/mps.xml"
 ```
 
-PyTorch 2.15 [rejects the hosted Metal device](https://github.com/pytorch/pytorch/issues/202529).
-CI installs PyTorch 2.16.0 into a temporary directory and adds it to
-`PYTHONPATH` only for the hosted GPU step. Keep the application pin for
-physical Macs and CPU inference. The macOS job also checks single-sample
-TFT inference with the application pin before loading the GPU wheel.
+The CPU and Metal checks use the same PyTorch pin from `requirements.txt`.
+On Apple Silicon, [PyTorch 2.16.0 cannot run single-sample CPU LSTM inference
+without gradients](https://github.com/pytorch/pytorch/issues/210121). TFT passes
+two views of the same sequence through the encoder and decoder in this case
+and keeps the first result. The macOS job compares single-origin predictions
+with batched predictions before running the Metal training check.
 
 The Linux job requires the macOS job to pass before setting
 `WORTHWARD_MACOS_CI_PASSED=1` to exclude these three cases from the
