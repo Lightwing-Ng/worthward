@@ -1,4 +1,4 @@
-"""Resolve a verified PyTorch runtime for neural Price Fields. Code version: v1.0.0."""
+"""Resolve a verified PyTorch runtime for neural Price Fields. Code version: v1.1.0."""
 
 from __future__ import annotations
 
@@ -16,8 +16,8 @@ def select_price_field_python(backend: str, project_root: Path) -> str:
         raise ValueError("Unknown neural compute backend.")
     probe = """
 import json, sys
-if sys.version_info < (3, 13):
-    raise SystemExit(2)
+from app.core.runtime import require_supported_python
+require_supported_python(sys.version_info)
 import torch
 device = 'cpu'
 if sys.argv[1] != 'CPU':
@@ -53,7 +53,7 @@ print(json.dumps({'device': device}))
             continue
     if backend == "Auto" and cpu:
         return cpu
-    raise RuntimeError("Neural Price Field training requires Python 3.13+ with working PyTorch"
+    raise RuntimeError("Neural Price Field training requires Python 3.14+ with working PyTorch"
                        + (" MPS or CUDA." if backend == "GPU" else ".")
                        + " Set WORTHWARD_TRAINING_PYTHON to a compatible environment.")
 
