@@ -1,0 +1,43 @@
+id	name	page	style_token	assets	reserve	decision
+D01	Circular icon button	4	circular-icon-button	G06	X036	candidate
+D02	Sidebar dock	4	-	V12 E01 G04	-	reuse
+D03	Global theme toggle	5	-	G02b G03b	-	reuse
+D04	Frosted glass	5	-	-	-	no-extra-symbol
+D05	Workspace shell	6	-	G01 G02b V12 E01	-	reuse
+D06	Style token inspector	7	-	G06 G10 V05 V06	-	reuse
+D07	Primary button	8	primary-button	-	-	no-extra-symbol
+D08	Secondary button	8	secondary-button	-	-	no-extra-symbol
+D09	Switch	8	switch	-	-	no-extra-symbol
+D10	Segmented control	8	segmented-control	-	-	no-extra-symbol
+D12	Shared select dropdown	9	shared-select-dropdown	G16 S05	-	reuse
+D13	Shared select filter	9	shared-select-filter	G16	X033	candidate
+D16	Text input control	10	text-input-control	G08	-	reuse
+D17	Ticker input control	10	ticker-input-control	G08	-	reuse
+D18	Ticker identity row	10	ticker-identity-row	-	-	no-extra-symbol
+D19	Shared select rounded rectangle	10	shared-select-rounded-rectangle	G16	-	reuse
+D20	Strategy tuning control	11	strategy-tuning-control	G16 T01	-	reuse
+D21	Trade strategy stepper	11	trade-strategy-stepper	V05 V06	-	reuse
+D22	Allocation range	11	allocation-range	-	-	no-extra-symbol
+D23	Settings action package	12	settings-action-package	F04	X013 X014	candidate
+D24	Settings execution option	12	settings-execution-option	-	-	no-extra-symbol
+D25	Live marker	12	-	-	X041 X042 X043	candidate
+D26	Modal dialog	13	modal-dialog	G08 S16b	-	reuse
+D27	Modal dialog banner message	13	modal-dialog-banner-message	G08 V16	-	reuse
+D28	Task progress	13	-	-	X012	candidate
+D29	Scrollable table	14	scrollable-table	G16 V02	X013 X014 X033 X045 X046 X048	candidate
+D30	Pagination	14	pagination	V01 V02	X034	candidate
+D31	Workspace metric value	15	workspace-metric-value	-	X041 X042 X043 X044	candidate
+D32	Investment Holdings allocation badge	15	investment-holdings-allocation-badge	-	X047	candidate
+D33	Portfolio donut orbit	15	portfolio-donut-orbit	-	X047	candidate
+D34	Tooltip	15	tooltip	-	X041 X042 X044	candidate
+D35	Process List	16	process-list	-	-	no-extra-symbol
+D36	Collapse	16	collapse	G16	-	reuse
+D39	Process List / Broker import	18	-	G08 G16 S08b G11	X012 X051 X053 X056 X083 X085	candidate
+D40	Paste feedback	18	-	G11 S08b P12 P13	X053	candidate
+D43	Currency amount	20	-	-	-	no-extra-symbol
+D46	Dual-currency holdings	21	-	-	X045 X046 X056	candidate
+D50	Date picker	23	-	V01 V02	X035	candidate
+D55	Rewards breakdown	25	-	E13 G16	X052 X083	candidate
+D56	Cash equivalent currency	25	-	-	X049 X050	candidate
+D57	PIN entry	25	-	P04	X001 X002 X003	candidate
+D65	Export and share actions	28	-	P05 G14 G13 G06	X008	candidate
