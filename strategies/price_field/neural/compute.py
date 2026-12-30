@@ -5,7 +5,7 @@ cores to Gaussian marginal distributions of close-to-close cumulative returns.
 They are research implementations, not pretrained models or reproduced published
 financial results. Each horizon is fitted directly; there is no AR projection.
 
-Code version: v1.1.1
+Code version: v1.1.2
 """
 
 from __future__ import annotations
@@ -69,7 +69,7 @@ def _load_torch() -> Any:
         return importlib.import_module("torch")
     except (ImportError, OSError) as exc:
         raise RuntimeError(
-            "Neural Price Field requires PyTorch in a Python 3.13+ runtime."
+            "Neural Price Field requires PyTorch in a Python 3.14+ runtime."
         ) from exc
 
 
