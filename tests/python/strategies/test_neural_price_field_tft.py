@@ -1,6 +1,6 @@
 """Real CPU TFT structure, causality, and distribution training regressions.
 
-Code version: v1.0.2
+Code version: v1.0.3
 """
 
 from __future__ import annotations
@@ -101,6 +101,18 @@ def test_tft_inference_batch_never_changes_an_earlier_origin(torch_cpu):
         changed = model(values)[:1]
     torch.testing.assert_close(first, batched, atol=2e-7, rtol=2e-6)
     torch.testing.assert_close(batched, changed, atol=0.0, rtol=0.0)
+
+
+@pytest.mark.ml
+def test_tft_single_origin_inference_preserves_shape_and_recurrent_state(torch_cpu):
+    torch = torch_cpu
+    model = make_tft_model(torch, 3, 2, 5, 0.2, horizons=4).eval()
+    values = _observations(torch, batch=1, lookback=3, features=1)
+    reference = model(values).detach()
+    with torch.inference_mode():
+        single = model(values)
+    assert single.shape == (1, 4, 2)
+    torch.testing.assert_close(single, reference, atol=2e-7, rtol=2e-6)
 
 
 @pytest.mark.ml
