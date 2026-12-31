@@ -1,88 +1,133 @@
 # Known issues and operating constraints
 
-## Stacked Holdings and transaction visibility, 30 Dec 2026
+## Holdings disclosure and divider integration, 31 Dec 2026
 
-Stacked Holdings reserves space for the active transaction header and its
-first rows when narrow columns wrap. The disclosure controller owns outer
-scroll anchoring while details are open. When a provisional header shrinks,
-it can return the extra distance it scrolled while preserving the starting
-offset. A subsequent manual scroll still takes priority. The table keeps
-the live header and the leading space above its first row aligned as local
-fonts load. While a detail is open, its column labels reserve a line
-height of 1.2 times the font size. Wrapped labels keep their final height
-even when the browser lays out a new face before its load notification.
+Version `v13.0.3` applies pending size and limit changes before a new
+keyboard command or pointer sample. While the divider holds capture, its
+resize keys refresh the measured accessible range without moving the split.
+Backtest retains its own keyboard behavior. On desktop, resizing space
+below a fully visible table preserves the chart position. A change to the
+visible area or a row anchor can still reposition a followed disclosure.
 
-## Holdings disclosure and divider correction, 29 Dec 2026
+A retained page detaches its listeners and observers, cancels pending
+input frames, and restores one binding with the committed split ratio.
+Replacing a divider retires the previous owner. A retired Backtest disposer
+cannot clear the current History minimum. In stacked Holdings the History
+floor also applies with no detail open. A passive clamp rechecks an
+ambiguous first scrollbar measurement before reporting the chart height.
 
-Offline repair v1.0.0 for the fixed v10.0.0 candidate. A collapsed
-ticker releases the split minimum before the focused link is measured.
-An input crossing back to desktop first restores the saved share.
-A passive clamp rechecks an ambiguous first scrollbar measurement near
-the floor. Captured separator commands refresh the measured accessible
-range without committing a keyboard adjustment. Replacing a divider
-retires its previous page listeners. An obsolete Backtest disposer
-cannot remove the current history minimum.
+## Holdings disclosure and divider follow-up, 30 Dec 2026
 
-The test suite waits for both plots of the selected disclosure before
-taking a settled snapshot. Opening frames still check each mounted plot.
-The horizontal checks include clipping ancestors and plot separation.
-The read-free font scenario verifies event delivery and ownership. Its
-paired observed scenario checks the sign and size of each wheel step.
-Event metadata alone cannot establish signed travel in the same run.
-
-The two product choices below are unchanged. A chart stop may still
-reserve one extra pixel. Native focus, painting, input timing, font
-delivery and page retention require separate browser validation.
+Candidate `v13.0.2` reserves the wrapped transaction heading and the first
+rows in the stacked History track. An opening disclosure can return excess
+workspace scrolling when the provisional header shrinks. A later manual
+scroll still takes priority. The desktop split keeps its existing clamp
+behavior. When a font loads or a column width changes, the layout updates
+the inset and split together so the selected row stays aligned. The expanded
+table uses the same whole CSS-pixel inset as the divider even when a
+fractional device scale rounds the header reservation upward. Under Reduced
+Motion, the open Holdings layout changes size without intermediate transitions.
+The column labels in the open Holdings header reserve a line height of
+1.2 times their font size. This keeps the stacked rows aligned even if the
+browser paints the new face before notifying the layout controller.
 
 ## Holdings disclosure and divider, 29 Dec 2026
 
-Candidate version `v10.0.0`. A ticker settles against its full content
+Candidate version `v13.0.0`. A ticker settles against its full content
 when opening finishes. Reversing the animation keeps the current scroll
 owner. A short workspace exposes the selected row first and scrolls just
 enough to reveal the reachable chart area. The chart minimum and History
 remain in the grid. If the viewport cannot contain the whole group, the
-outer workspace can scroll independently.
+outer workspace can scroll independently. If opening finishes during
+a drag, cancellation preserves that alignment unless the user scrolled.
+After collapse, release the chart minimum before measuring the focused
+ticker. Correct its vertical position only as far as necessary. If the
+link is entirely outside the table horizontally, reveal it at the nearer
+edge. A partially visible link keeps its offset. A later change of focus
+or a different horizontal offset at the end of the animation takes
+precedence over horizontal recovery. A pan back to the same offset is
+indistinguishable from no pan in this check.
 
 A desktop divider keeps its proportion for the lifetime of the binding
 while a stacked grid sizes itself, even if Metrics hides Holdings.
+Restore that proportion before the first desktop drag or key, including
+an input that arrives before the resize callback. On a desktop, resolve
+changes in available height before accepting a command, even while a
+workspace or title resize is waiting for its frame. If a shorter Holdings
+header or a change to the History minimum releases a bound without
+changing available height, use the saved proportion to resolve the new
+track before measuring the starting point of a key or drag. Check the
+restored split as well. Home and End can mask a lost proportion until
+the window grows again. Report the measured height to assistive
+technology when the split ignores a fractional move.
 Canceling restores the original proportion and scroll ownership. A newer
 vertical scroll takes priority.
 Track and viewport boxes use the same precision so crossing a fixed stop
 does not lose overtravel. Keyboard and pointer input on a stacked grid
-leave its measured floor intact.
+leave its measured floor intact. The stacked range reports the measured
+height even while Metrics hides Holdings. A retained Investment page
+releases any capture on pagehide and restores the handle once on pageshow
+with the saved proportion. A permanent departure removes the binding.
 
 Canceling preserves the last deliberate vertical target in each scrollport
 separately. A normal release keeps the actual offsets. A followed disclosure
-uses the current viewport when the workspace changes during capture. A row
-or table can move without resizing the enclosing boxes. Both layouts compare scroll-independent
-anchors after badge, text, and font notifications. A completed disclosure
-can supersede an earlier press even when the integer extent is unchanged.
-After collapse, a link that still owns focus scrolls only far enough to
-clear the header and the visible edge. A new control keeps its focus.
+uses the current viewport when the workspace changes during capture.
+If an effective drag outlasts a desktop resize, account for the newly
+scrollable workspace while following the row. A newer manual scroll
+still takes priority. A row or table can move without resizing the
+enclosing boxes. Desktop and stacked layouts compare row and detail
+positions in content coordinates after badge, text, and font updates.
+On short desktops, track the table relative to the workspace and
+observe the title's border box so a padding change still moves a
+followed disclosure into view.
+
+A shrinking range can force a fractional outer offset below its rounded
+maximum. A taller intermediate window can also clamp the offset before
+either resize or scroll arrives. While following a row, compare against
+the last settled workspace dimensions. When the workspace becomes
+shorter with unchanged content height, a lower offset without other
+input evidence can be a temporary clamp. Observe vertical wheel and
+scroll keys, touch movement and direct workspace presses through the
+pending layout frame. A manual scroll already seen at a stable size
+still takes precedence, even for a one-pixel move. The model cannot
+distinguish every unobserved move from a clamp or prove that a nearby
+input caused a particular offset change.
 
 Independently rounded client and border measurements can suggest a different
-scrollbar inset on every move. Compatible measurements retain blocked travel. A disjoint
-interval starts a new grab reference even if the reservation rounds to
-the same value. A later measurement can prove that a fractional first
-observation reserved too little space at the chart floor. A real change that falls inside
-the same measurement interval cannot be distinguished without more evidence.
-This is a modeled risk that still requires platform measurements.
+scrollbar inset on every move. Keep a fixed reservation during a drag
+while the measurements admit a common inset. Disjoint intervals reset
+blocked travel even if the rounded reservation is unchanged. Measure the
+track after installing a new minimum so a reversal delivered only on
+release still uses the new lower bound. Refine the first rounded inset
+when later measurements prove that it reserved too little space, keeping
+the original drag reference. The model can reserve one spare pixel.
+Changes within overlapping intervals can remain indistinguishable.
 
-Leaving a retained document cancels active capture and detaches the
-split. Restoring that document reuses the stored ratio and scroll owners
-with one live set of listeners. Permanent disposal removes the restore
-listener too.
+Mobile test checkpoints read the active ticker transaction header and
+require the ordinary History host to be hidden. Check vertical clipping
+by ancestors with one pixel of tolerance in total. Intersect the
+surviving header with fixed clips at one reachable workspace offset.
+A wide transaction header must intersect the visible width. Preserve
+fractional padding edges when subtracting estimated whole-pixel
+scrollbar gutters on either side. Nonintegral gutters and native
+pixel snapping still need device verification. Only the workspace's
+own scroll range can move the header past a fixed outer clip. Frame
+checks cover both horizontal edges of the controls and charts after
+opening. Font tests sample the drag after the handle starts, around
+font delivery, just before requesting release, and on pointerup before
+teardown. Record interruptions without reading layout and distinguish
+manual scrolling from a missed wheel event after release.
 
-Two interaction rules remain provisional. A desktop resize that only
-changes space below a fully exposed table preserves its committed chart
-position. A changed readable region or a changed row anchor can trigger
-automatic positioning. During capture the Holdings divider consumes its
-resize keys without committing a second split change. Keyboard commands
-resume after release. Backtest keeps its own keyboard behavior.
+A settled disclosure requires both plots. Opening frames check each
+mounted plot, its clipping ancestors and plot separation. The font case
+without layout reads checks event delivery and ownership. A separate
+observed case measures signed wheel travel. Event metadata alone cannot
+establish signed travel in the same run.
 
-These changes have synthetic layout coverage. Browser timing, actual
-font delivery, platform scrollbars and touch behavior need verification
-in an authorized offline environment.
+During collapse, a passive horizontal clamp can look like a deliberate
+pan. The priority of a newer vertical scroll during close remains open.
+Actual page retention, touch input and scrollbar rounding still depend
+on the browser and device.
 
 ## Holdings startup scroll, 28 Dec 2026
 

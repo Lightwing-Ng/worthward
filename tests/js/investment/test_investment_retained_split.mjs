@@ -1,4 +1,4 @@
-/* Code version: v1.0.2. Exercise the real split and Backtest adapters without a renderer. */
+/* Code version: v1.0.3. Exercise the real split and Backtest adapters without a renderer. */
 import assert from 'node:assert/strict';
 import {getEventListeners} from 'node:events';
 import {readFileSync} from 'node:fs';
@@ -9,6 +9,12 @@ import {bindInvestmentSectionResizer} from '../../../app/web/static/assets/js/in
 const resizer = readFileSync(new URL('../../../app/web/static/assets/js/resizer.js', import.meta.url), 'utf8');
 const emit = (target, type, fields) => target.dispatchEvent(Object.assign(new Event(type), fields));
 const listeners = (target, name) => getEventListeners(target, name).length;
+
+function checkWorkspaceInputs(root, count) {
+    for (const type of ['wheel', 'touchmove', 'pointerdown', 'keydown']) {
+        assert.equal(listeners(root, type), count, type);
+    }
+}
 
 function split(backtest = false) {
     class Element extends EventTarget {
@@ -107,7 +113,14 @@ for (const route of ['focus', 'visible', 'retained', 'double', 'held', 'permanen
         }
         if (['retained', 'double', 'held', 'permanent'].includes(route)) {
             for (let i = 0; i < (route === 'double' ? 2 : 1); i++) {
+                checkWorkspaceInputs(root, 1);
+                const beforeInput = new Set(s.frames.keys());
+                emit(root, 'wheel', {deltaY: 1});
+                const pending = [...s.frames].filter(([id]) => !beforeInput.has(id));
+                assert.equal(pending.length, 1);
+                const [[, retiredInput]] = pending;
                 emit(window, 'pagehide', {persisted: route !== 'permanent'});
+                checkWorkspaceInputs(root, 0);
                 assert.equal(bar.captured.size, 0);
                 assert.equal(s.frames.size, 0);
                 for (const type of ['pointermove', 'pointerup', 'pointercancel', 'blur']) {
@@ -116,6 +129,14 @@ for (const route of ['focus', 'visible', 'retained', 'double', 'held', 'permanen
                 assert.equal(listeners(document, 'visibilitychange'), 0);
                 assert.equal(s.observers.filter(o => o.targets.size).length, 0);
                 s.restore();
+                checkWorkspaceInputs(root, Number(route !== 'permanent'));
+                // A live input callback would queue another frame while a resize is pending.
+                emit(s.media, 'change');
+                const current = [...s.frames.keys()];
+                assert.equal(current.length, Number(route !== 'permanent'));
+                retiredInput();
+                assert.deepEqual([...s.frames.keys()], current, 'the prior input callback must stay retired');
+                s.flush();
             }
         }
         emit(window, 'focus');
@@ -140,6 +161,7 @@ for (const route of ['focus', 'visible', 'retained', 'double', 'held', 'permanen
         assert.deepEqual(s.pair(), active ? [1202, 1202] : [561, 561]);
         s.cleanup();
         s.cleanup();
+        checkWorkspaceInputs(root, 0);
         assert.equal(listeners(window, 'pagehide') + listeners(window, 'pageshow'), 0);
     });
 }

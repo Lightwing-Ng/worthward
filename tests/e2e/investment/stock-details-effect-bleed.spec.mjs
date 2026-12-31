@@ -1,20 +1,14 @@
-/* Code version: v10.0.3
+/* Code version: v13.0.2
  * The inline Holdings share drawer follows its owning row.
  */
 import {expect, test} from '@playwright/test';
 import {expectFrostedBackdrop, glassPattern} from '../support/frosted-glass.mjs';
 import {setSidebarExpanded} from '../critical_flows/support.mjs';
-import {registerHoldingsInteractions} from './holdings-interactions.mjs';
 import {
-    expectHoldingsReady,
-    holdingsScroll,
-    mockStockDetails,
-    openScrollableHoldings,
-    scrollTickers,
-    settledHoldings,
-    wheelHoldings,
-    withDelayedHoldingsFonts,
+    expectHoldingsReady, holdingsScroll, mockStockDetails, openScrollableHoldings,
+    scrollTickers, settledHoldings, wheelHoldings, withDelayedHoldingsFonts,
 } from './holdings-fixtures.mjs';
+import {registerHoldingsInteractions} from './holdings-interactions.mjs';
 
 for (const colorScheme of ['light', 'dark']) {
     test(`live Holdings and History rows blur behind their headers in ${colorScheme} mode`, async ({page}) => {

@@ -1,4 +1,4 @@
-// Code version: v10.0.3
+// Code version: v10.0.4
 // Keep this oracle independent of Playwright so synthetic frame sequences can exercise it.
 export function assertHoldingsFramesV9(samples, ticker) {
     const groups = [];
@@ -150,4 +150,45 @@ export function assertHoldingsFramesV9(samples, ticker) {
     }
     require(!awaitingResize.length, 'missing resize after viewport change', awaitingResize);
     require(!held && !opening && !quiet, 'unfinished input', {held, opening, quiet: !!quiet});
+}
+
+// Event-only runs establish routing and receipt order. The matching
+// observed runs below independently verify the signed displacement.
+export function assertHoldingInputsV10(events, deltas) {
+    let index = 0;
+    const next = (type, target, phase = 'held') => {
+        const e = events[index++];
+        if (!e?.trusted || e.type !== type || e.phase !== phase || e.target !== target) {
+            throw new Error('Expected ' + type + ' on ' + target + ' during ' + phase + ': ' + JSON.stringify(events));
+        }
+        return e;
+    };
+    const down = next('pointerdown', 'divider', 'start');
+    for (const dy of deltas) {
+        const e = next('wheel', 'table');
+        if (e.dx !== 0 || e.dy !== dy) throw new Error('Unexpected wheel vector ' + JSON.stringify(e));
+        if (events[index]?.type !== 'scroll' || events[index]?.phase === 'after') {
+            throw new Error('Inconclusive held scroll delivery ' + JSON.stringify(events));
+        }
+        next('scroll', 'table');
+    }
+    const up = next('pointerup', 'divider');
+    if (!Number.isInteger(down.id) || up.id !== down.id || index !== events.length) {
+        throw new Error('Unexpected pointer sequence ' + JSON.stringify(events));
+    }
+    return {receipts: deltas.length, signedTravel: 'unobserved'};
+}
+
+export function assertObservedHoldingTravelV10(start, deltas, positions) {
+    let target = start;
+    if (positions.length !== deltas.length || deltas.some((dy, index) => {
+        target += dy;
+        return positions[index] !== target;
+    })) throw new Error('Unexpected observed wheel path ' + JSON.stringify({start, deltas, positions}));
+}
+
+export function assertHoldingIntentV10(deltas, start, clamped, limit, recovered, available) {
+    if (clamped !== 0 || limit !== 0 || !(available >= start) || recovered !== (deltas.length ? 0 : start)) {
+        throw new Error('Unexpected scroll ownership ' + JSON.stringify({deltas, start, clamped, limit, recovered, available}));
+    }
 }

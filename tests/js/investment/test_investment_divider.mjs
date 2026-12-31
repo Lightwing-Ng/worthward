@@ -1,6 +1,7 @@
-/* Holdings adapter and shared resizer event tests. Code version: v1.5.3 */
+/* Holdings adapter and shared resizer event tests. Code version: v1.9.2 */
 
 import assert from 'node:assert/strict';
+import {getEventListeners} from 'node:events';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {runInNewContext} from 'node:vm';
@@ -84,17 +85,28 @@ function split({space = 1122, holdings = true, expanded = holdings, setup} = {})
         if (!holdings || !selector.startsWith('#investment_holdings_panel')) return null;
         return selector.includes('table-shell') ? null : scroll;
     };
-    setup?.({window, header, card, scroll, row, detail, Element});
+    const history = new Element();
+    setup?.({window, document, header, card, history, scroll, row, detail, Element});
     if (expanded) trackInvestmentHoldingPosition(scroll, row);
-    bindInvestmentSectionResizer({
-        workspaceHeader: header, reportCard: card, sectionResizer: handle, historySurface: new Element(),
+    const cleanup = bindInvestmentSectionResizer({
+        workspaceHeader: header, reportCard: card, sectionResizer: handle, historySurface: history,
         windowRef: window, documentRef: document, HTMLElementClass: Element,
         getAdditionalHistoryMinimumHeight: () => 212,
     });
     frame();
     const send = (target, type, fields = {}) => target.dispatchEvent(Object.assign(new Event(type), fields));
     return {
-        height, frame, handle, scroll, card,
+        height, frame, handle, scroll, card, window, document, header, frames, send, cleanup,
+        expand() {
+            expanded = true;
+            trackInvestmentHoldingPosition(scroll, row);
+            send(window, 'resize');
+            frame();
+        },
+        close() {
+            expanded = false;
+            send(header, 'investment:holding-detail-closed');
+        },
         resize(available) {
             header.clientHeight = available + 10;
             send(window, 'resize');
@@ -526,7 +538,7 @@ const workspaceSource = readFileSync(new URL(
     '../../../app/web/static/assets/js/investment/runtime/holdings-workspace.js', import.meta.url,
 ), 'utf8').replace(/^import .*;$/gm, '').replace('export function', 'function');
 
-function openSyntheticHolding(width, reduced) {
+function openSyntheticHolding(width, reduced, remaining = 0) {
     let finish, click, disconnect, reverse;
     const narrow = width === 390;
     const s = split({setup({window, header, scroll, row, card, detail, Element}) {
@@ -543,11 +555,14 @@ function openSyntheticHolding(width, reduced) {
         const height = () => ready && narrow ? 520 : 510;
         scroll.scrollTop = 0;
         scroll.parentElement = shell;
-        Object.defineProperty(scroll, 'scrollHeight', {get: () => scroll.clientHeight + 499});
+        Object.defineProperty(scroll, 'scrollHeight', {
+            get: () => Math.round(scroll.clientHeight + 499 - (animation ? remaining : 0)),
+        });
         Object.defineProperty(scroll, 'clientHeight', {get: height});
         scroll.getBoundingClientRect = () => ({top: narrow ? 160 : 170, height: height()});
         scroll.closest = () => header;
         header.scrollTop = 0;
+        header.clientTop = 0;
         header.scrollHeight = header.clientHeight;
         card.getBoundingClientRect = () => ({height: height() + 42});
         const end = narrow ? 376.171875 : 347.078125;
@@ -586,7 +601,7 @@ function openSyntheticHolding(width, reduced) {
             click = () => listener({target: owner, preventDefault() {}});
         };
         const create = runInNewContext(workspaceSource + '\ncreateInvestmentHoldingsWorkspaceRuntime', {
-            settleInvestmentHoldingRow, trackInvestmentHoldingPosition, window, Element,
+            revealInvestmentHoldingRow, settleInvestmentHoldingRow, trackInvestmentHoldingPosition, window, Element,
             getComputedStyle: () => ({height: '264px'}), document: {querySelectorAll: () => [], getElementById: () => null},
         });
         const state = {};
@@ -637,6 +652,27 @@ for (const width of [390, 767]) {
         });
     }
 }
+
+test('stacked History reserves its wrapped transaction heading and two rows before outer scrolling', t => {
+    let headingHeight = 153;
+    const s = split({setup({window, history, Element}) {
+        window.WORTHWARD_RESPONSIVE = {media: () => ({matches: true})};
+        const shell = new Element();
+        const heading = new Element();
+        heading.getBoundingClientRect = () => ({height: headingHeight});
+        shell.querySelector = selector => selector === '[data-table-header]' ? heading : null;
+        shell.matches = () => true;
+        shell.querySelectorAll = () => [];
+        history.children = [shell];
+        history.querySelector = selector => selector.includes('stock_details_table_host') ? shell : null;
+    }});
+    t.after(s.cleanup);
+    const minimum = () => s.header.style.getPropertyValue('--investment-history-min-height');
+    assert.equal(minimum(), '234px');
+    headingHeight = 63;
+    s.resize(800);
+    assert.equal(minimum(), '212px', 'the additional History floor still applies after unwrapping');
+});
 
 for (const screen of [568, 667, 844, 915, 1230]) {
     test(`stacked detail honors the table and workspace scrollports at ${screen}px`, () => {
@@ -927,18 +963,13 @@ test('a non-Holdings stacked consumer still resets its desktop default', () => {
 });
 
 // v9.0.0. Hypothetical horizontal scrollbars with independently rounded CSSOM measurements.
-function insetSplit(inset, startClosed = false) {
-    let workspace;
-    let open = !startClosed;
+function measuredInsetSplit(inset, {space = 1122, expanded = true, setup} = {}) {
     let heading;
-    const s = split({setup({card, header, scroll, row, detail, Element}) {
-        workspace = header;
-        const find = scroll.querySelector;
-        scroll.querySelector = selector => open ? find(selector) : null;
+    const s = split({space, expanded, setup({window, document, card, history, header, scroll, row, detail, Element}) {
         const measure = card.getBoundingClientRect;
         card.getBoundingClientRect = () => {
             const floor = parseFloat(header.style.getPropertyValue('--investment-overview-min-height')) || 0;
-            const height = Math.max(floor, measure().height || 561);
+            const height = Math.max(floor, measure().height || space / 2);
             return {top: 76, width: 800, height: Math.floor(height * 64) / 64};
         };
         const box = () => card.getBoundingClientRect().height - 42;
@@ -968,21 +999,73 @@ function insetSplit(inset, startClosed = false) {
             top: owner() + 45, bottom: origin + scroll.scrollHeight - scroll.scrollTop,
             height: scroll.scrollHeight - heading.offsetHeight - 538,
         });
+        setup?.({window, document, header, card, history, heading, detail, Element});
     }});
-    if (startClosed) {
-        return {
-            s,
-            expand() { open = true; },
-            close() {
-                open = false;
-                workspace.dispatchEvent(new Event('investment:holding-detail-closed'));
-            },
+    return {s, heading, changeInset(value) { inset = value; }};
+}
+
+for (const pendingAtStartup of [true, false]) {
+    test(`a loaded face updates the inset before the next frame, pending at startup ${pendingAtStartup}`, async () => {
+        const first = Promise.withResolvers();
+        const late = Promise.withResolvers();
+        const faces = [
+            {status: pendingAtStartup ? 'loading' : 'unloaded', loaded: first.promise},
+            {status: 'loading', loaded: late.promise},
+        ];
+        const {s, heading} = measuredInsetSplit(0, {setup({document}) {
+            document.fonts = new EventTarget();
+            document.fonts[Symbol.iterator] = () => faces[Symbol.iterator]();
+        }});
+        const inset = () => s.scroll.parentElement.style.getPropertyValue('--scrollable-data-table-header-height');
+        assert.equal(inset(), '28px');
+        if (!pendingAtStartup) {
+            faces[0].status = 'loading';
+            s.send(s.document.fonts, 'loading');
+        }
+        heading.offsetHeight = 34;
+        faces[0].status = 'loaded';
+        first.resolve();
+        await first.promise;
+        assert.equal(inset(), '34px');
+        assert.equal(s.handle.getAttribute('aria-valuemin'), '486');
+        s.cleanup();
+        assert.equal(getEventListeners(s.document.fonts, 'loading').length, 0);
+        heading.offsetHeight = 40;
+        late.resolve();
+        await late.promise;
+        assert.equal(inset(), '34px', 'a retired split must ignore later face completion');
+        assert.equal(s.frames.size, 0);
+    });
+}
+
+test('a column adjustment updates the stacked floor before the next frame', t => {
+    let notify;
+    // The split begins at its 480 px floor so wrapping the header moves the track.
+    const {s, heading} = measuredInsetSplit(0, {space: 960, setup({window}) {
+        window.WORTHWARD_RESPONSIVE = {media: () => ({matches: true})};
+        window.MutationObserver = class {
+            constructor(callback) { notify = callback; }
+            observe() {}
+            disconnect() {}
         };
-    }
+    }});
+    t.after(s.cleanup);
+    const initial = Number(s.handle.getAttribute('aria-valuenow'));
+    assert.equal(initial, 480);
+    const shell = s.scroll.parentElement;
+    heading.offsetHeight += 39;
+    shell.style.setProperty('--scrollable-data-table-header-height', heading.offsetHeight + 'px');
+    notify([{target: shell, type: 'attributes', attributeName: 'style'}]);
+    assert.equal(Number(s.handle.getAttribute('aria-valuenow')), initial + 39);
+});
+
+function insetSplit(inset) {
+    const fixture = measuredInsetSplit(inset);
+    const {s} = fixture;
     s.pointer('pointerdown', 642);
     s.pointer('pointerup', 666);
     s.resize(1192);
-    return {s, heading, changeInset(value) { inset = value; }};
+    return fixture;
 }
 
 function checkInsetGrab(inset, direction, distance, path) {
@@ -1074,6 +1157,67 @@ for (const inset of [0, 14.5, 15, 15.6]) {
     });
 }
 
+// A half-pixel start and an integer stop can yield the same rounded reservation
+// even though the client lost a pixel at the unchanged stop.
+for (const delta of [0, 1, 2, -1]) {
+    test(`reversing at a fixed box after a ${delta}px inset change from a half-pixel start`, () => {
+        const {s, changeInset} = measuredInsetSplit(14.5, {space: 1123});
+        assert.equal(s.scroll.getBoundingClientRect().height, 519.5);
+        assert.equal(s.scroll.clientHeight, 505);
+        s.key('End');
+        s.pointer('pointerdown', 992);
+        s.pointer('pointermove', 1052);
+        assert.equal(s.scroll.clientHeight, 855);
+        changeInset(14.5 + delta);
+        assert.equal(s.scroll.getBoundingClientRect().height, 869);
+        assert.equal(s.scroll.clientHeight, 855 - delta);
+        s.pointer('pointermove', 1052);
+        assert.equal(s.height(), 911);
+        s.pointer('pointermove', 1051);
+        const reverse = s.height();
+        s.pointer('pointerup', 1012);
+        assert.deepEqual([reverse, s.height()], delta ? [910, 871] : [911, 911]);
+    });
+}
+
+for (const inset of [0, 14.4, 14.5, 14 + 2 / 3, 15, 15.2, 15.5, 15.6]) {
+    test(`opening on a fractional track with a ${inset}px inset preserves the chart floor`, () => {
+        for (let y = 702; y < 703; y += 0.125) {
+            const {s, heading} = measuredInsetSplit(inset, {expanded: false});
+            s.pointer('pointerdown', 642);
+            s.pointer('pointerup', y);
+            assert.equal(s.card.getBoundingClientRect().height, y - 81);
+            s.expand();
+            s.key('Home');
+            const floor = s.height();
+            for (let i = 0; i < 3; i++) {
+                const sample = sampleSplit(s, 'chart floor');
+                assert.equal(sample.actual, floor);
+                assert.equal(sample.aria[0], floor);
+                assert.ok(sample.client - heading.offsetHeight >= 410, `short chart at y=${y}`);
+                if (i < 2) s.resize(1122);
+            }
+        }
+    });
+}
+
+for (const inset of [0, 0.6]) {
+    test(`recheck a rounded-zero inset at the settled floor, actual inset ${inset}`, () => {
+        const {s, heading} = measuredInsetSplit(inset, {expanded: false});
+        s.pointer('pointerdown', 642);
+        s.pointer('pointerup', 702.25);
+        s.expand();
+        assert.equal(s.scroll.offsetHeight, s.scroll.clientHeight);
+        s.key('Home');
+        for (let i = 0; i < 2; i++) {
+            s.resize(1122);
+            assert.equal(s.scroll.clientHeight - heading.offsetHeight, 410);
+            const floor = inset ? 481 : 480;
+            assert.deepEqual(sampleSplit(s, 'idle').aria, [floor, floor, 910]);
+        }
+    });
+}
+
 for (const key of ['ArrowDown', 'ArrowUp', 'Home', 'End']) {
     test(`a captured ${key} reports the changed floor without accepting the command`, () => {
         const {s, changeInset} = insetSplit(14);
@@ -1104,10 +1248,10 @@ test('an unrelated key does not perform a layout-changing range read', () => {
 });
 
 test('a passive floor clamp refines its inset before the next observer and preserves the ratio', () => {
-    const {s, expand} = insetSplit(15.6, true);
+    const {s} = measuredInsetSplit(15.6, {expanded: false});
     s.pointer('pointerdown', 642);
     s.pointer('pointerup', 702.25);
-    expand();
+    s.expand();
     s.resize(1122);
     assert.equal(sampleSplit(s, 'open').actual, 621.25);
     s.resize(890);
@@ -1120,15 +1264,504 @@ test('a passive floor clamp refines its inset before the next observer and prese
 });
 
 test('collapse releases the chart floor synchronously before the focus visibility check', () => {
-    const {s, expand, close} = insetSplit(0, true);
+    const {s} = measuredInsetSplit(0, {expanded: false});
     s.resize(592);
-    expand();
+    s.expand();
     s.resize(592);
     assert.equal(s.scroll.clientHeight, 438);
-    close();
+    s.close();
     assert.equal(s.scroll.clientHeight, 254);
     assert.equal(s.card.getBoundingClientRect().height, 296);
     assert.equal(s.handle.getAttribute('aria-valuenow'), '296');
     s.frame();
     assert.equal(s.scroll.clientHeight, 254);
 });
+
+for (const grabbing of [false, true]) {
+    test(`two persisted returns retain one working split, active capture ${grabbing}`, () => {
+        const observers = [];
+        const s = split({expanded: false, setup({window, document}) {
+            document.fonts = new EventTarget();
+            window.ResizeObserver = window.MutationObserver = class {
+                constructor(notify) { this.notify = notify; observers.push(this); }
+                observe() {}
+                disconnect() { this.disconnected = true; }
+            };
+        }});
+        const listeners = (node, type) => getEventListeners(node, type).length;
+        const check = height => {
+            assert.ok(Math.abs(s.height() - height) < 1e-9, `expected ${height}, got ${s.height()}`);
+            assert.equal(s.handle.getAttribute('aria-valuenow'), String(Math.round(height)));
+        };
+        let captured = null;
+        s.handle.setPointerCapture = id => { captured = id; };
+        s.handle.releasePointerCapture = () => { captured = null; };
+        for (const round of [0, 1]) {
+            const prior = s.height();
+            if (grabbing) {
+                s.pointer('pointerdown', 566);
+                s.pointer('pointermove', 596);
+                check(prior + 30);
+                assert.equal(captured, 1);
+            }
+            s.send(s.window, 'pagehide', {persisted: true});
+            assert.equal(captured, null);
+            assert.equal(listeners(s.window, 'pointermove'), 0);
+            s.send(s.document.fonts, 'loadingdone');
+            s.send(s.window, 'resize');
+            assert.equal(s.frames.size, 0);
+            const available = round ? 1192 : 1122;
+            s.header.clientHeight = available + 10;
+            s.send(s.window, 'pageshow', {persisted: true});
+            s.send(s.window, 'pageshow', {persisted: true});
+            s.send(s.window, 'focus');
+            s.frame();
+            const start = prior / 1122 * available;
+            check(start);
+            for (const event of ['keydown', 'pointerdown', 'lostpointercapture']) {
+                assert.equal(listeners(s.handle, event), 1);
+            }
+            assert.equal(listeners(s.window, 'resize'), 1);
+            assert.equal(listeners(s.document.fonts, 'loadingdone'), 1);
+            s.key('ArrowDown');
+            check(start + 16);
+            s.pointer('pointerdown', 582);
+            s.pointer('pointerup', 606);
+            s.frame();
+            check(start + 40);
+            const active = observers.filter(observer => !observer.disconnected);
+            assert.equal(active.length, 2);
+            for (const observer of observers.filter(observer => observer.disconnected)) {
+                observer.notify([{target: s.card, type: 'attributes', attributeName: 'hidden'}]);
+                assert.equal(s.frames.size, 0, 'a retired observer cannot schedule layout');
+            }
+            for (const observer of active) {
+                observer.notify([{target: s.card, type: 'attributes', attributeName: 'hidden'}]);
+                assert.equal(s.frames.size, 1);
+                s.frame();
+            }
+            s.send(s.document.fonts, 'loadingdone');
+            assert.equal(s.frames.size, 1);
+            s.frame();
+        }
+        const last = s.height();
+        s.pointer('pointerdown', 650);
+        s.pointer('pointermove', 690);
+        s.send(s.window, 'pagehide', {persisted: false});
+        s.send(s.window, 'pageshow', {persisted: true});
+        s.send(s.document.fonts, 'loadingdone');
+        for (const observer of observers) observer.notify([{target: s.card, type: 'attributes'}]);
+        assert.equal(s.frames.size, 0);
+        s.key('Home');
+        s.resize(900);
+        check(last);
+        assert.equal(captured, null);
+        assert.ok(observers.every(observer => observer.disconnected));
+        for (const type of ['pagehide', 'pageshow', 'resize', 'pointermove']) {
+            assert.equal(listeners(s.window, type), 0);
+        }
+        assert.equal(listeners(s.document.fonts, 'loadingdone'), 0);
+        assert.equal(listeners(s.handle, 'keydown'), 0);
+        s.cleanup();
+        assert.equal(s.frames.size, 0);
+    });
+}
+
+function responsiveSplit(show) {
+    const media = {matches: false};
+    let visible = true;
+    const s = split({expanded: false, setup({window, card}) {
+        window.WORTHWARD_RESPONSIVE = {media: () => media};
+        const measure = card.getBoundingClientRect;
+        const find = card.querySelector;
+        card.getBoundingClientRect = () => media.matches ? {height: 561, width: 731, top: 76}
+            : {height: measure().height || 561, width: 800, top: 76};
+        card.querySelector = q => !visible && q.includes(':not([hidden])') ? null : find(q);
+    }});
+    s.pointer('pointerdown', 642);
+    s.pointer('pointerup', 722);
+    assert.equal(s.height(), 641);
+    s.change = (stacked, holdings = show, resize = true) => {
+        visible = holdings;
+        media.matches = stacked;
+        if (resize) s.resize(1122);
+    };
+    return s;
+}
+
+for (const show of [false, true]) {
+    test(`stacked keys keep all ARIA values measured, Holdings visible ${show}`, () => {
+        const s = responsiveSplit(show);
+        s.change(true);
+        for (const key of ['Home', 'End', 'ArrowUp', 'ArrowDown']) {
+            s.key(key);
+            assert.deepEqual(sampleSplit(s, key).aria, [561, 561, 561]);
+            assert.equal(s.handle.getAttribute('aria-valuetext'), 'Overview 50 percent');
+            assert.equal(s.card.getBoundingClientRect().height, 561);
+        }
+        s.frame();
+        s.frame();
+        assert.deepEqual(sampleSplit(s, 'idle').aria, [561, 561, 561]);
+        s.change(false, true);
+        assert.equal(s.height(), 641);
+    });
+
+    test(`release before the first desktop resize, Holdings visible ${show}`, () => {
+        const s = responsiveSplit(show);
+        s.change(true);
+        s.pointer('pointerdown', 642);
+        s.change(false, show, false);
+        s.pointer('pointerup', 643);
+        s.frame();
+        assert.equal(s.height(), 642);
+        s.change(false, true);
+        assert.equal(s.height(), 642);
+    });
+
+    for (const fromStack of [false, true]) {
+        for (const end of ['pointerup', 'release step', 'move step', 'pointercancel', 'lostpointercapture', 'blur', 'hidden']) {
+            test(`crossing from stacked ${fromStack}, visible ${show}, ${end}`, () => {
+                const s = responsiveSplit(show);
+                s.change(fromStack);
+                s.pointer('pointerdown', 642);
+                if (!fromStack) s.pointer('pointermove', 662);
+                s.change(!fromStack);
+                if (end === 'move step') s.pointer('pointermove', 643);
+                if (end === 'hidden') s.hide();
+                else if (end.endsWith('step')) s.pointer('pointerup', 643);
+                else s.pointer(end, 642);
+                s.frame();
+                const release = end === 'pointerup' || end.endsWith('step');
+                const delta = fromStack ? Number(end.endsWith('step')) : 20;
+                const expected = 641 + (release ? delta : 0);
+                if (fromStack) assert.equal(s.height(), expected);
+                s.change(false, true);
+                assert.equal(s.height(), expected);
+                assert.equal(s.handle.getAttribute('aria-valuenow'), String(expected));
+                s.pointer('pointerdown', 700);
+                s.pointer('pointerup', 701);
+                assert.equal(s.height(), expected + 1);
+            });
+        }
+    }
+}
+
+for (const width of [390, 767]) {
+    for (const order of ['finish first', 'cancel first', 'pointercancel', 'lostpointercapture', 'blur',
+        'hidden', 'release', 'manual', 'round trip', 'larger remainder', 'reduced']) {
+        test(`disclosure finish during capture at ${width}, ${order}`, () => {
+            const remaining = order === 'larger remainder' ? 16 : 0.25;
+            const {s, finish} = openSyntheticHolding(width, order === 'reduced', remaining);
+            const expected = width === 390 ? 223 : 268;
+            if (order === 'finish first') finish();
+            const extent = s.scroll.scrollHeight;
+            s.pointer('pointerdown', 697);
+            if (order === 'cancel first') s.pointer('pointercancel');
+            finish();
+            assert.equal(s.scroll.scrollTop, expected);
+            if (remaining < 1) assert.equal(s.scroll.scrollHeight, extent);
+            if (['manual', 'round trip'].includes(order)) s.userScroll(expected - 5);
+            if (order === 'round trip') s.userScroll(expected);
+            if (order === 'hidden') s.hide();
+            else if (order !== 'cancel first') {
+                const end = ['lostpointercapture', 'blur'].includes(order) ? order
+                    : order === 'release' ? 'pointerup' : 'pointercancel';
+                s.pointer(end, 697);
+            }
+            const target = order === 'manual' ? expected - 5 : expected;
+            assert.equal(s.scroll.scrollTop, target);
+            s.resize(1122);
+            assert.equal(s.scroll.scrollTop, target);
+        });
+    }
+}
+
+// v11.0.0. Compare a new input before the desktop resize callback with the same input after it.
+for (const show of [false, true]) {
+    for (const action of ['step', 'release', 'cancel', 'ArrowDown', 'ArrowUp', 'Home', 'End']) {
+        test(`fresh desktop ${action} retains the saved split across resize ordering, Holdings visible ${show}`, () => {
+            function run(early) {
+                const s = responsiveSplit(show);
+                s.change(true);
+                s.change(false, show, !early);
+                const y = s.card.getBoundingClientRect().height + 81;
+                if (['step', 'release', 'cancel'].includes(action)) {
+                    s.pointer('pointerdown', y);
+                    const pressed = sampleSplit(s, 'press');
+                    s.pointer(action === 'cancel' ? 'pointercancel' : 'pointerup', y + Number(action === 'step'));
+                    assert.equal(sampleSplit(s, 'end').actual, expected[action]);
+                    assert.equal(pressed.actual, 641);
+                    assert.equal(pressed.aria[1], 641);
+                } else {
+                    s.key(action);
+                }
+                s.frame();
+                const after = sampleSplit(s, 'input');
+                s.change(false, true);
+                const restored = sampleSplit(s, 'restored');
+                assert.equal(restored.actual, after.actual);
+                assert.equal(restored.aria[1], restored.actual);
+                s.cleanup();
+                return restored.actual;
+            }
+            const expected = {step: 642, release: 641, cancel: 641, ArrowDown: 657, ArrowUp: 625, Home: 132, End: 910};
+            assert.equal(run(false), expected[action]);
+            assert.equal(run(true), expected[action]);
+        });
+    }
+    for (const delta of [0, -0.25, -0.5, 0.25]) {
+        test(`fractional pointer delta ${delta} publishes measured height while held, Holdings visible ${show}`, () => {
+            const s = split({space: 1123, expanded: false, setup({card}) {
+                const find = card.querySelector;
+                card.querySelector = q => !show && q.includes(':not([hidden])') ? null : find(q);
+            }});
+            const check = (phase, expected) => {
+                const {actual, aria} = sampleSplit(s, phase);
+                assert.equal(aria[1], Math.round(actual), phase);
+                assert.equal(actual, expected, phase);
+            };
+            s.pointer('pointerdown', 566.5);
+            check('press', 561.5);
+            s.pointer('pointermove', 566.5 + delta);
+            const height = Math.abs(delta) < 0.5 ? 561.5 : 561.5 + delta;
+            for (const phase of ['move', 'next frame', 'held']) {
+                check(phase, height);
+                s.frame();
+            }
+            s.pointer('pointerup', 566.5 + delta);
+            check('release', height);
+        });
+    }
+}
+
+for (const increase of [0, 1, 2]) {
+    for (const reverse of [1, 5, 40]) {
+        test(`lower limit rises by ${increase}, reverse ${reverse} on release with or without resampling`, () => {
+            function run(path) {
+                const {s, changeInset} = measuredInsetSplit(15);
+                s.key('Home');
+                assert.equal(sampleSplit(s, 'home').actual, 495);
+                s.pointer('pointerdown', 576);
+                s.pointer('pointermove', 516);
+                changeInset(15 + increase);
+                assert.equal(s.scroll.clientHeight, 438 - increase);
+                if (path === 'stationary') s.pointer('pointermove', 516);
+                if (path === 'resize') s.resize(1122);
+                if (path === 'move') s.pointer('pointermove', 516 + reverse);
+                s.pointer('pointerup', 516 + reverse);
+                const released = sampleSplit(s, 'release');
+                s.resize(1122);
+                const settled = sampleSplit(s, 'resize');
+                assert.equal(released.actual, settled.actual);
+                assert.equal(settled.aria[1], settled.actual);
+                s.cleanup();
+                return settled.actual;
+            }
+            const expected = increase ? 495 + increase + reverse : 495;
+            const paths = ['stationary', 'resize', 'direct', 'move'];
+            assert.deepEqual(paths.map(run), paths.map(() => expected), paths.join(', '));
+        });
+    }
+}
+
+for (const show of [true, false]) {
+    test(`fractional drag across the next higher ARIA integer, Holdings visible ${show}`, () => {
+        const s = split({expanded: false, setup({card}) {
+            const measure = card.getBoundingClientRect;
+            card.getBoundingClientRect = () => {
+                const rect = measure();
+                return {...rect, height: Math.floor(rect.height * 64) / 64};
+            };
+            const find = card.querySelector;
+            card.querySelector = q => !show && q.includes(':not([hidden])') ? null : find(q);
+        }});
+        s.pointer('pointerdown', 566);
+        s.pointer('pointerup', 590);
+        s.resize(1192);
+        const start = sampleSplit(s, 'resized');
+        assert.equal(start.actual, 621.484375);
+        s.pointer('pointerdown', start.actual + 5);
+        s.pointer('pointermove', start.actual + 5.25);
+        s.frame();
+        const held = sampleSplit(s, 'held');
+        assert.equal(held.aria[1], Math.round(held.actual));
+        assert.equal(held.actual, start.actual);
+        s.pointer('pointerup', start.actual + 5.25);
+        assert.equal(sampleSplit(s, 'released').aria[1], 621);
+    });
+}
+
+// v12.0.0. A desktop press, key or final drag step may precede the observer or its queued frame.
+for (const source of ['workspace', 'title', 'font']) {
+    for (const action of ['ArrowDown', 'ArrowUp', 'step', 'held', 'cancel', 'stationary', 'idle']) {
+        test(`desktop ${action} after a ${source} change preserves the split across frame order`, () => {
+            const space = source === 'workspace' ? 1190 : 1105;
+            const restored = source === 'workspace' ? 700 : 650;
+            const delta = {ArrowDown: 16, ArrowUp: -16, step: 1, held: 1}[action] ?? 0;
+            const expected = restored + delta;
+            function run(order) {
+                let titleHeight = 62;
+                let notify;
+                const s = split({space: 1184, expanded: false, setup({header, window, document, Element}) {
+                    const title = new Element();
+                    title.getBoundingClientRect = () => ({height: titleHeight});
+                    header.querySelector = query => query.includes('workspace-summary-card') ? title : null;
+                    document.fonts = new EventTarget();
+                    window.ResizeObserver = class {
+                        constructor(callback) { this.callback = callback; }
+                        observe(node) {
+                            if (node === (source === 'workspace' ? header : title)) notify = this.callback;
+                        }
+                        disconnect() {}
+                    };
+                }});
+                const signal = () => source === 'font' ? s.send(s.document.fonts, 'loadingdone') : notify();
+                const center = () => s.handle.getBoundingClientRect().top + 5;
+                const start = center();
+                s.pointer('pointerdown', start);
+                s.pointer('pointerup', start + 99);
+                s.frame();
+                assert.equal(s.height(), 660);
+                const heldY = center();
+                if (action === 'held') s.pointer('pointerdown', heldY);
+                if (source === 'workspace') s.header.clientHeight += 68;
+                else titleHeight = 79;
+                if (order !== 'before signal') {
+                    signal();
+                    assert.equal(s.frames.size, 1);
+                    if (order === 'after frame') s.frame();
+                }
+                if (action.startsWith('Arrow')) s.key(action);
+                else if (action !== 'idle') {
+                    const y = action === 'held' ? heldY : center();
+                    if (action !== 'held') s.pointer('pointerdown', y);
+                    if (action === 'cancel') s.pointer('pointermove', y + 8);
+                    s.pointer(action === 'cancel' ? 'pointercancel' : 'pointerup', y + delta);
+                }
+                if (order === 'before signal') signal();
+                s.frame();
+                const after = sampleSplit(s, order);
+                assert.equal(after.actual, expected, order);
+                assert.equal(after.aria[1], expected);
+                assert.equal(s.handle.getAttribute('aria-valuetext'), `Overview ${Math.round(expected / space * 100)} percent`);
+                s.send(s.window, 'resize');
+                s.frame();
+                assert.deepEqual(sampleSplit(s, order), after);
+                s.cleanup();
+            }
+            for (const order of ['after frame', 'queued', 'before signal']) run(order);
+        });
+    }
+}
+
+// v13.0.0. Releasing a measured bound leaves the available height unchanged.
+// Check the split again at the original size to expose a lost ratio after Home.
+function changeBound(lower, drop, action, free, order) {
+    let historyControls = 103;
+    let notify;
+    const {s, heading} = measuredInsetSplit(0, {setup({window, document, header, card, history, heading, detail, Element}) {
+        // Keep the explicit track until the ratio is reapplied, respecting the CSS History minimum.
+        const measure = card.getBoundingClientRect;
+        card.getBoundingClientRect = () => {
+            const box = measure();
+            const reserved = parseFloat(header.style.getPropertyValue('--investment-history-min-height')) || 0;
+            return {...box, height: Math.min(box.height, header.clientHeight - 10 - reserved)};
+        };
+        // With 42 px of report chrome and 304 px for the detail, the initial minimum is 480 px.
+        heading.offsetHeight = 134;
+        detail.style.setProperty('--investment-holding-chart-min-height', '304px');
+        // The default 28 px History header, two 40 px rows and divider reserve 109 px.
+        const shell = new Element();
+        shell.matches = () => false;
+        shell.querySelectorAll = () => [];
+        const controls = new Element();
+        controls.getBoundingClientRect = () => ({height: historyControls});
+        history.children = [shell, controls];
+        history.querySelector = selector => selector === '#history_table_wrap' ? shell : null;
+        document.fonts = new EventTarget();
+        window.ResizeObserver = class {
+            constructor(callback) { this.callback = callback; }
+            observe(node) { if (node === history) notify = this.callback; }
+            disconnect() {}
+        };
+    }});
+    const signal = () => lower ? s.send(s.document.fonts, 'loadingdone') : notify();
+    const center = () => s.card.getBoundingClientRect().height + 81;
+    const saved = lower ? 660 : free ? 825 : 891;
+    const space = lower ? (free ? 867 : 764) : 1190;
+    const start = center();
+    s.pointer('pointerdown', start);
+    s.pointer('pointerup', start + saved - 561);
+    assert.equal(center() - 81, saved);
+    if (!lower) historyControls = 147;
+    s.resize(space);
+    const held = center();
+    assert.equal(held - 81, free ? (lower ? 510 : 875) : (lower ? 480 : 934));
+    if (action === 'held') {
+        s.pointer('pointerdown', held);
+        s.userScroll(123);
+    }
+    if (lower) heading.offsetHeight -= drop;
+    else historyControls -= drop;
+    if (order !== 'before signal') {
+        signal();
+        if (order === 'frame first') s.frame();
+    }
+    if (['step', 'held', 'stationary', 'cancel'].includes(action)) {
+        const y = action === 'held' ? held : center();
+        if (action !== 'held') s.pointer('pointerdown', y);
+        const next = y + (lower ? 1 : -1);
+        if (action === 'cancel') s.pointer('pointermove', next);
+        s.pointer(action === 'cancel' ? 'pointercancel' : 'pointerup', action === 'stationary' ? y : next);
+    } else if (action !== 'idle') s.key(action);
+    if (order === 'before signal') signal();
+    s.frame();
+    const after = sampleSplit(s, order);
+    assert.equal(after.aria[lower ? 0 : 2], lower ? 480 - drop : 934 + drop, order);
+    assert.equal(after.aria[1], after.actual, order);
+    if (action === 'held') assert.equal(after.top, 123, order);
+    s.resize(space);
+    assert.equal(center() - 81, after.actual, order);
+    historyControls = 103;
+    heading.offsetHeight = 134;
+    s.resize(1122);
+    const restored = sampleSplit(s, order);
+    assert.equal(restored.aria[1], Math.round(restored.actual), order);
+    s.cleanup();
+    return [after.actual, restored.actual];
+}
+
+for (const lower of [true, false]) {
+    const bound = lower ? 'Holdings header' : 'History controls';
+    const key = lower ? 'ArrowDown' : 'ArrowUp';
+    const baseline = lower ? 660 : 891;
+    const height = lower ? 469 : 945;
+    const step = lower ? 470 : 944;
+    const boundary = lower ? 'Home' : 'End';
+    for (const [drop, action, expected, restored, free = false] of [
+        [11, key, lower ? 485 : 929, lower ? 712 : 876],
+        [11, 'step', step, lower ? 690 : 890],
+        [11, 'held', step, lower ? 690 : 890],
+        [11, boundary, height, baseline],
+        [11, lower ? 'ArrowUp' : 'ArrowDown', height, baseline],
+        [11, 'stationary', height, baseline],
+        [11, 'cancel', height, baseline],
+        [11, 'idle', height, baseline],
+        [1, key, lower ? 495 : 919, lower ? 727 : 866],
+        [1, boundary, lower ? 479 : 935, baseline],
+        [0, key, lower ? 496 : 918, lower ? 728 : 866],
+        [-1, key, lower ? 497 : 917, lower ? 730 : 865],
+        [11, key, lower ? 526 : 859, lower ? 681 : 810, true],
+    ]) {
+        const mode = free ? 'unconstrained' : 'clamped';
+        test(`${mode} split after ${bound} height changes by ${-drop}px, ${action} across frame orders`, () => {
+            const run = order => changeBound(lower, drop, action, free, order);
+            const reference = run('frame first');
+            assert.deepEqual(reference.map(Math.round), [expected, restored]);
+            const queued = run('queued');
+            const early = run('before signal');
+            assert.deepEqual(queued, reference, 'before the queued frame');
+            assert.deepEqual(early, reference, 'before notification');
+        });
+    }
+}
