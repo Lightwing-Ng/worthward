@@ -1,4 +1,4 @@
-/* Code version: v1.2.1 */
+/* Code version: v1.5.1 */
 (() => {
     const clamp = (value, minimum, maximum) => Math.min(Math.max(value, minimum), maximum);
 
@@ -90,7 +90,8 @@
             const range = getRange();
             const nextValue = clamp(Number(value) || 0, range.minimum, range.maximum);
             options.setValue?.(nextValue, source);
-            syncAria(nextValue);
+            if (options.syncCommittedAria) options.syncCommittedAria();
+            else syncAria(nextValue);
         };
         const stop = (event) => {
             if (activePointerId === null) return;
@@ -99,9 +100,10 @@
             if (released) {
                 const position = axis === 'block' ? event.clientY : event.clientX;
                 velocityTracker?.sample(position, event.timeStamp);
-                // A coalesced drag can end beyond the last pointermove.
+                // A rebased adapter can map a new release coordinate to the same raw value.
+                const moved = options.hasPendingPointerDelta?.(position);
                 const releasedValue = Number(options.valueFromPointer?.(position));
-                if (Number.isFinite(releasedValue) && releasedValue !== latestRawValue) {
+                if (Number.isFinite(releasedValue) && (moved || releasedValue !== latestRawValue)) {
                     latestRawValue = releasedValue;
                     commit(latestRawValue, 'pointer');
                 }
@@ -178,6 +180,15 @@
         const onKeyDown = (event) => {
             const decrementKey = axis === 'block' ? 'ArrowUp' : 'ArrowLeft';
             const incrementKey = axis === 'block' ? 'ArrowDown' : 'ArrowRight';
+            // Measuring the range can change the layout. Ignore unrelated keys before reading it.
+            if (event.key !== decrementKey && event.key !== incrementKey
+                && event.key !== 'Home' && event.key !== 'End') return;
+            if (activePointerId !== null && options.suppressKeysDuringDrag) {
+                event.preventDefault();
+                // Report any new physical limit without committing a keyboard step or scroll intent.
+                options.syncCommittedAria?.();
+                return;
+            }
             const range = getRange();
             const currentValue = Number(options.getValue?.());
             const step = event.shiftKey ? Number(options.largeStep || 48) : Number(options.step || 16);

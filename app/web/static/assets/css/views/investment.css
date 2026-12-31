@@ -1,4 +1,4 @@
-/* Code version: v1.91.8 */
+/* Code version: v1.91.13 */
 
 :root {
     --investment-broker-filter-chevron-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1.41 1.59 6 6.17l4.59-4.58L12 3l-6 5-6-5z'/%3E%3C/svg%3E");
@@ -2923,19 +2923,40 @@ button.investment-holdings-rewards-toggle:focus-visible {
     min-height: 0;
 }
 
+/* A font swap can reflow wrapped labels before the loaded promise resolves.
+   Reserve the final line height while an open detail is anchored to the header. */
+#investment_holdings_panel .investment-holdings-table-shell:has(tr[data-investment-holding-detail]) > [data-table-header] thead th {
+    line-height: 1.2;
+}
+
+/* Keep the leading inset on the same CSS pixel as the chart floor when
+   the shared table controller rounds its overlay up to a device pixel. */
+#investment_holdings_panel .investment-holdings-table-scroll:has(tr[data-investment-holding-detail]) {
+    padding-block-start: round(down, var(--scrollable-data-table-header-height), 1px);
+    scroll-padding-block-start: round(down, var(--scrollable-data-table-header-height), 1px);
+}
+
 /* The detail row follows the visible table viewport at narrow widths. */
 #investment_holdings_panel .investment-holdings-table-scroll {
     container-type: size;
+    /* The row controller owns vertical placement across font swaps and divider release. */
+    overflow-anchor: none;
+}
+
+/* Apply the header, chart and track dimensions together without the global 1ms transition. */
+@media (prefers-reduced-motion: reduce) {
+    :is(body, main.page, .app-shell, .investment-workspace-header):has(#investment_holdings_panel tr[data-investment-holding-detail]),
+    .investment-workspace-header:has(#investment_holdings_panel tr[data-investment-holding-detail]) *,
+    .investment-workspace-header[data-investment-stock-chart-minimum],
+    #investment_holdings_panel .investment-holdings-table-scroll {
+        transition-property: none;
+    }
 }
 
 /* The reduced-motion transition must not delay chart sizing relative to the grid tracks. */
 .investment-workspace-header.is-surface-resizing,
 .investment-workspace-header.is-surface-resizing .investment-holding-detail-content :is(.investment-stock-details-overview, .investment-chart-stack) {
     transition-property: none;
-}
-
-.investment-workspace-header.is-surface-resizing .investment-holdings-table-scroll {
-    overflow-anchor: none;
 }
 
 #investment_holdings_panel tr:is([data-investment-holdings-ticker], [data-investment-broker-rewards-row]) {
@@ -3166,6 +3187,8 @@ button.investment-holdings-overview-toggle {
 
 @media (max-width: 767px) {
     .investment-workspace-header:has(.investment-holding-detail-content) {
+        /* Browser anchoring during startup would look like a user scroll to the disclosure controller. */
+        overflow-anchor: none;
         grid-template-rows:
             auto
             minmax(max(var(--investment-overview-min-height), clamp(480px, 56dvh, 560px)), var(--investment-overview-track, 1fr))

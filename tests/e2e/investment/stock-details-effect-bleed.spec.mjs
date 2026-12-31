@@ -1,41 +1,20 @@
-/* Code version: v1.4.12
+/* Code version: v10.0.3
  * The inline Holdings share drawer follows its owning row.
  */
 import {expect, test} from '@playwright/test';
 import {expectFrostedBackdrop, glassPattern} from '../support/frosted-glass.mjs';
-import {mockInvestmentReadApis, setSidebarExpanded} from '../critical_flows/support.mjs';
-
-async function expectHoldingsReady(page) {
-    await expect(page.locator('#investment_startup')).toHaveJSProperty('hidden', true);
-    await expect(page.locator('#investment_holdings_panel .investment-holdings-summary-row')).toBeVisible();
-}
-
-const mockStockDetails = async (page, extraTickers = []) => {
-    await mockInvestmentReadApis(page, {
-        startingCash: 1000,
-        brokers: ['ibkr'],
-        transactions: [
-            {ledger_no: 1, broker: 'ibkr', date: '2026-02-02', type: 'buy', ticker: 'DRAM', currency: 'USD', quantity: 10, price: 20, amount: -200},
-            {ledger_no: 2, broker: 'ibkr', date: '2026-02-02', type: 'buy', ticker: 'AAPL', currency: 'USD', quantity: 1, price: 100, amount: -100},
-            ...extraTickers.map((ticker, index) => ({
-                ledger_no: index + 3, broker: 'ibkr', date: '2026-02-02', type: 'buy',
-                ticker, currency: 'USD', quantity: 1, price: 10, amount: -10,
-            })),
-        ],
-        tickerProfiles: {
-            DRAM: {ticker: 'DRAM', company_name: 'Roundhill Memory ETF'},
-            AAPL: {ticker: 'AAPL', company_name: 'Apple Inc.'},
-        },
-        priceHistoryByTicker: {
-            DRAM: [{date: '2026-02-02', close: 20}, {date: '2026-02-03', close: 21}],
-            AAPL: [{date: '2026-02-02', close: 100}, {date: '2026-02-03', close: 101}],
-            ...Object.fromEntries(extraTickers.map((ticker) => [
-                ticker, [{date: '2026-02-02', close: 10}, {date: '2026-02-03', close: 11}],
-            ])),
-        },
-        intradayRows: () => [],
-    });
-};
+import {setSidebarExpanded} from '../critical_flows/support.mjs';
+import {registerHoldingsInteractions} from './holdings-interactions.mjs';
+import {
+    expectHoldingsReady,
+    holdingsScroll,
+    mockStockDetails,
+    openScrollableHoldings,
+    scrollTickers,
+    settledHoldings,
+    wheelHoldings,
+    withDelayedHoldingsFonts,
+} from './holdings-fixtures.mjs';
 
 for (const colorScheme of ['light', 'dark']) {
     test(`live Holdings and History rows blur behind their headers in ${colorScheme} mode`, async ({page}) => {
@@ -227,6 +206,10 @@ test('opens the Holdings summary independently of the single expanded ticker', a
     await expect(summaryDetails).toBeHidden();
     await expect(euv).toHaveAttribute('data-investment-holding-detail', 'EUV');
     await expectNoChevron(overviewButton);
+    // The header exists while the startup overlay still owns keyboard focus.
+    await expectHoldingsReady(page);
+    await expect(page.locator('#workspace_modal_overlay')).toBeHidden();
+    await expect(page.locator('main.page')).not.toHaveAttribute('inert');
     await overviewButton.press('Enter');
     await expect(overviewButton).toHaveAttribute('aria-expanded', 'true');
     await expect(summaryDetails).toBeVisible();
@@ -629,6 +612,809 @@ test('keeps the clicked ticker visible when switching after scrolling past an ex
     expect(Math.min(...samples.map(({topGap, bottomGap}) => Math.min(topGap, bottomGap)))).toBeGreaterThanOrEqual(-1);
 });
 
+async function deferHoldingsLayout(page) {
+    await page.addInitScript(() => {
+        // Hold the actual resizer callback until the surface has unlocked, even on fast machines.
+        const next = window.requestAnimationFrame.bind(window);
+        let pending;
+        window.requestAnimationFrame = callback => next(time => {
+            if (callback.name === 'reflowRatio' && document.querySelector('[data-investment-holding-detail="DRAM"]')) {
+                pending = callback;
+            } else {
+                callback(time);
+            }
+        });
+        window.releaseHoldingsLayout = () => {
+            window.requestAnimationFrame = next;
+            if (!pending) throw new Error('The detail layout was never deferred.');
+            return new Promise(resolve => next(time => {
+                pending(time);
+                resolve();
+            }));
+        };
+    });
+}
+
+test('detects a Holdings font that failed before sampling the pending faces', async ({page}) => {
+    await expect(withDelayedHoldingsFonts(page, async () => {
+        // Abort Regular before the other faces are released.
+        await page.route('**/static/assets/fonts/UniversNextforHSBC-Regular.ttf*', route => route.abort());
+        await openScrollableHoldings(page, 'view=holdings&ticker=DRAM&range=ytd');
+        await page.waitForFunction(() => Array.from(document.fonts).some(face =>
+            face.family.includes('Univers Next for HSBC') && face.weight === '400' && face.status === 'error'));
+    })).rejects.toThrow(/^Failed Holdings font weights: 400$/);
+});
+
+for (const layout of ['normal', 'deferred', 'deferred with late fonts']) {
+    test(`preserves the first Holdings scroll at startup dismissal with ${layout} layout`, async ({page}) => {
+        const deferred = layout !== 'normal';
+        if (deferred) await deferHoldingsLayout(page);
+        await page.addInitScript(() => {
+            // Measure once at dismissal, after any pending font swap has set the row heights.
+            const observer = new MutationObserver(() => {
+                if (!document.getElementById('investment_startup')?.hidden
+                    || !document.getElementById('workspace_modal_overlay')?.hidden
+                    || !document.querySelector('main.page:not([inert])')) return;
+                observer.disconnect();
+                const viewport = document.querySelector('#investment_holdings_panel .investment-holdings-table-scroll');
+                const header = viewport.parentElement.querySelector(':scope > [data-table-header]');
+                const row = viewport.querySelector('tr[data-investment-holdings-ticker="AAPL"]');
+                const gap = () => row.getBoundingClientRect().top - header.getBoundingClientRect().bottom;
+                const position = () => {
+                    viewport.scrollTop += gap() - 12;
+                    return {gap: gap(), top: viewport.scrollTop};
+                };
+                // Force text layout before reading ready so pending font requests are included.
+                void row.offsetHeight;
+                window.firstHoldingsPosition = document.fonts.ready.then(position);
+            });
+            observer.observe(document, {subtree: true, attributes: true, attributeFilter: ['hidden', 'inert']});
+        });
+        const open = async () => {
+            const scroll = await openScrollableHoldings(page, 'view=holdings&ticker=DRAM&range=ytd');
+            await expect(scroll.locator('[data-investment-holding-detail="DRAM"]')).toBeVisible();
+        };
+        if (layout === 'deferred with late fonts') await withDelayedHoldingsFonts(page, open);
+        else await open();
+        const first = await page.evaluate(() => window.firstHoldingsPosition);
+        expect(first.gap).toBeCloseTo(12, 0);
+        expect(first.top).toBeGreaterThan(0);
+        await page.waitForFunction(() => !document.getElementById('investment_view_surface').style.height);
+        if (deferred) await page.evaluate(() => window.releaseHoldingsLayout());
+        for (const {gap, top} of await settledHoldings(page)) {
+            expect(top).toBe(first.top);
+            expect(gap).toBeCloseTo(12, 0);
+        }
+    });
+}
+
+test('keeps the Holdings wheel position when local fonts finish loading', async ({page}) => {
+    await withDelayedHoldingsFonts(page, async () => {
+        const scroll = await openScrollableHoldings(page, 'view=holdings&ticker=DRAM&range=ytd');
+        await wheelHoldings(page, scroll);
+    });
+    await page.evaluate(async () => {
+        await document.fonts.ready;
+        // Force another passive measurement even if the surface unlocked before the fonts arrived.
+        window.dispatchEvent(new Event('resize'));
+    });
+    for (const {top} of await settledHoldings(page)) expect(top).toBe(120);
+});
+
+for (const timing of ['during expansion', 'after expansion', 'with reduced motion']) {
+    test(`keeps the Holdings wheel position ${timing}`, async ({page}) => {
+        const reduce = timing === 'with reduced motion';
+        const scroll = await openScrollableHoldings(page, 'view=holdings', {
+            reducedMotion: reduce ? 'reduce' : 'no-preference',
+        });
+        await settledHoldings(page);
+        const link = scroll.locator('[data-investment-stock-ticker="DRAM"]');
+        if (timing === 'during expansion') {
+            await page.evaluate(() => {
+                document.addEventListener('click', () => {
+                    const reveal = document.querySelector('[data-investment-holding-detail="DRAM"] .investment-holding-detail-reveal');
+                    const [animation] = reveal.getAnimations();
+                    animation.pause();
+                    animation.currentTime = animation.effect.getComputedTiming().duration / 2;
+                    window.openingHolding = animation;
+                }, {once: true});
+            });
+        }
+        await link.click();
+        await expect(link).toHaveAttribute('aria-expanded', 'true');
+        if (timing !== 'during expansion') await settledHoldings(page);
+        await wheelHoldings(page, scroll);
+        if (timing === 'during expansion') {
+            expect(await page.evaluate(() => window.openingHolding.playState)).toBe('paused');
+            await page.evaluate(() => window.openingHolding.play());
+        }
+        for (const {top} of await settledHoldings(page)) expect(top).toBe(120);
+    });
+}
+
+// Start before the action. An early animation frame and a resize notification can see
+// different positions in the same render cycle. Neither is a substitute for final geometry.
+async function watchSelectedHolding(page, height, expanded) {
+    const capture = await page.evaluateHandle(([selector, height, expanded]) => {
+        const scroll = document.querySelector(selector);
+        const header = scroll.parentElement.querySelector(':scope > [data-table-header]');
+        const row = scroll.querySelector('tr[data-investment-holdings-ticker="TSLA"]');
+        const frames = [];
+        const read = phase => {
+            if (innerHeight !== height) return;
+            const toggle = header.querySelector('[data-investment-holdings-overview-toggle]');
+            if (expanded !== undefined && toggle.getAttribute('aria-expanded') !== String(expanded)) return;
+            const bounds = row.getBoundingClientRect();
+            frames.push({
+                phase, time: performance.now(), max: scroll.scrollHeight - scroll.clientHeight,
+                room: scroll.clientHeight, aria: document.getElementById('investment_section_resizer').getAttribute('aria-valuenow'),
+                top: scroll.scrollTop, gap: bounds.top - header.getBoundingClientRect().bottom,
+                below: scroll.getBoundingClientRect().bottom - bounds.bottom,
+            });
+        };
+        const observer = new ResizeObserver(() => read('resize'));
+        observer.observe(header);
+        observer.observe(scroll);
+        let id;
+        const next = () => {
+            read('frame');
+            id = requestAnimationFrame(next);
+        };
+        id = requestAnimationFrame(next);
+        return () => {
+            cancelAnimationFrame(id);
+            observer.disconnect();
+            return frames;
+        };
+    }, [holdingsScroll, height, expanded]);
+    return async () => {
+        const frames = await capture.evaluate(stop => stop());
+        await capture.dispose();
+        expect(frames.some(frame => frame.phase === 'resize')).toBe(true);
+        expect(frames.some(frame => frame.phase === 'frame')).toBe(true);
+        return frames;
+    };
+}
+
+async function togglePortfolioOverview(page, expanded) {
+    const toggle = page.locator('[data-investment-holdings-overview-toggle]');
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', String(expanded));
+    return settledHoldings(page, 'TSLA');
+}
+
+test('keeps the selected Holdings row through Portfolio overview changes until a wheel scroll', async ({page}) => {
+    const scroll = await openScrollableHoldings(page, 'view=holdings&ticker=TSLA&range=ytd');
+    const [start] = await settledHoldings(page, 'TSLA');
+    expect(start.top).toBeGreaterThan(120);
+    for (const expanded of [true, false]) {
+        for (const frame of await togglePortfolioOverview(page, expanded)) {
+            expect(frame.top).toBe(start.top);
+            expect(Math.min(frame.gap, frame.below)).toBeGreaterThanOrEqual(-1);
+        }
+    }
+    await wheelHoldings(page, scroll, start.top, -120);
+    for (const expanded of [true, false]) {
+        for (const frame of await togglePortfolioOverview(page, expanded)) expect(frame.top).toBe(start.top - 120);
+    }
+});
+
+for (const input of ['click', 'Enter']) {
+    test(`preserves Holdings position through reduced-motion Overview changes by ${input}`, async ({page}) => {
+        const scroll = await openScrollableHoldings(page, 'view=holdings&ticker=TSLA&range=ytd', {reducedMotion: 'reduce'});
+        const [start] = await settledHoldings(page, 'TSLA');
+        expect(start.top).toBeGreaterThan(120);
+        const toggle = page.locator('[data-investment-holdings-overview-toggle]');
+        for (const offset of [0, -120]) {
+            if (offset) await wheelHoldings(page, scroll, start.top, offset);
+            for (const expanded of [true, false]) {
+                const stop = await watchSelectedHolding(page, 1_230, expanded);
+                if (input === 'click') await toggle.click();
+                else await toggle.press('Enter');
+                await expect(toggle).toHaveAttribute('aria-expanded', String(expanded));
+                const final = await settledHoldings(page, 'TSLA');
+                const during = await stop();
+                for (const frame of final) expect(frame.top).toBe(start.top + offset);
+                for (const frame of during) expect(frame.top, JSON.stringify(frame)).toBe(start.top + offset);
+                for (const frame of [...during, ...final]) {
+                    expect(Math.min(frame.gap, frame.below), JSON.stringify(frame)).toBeGreaterThanOrEqual(-1);
+                }
+            }
+        }
+    });
+}
+
+for (const [action, delta, reducedMotion] of [
+    ['press', -360, 'no-preference'],
+    ['press', -120, 'reduce'],
+    ['press', 0, 'no-preference'],
+    ['horizontal', -120, 'no-preference'],
+    ['minimum', -120, 'no-preference'],
+    ['minimum', -120, 'reduce'],
+    ['maximum', -100, 'no-preference'],
+]) {
+    test(`preserves Holdings scroll for an unchanged divider (${action}, ${delta}, ${reducedMotion})`, async ({page}) => {
+        const scroll = await openScrollableHoldings(page, 'view=holdings&ticker=TSLA&range=ytd', {reducedMotion});
+        const bar = page.locator('#investment_section_resizer');
+        const minimum = action === 'minimum';
+        const maximum = action === 'maximum';
+        await settledHoldings(page, 'TSLA');
+        if (minimum || maximum) {
+            await bar.press(minimum ? 'Home' : 'End');
+            await expect(bar).toHaveAttribute('aria-valuenow', await bar.getAttribute(minimum ? 'aria-valuemin' : 'aria-valuemax'));
+        }
+        const [start] = await settledHoldings(page, 'TSLA');
+        const top = start.top + delta;
+        expect(top).toBeGreaterThan(0);
+        if (delta) await wheelHoldings(page, scroll, start.top, delta);
+        const aria = await bar.getAttribute('aria-valuenow');
+        const room = await scroll.evaluate(el => el.clientHeight);
+        const stop = await watchSelectedHolding(page, 1_230);
+        if (minimum || maximum) {
+            await bar.press(minimum ? 'ArrowUp' : 'ArrowDown');
+            await bar.press(minimum ? 'Home' : 'End');
+        }
+        if (!maximum) {
+            const box = await bar.boundingBox();
+            const x = box.x + box.width / 2;
+            const y = box.y + (action === 'horizontal' ? box.height - 1 : box.height / 2);
+            await page.mouse.move(x, y);
+            await page.mouse.down();
+            try {
+                await expect(bar).toHaveClass(/is-resizing/);
+                if (minimum) await page.mouse.move(x, 1);
+                if (action === 'horizontal') await page.mouse.move(x + 60, y);
+                for (const frame of await settledHoldings(page, 'TSLA')) expect(frame.top).toBe(top);
+            } finally {
+                await page.mouse.up();
+            }
+            await expect(bar).not.toHaveClass(/is-resizing/);
+        }
+        const final = await settledHoldings(page, 'TSLA');
+        for (const frame of await stop()) {
+            expect(frame.top, JSON.stringify(frame)).toBe(top);
+            expect(frame.room).toBe(room);
+            expect(frame.aria).toBe(aria);
+        }
+        for (const frame of final) expect(frame.top).toBe(top);
+        if (action === 'press') {
+            for (const expanded of [true, false]) {
+                for (const frame of await togglePortfolioOverview(page, expanded)) expect(frame.top).toBe(top);
+            }
+        }
+    });
+}
+
+// This trace has no viewport filter. Keep pre-resize, input, and post-release samples together.
+async function watchHoldingDivider(page) {
+    const capture = await page.evaluateHandle(selector => {
+        const scroll = document.querySelector(selector);
+        const header = scroll.parentElement.querySelector(':scope > [data-table-header]');
+        const bar = document.getElementById('investment_section_resizer');
+        const card = document.querySelector('.investment-report-card');
+        const row = scroll.querySelector('tr[data-investment-holdings-ticker="TSLA"]');
+        const content = scroll.querySelector('.investment-holding-detail-content');
+        const charts = [content.querySelector('.investment-stock-details-price-chart-canvas'),
+            content.querySelector('[data-investment-stock-chips-canvas]')];
+        const samples = [];
+        window.holdingsDividerSamples = samples;
+        let start;
+        let dx = 0;
+        let dy = 0;
+        let released = false;
+        const read = phase => {
+            const bottom = scroll.getBoundingClientRect().top + scroll.clientTop + scroll.clientHeight;
+            const top = header.getBoundingClientRect().bottom;
+            const plots = charts.map(el => el.getBoundingClientRect());
+            samples.push({
+                phase, time: performance.now(), viewport: innerHeight, dx, dy, released,
+                height: card.getBoundingClientRect().height, room: scroll.clientHeight,
+                aria: Number(bar.getAttribute('aria-valuenow')), min: Number(bar.getAttribute('aria-valuemin')),
+                max: Number(bar.getAttribute('aria-valuemax')), top: scroll.scrollTop,
+                limit: scroll.scrollHeight - scroll.clientHeight, gap: row.getBoundingClientRect().top - top,
+                detailBottom: bottom - content.getBoundingClientRect().bottom,
+                chartBottom: bottom - Math.max(...plots.map(rect => rect.bottom)),
+                chartTop: Math.min(...plots.map(rect => rect.top)) - top,
+                chartHeight: Math.min(...plots.map(rect => rect.height)),
+            });
+        };
+        const input = event => {
+            if (event.type === 'pointerdown') start = event;
+            if (event.type === 'pointermove') {
+                if (start && !released) {
+                    dx = event.clientX - start.clientX;
+                    dy = event.clientY - start.clientY;
+                }
+                return;
+            }
+            if (event.type === 'pointerup') released = true;
+            read(event.type);
+        };
+        const events = [[scroll, 'scroll'], [scroll, 'wheel'], [window, 'resize'],
+            [window, 'pointerdown'], [window, 'pointermove'], [window, 'pointerup']];
+        for (const [target, type] of events) target.addEventListener(type, input, {passive: true});
+        const observer = new ResizeObserver(() => read('observer'));
+        for (const el of [scroll, header, card, content]) observer.observe(el);
+        let id;
+        const next = () => {
+            read('frame');
+            id = requestAnimationFrame(next);
+        };
+        read('start');
+        id = requestAnimationFrame(next);
+        return () => {
+            cancelAnimationFrame(id);
+            observer.disconnect();
+            for (const [target, type] of events) target.removeEventListener(type, input);
+            return samples;
+        };
+    }, holdingsScroll);
+    return async () => {
+        const samples = await capture.evaluate(stop => stop());
+        await capture.dispose();
+        expect(samples.map(s => s.phase)).toEqual(expect.arrayContaining([
+            'pointerdown', 'wheel', 'scroll', 'resize', 'observer', 'frame', 'pointerup',
+        ]));
+        expect(samples.filter(s => s.released && s.phase === 'frame').length).toBeGreaterThanOrEqual(4);
+        return samples;
+    };
+}
+
+function expectDividerGeometry(frame, height, room, start, aria = Math.round(height)) {
+    const info = JSON.stringify(frame);
+    expect(frame.height, info).toBe(height);
+    expect(frame.aria, info).toBe(aria);
+    expect(frame.room, info).toBe(room);
+    expect(frame.gap + frame.top, info).toBeCloseTo(start.gap + start.top, 0);
+}
+
+function expectReachableHoldingChart(frame) {
+    const info = JSON.stringify(frame);
+    const required = Math.ceil(frame.top - frame.detailBottom);
+    expect(frame.top, info).toBe(Math.min(frame.limit, Math.max(0, required)));
+    expect(frame.chartHeight, info).toBeGreaterThan(0);
+    expect(Math.min(frame.chartTop, frame.chartBottom), info).toBeGreaterThanOrEqual(-1);
+}
+
+for (const reducedMotion of ['no-preference', 'reduce']) {
+    test(`keeps a Holdings wheel before the first effective divider move with ${reducedMotion} motion`, async ({page}) => {
+        const scroll = await openScrollableHoldings(page, 'view=holdings&ticker=TSLA&range=ytd', {reducedMotion});
+        const bar = page.locator('#investment_section_resizer');
+        await settledHoldings(page, 'TSLA');
+        await bar.press('Home');
+        const minimum = Number(await bar.getAttribute('aria-valuemin'));
+        await expect(bar).toHaveAttribute('aria-valuenow', String(minimum));
+        const [start] = await settledHoldings(page, 'TSLA');
+        const box = await bar.boundingBox();
+        const x = box.x + box.width / 2;
+        const y = box.y + box.height / 2;
+        const target = start.top - 120;
+        const stop = await watchHoldingDivider(page);
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        try {
+            await expect(bar).toHaveClass(/is-resizing/);
+            // Moving into the table is clamped. No vertical adjustment has taken effect.
+            await wheelHoldings(page, scroll, start.top, -120);
+            await expect(bar).toHaveAttribute('aria-valuenow', String(minimum));
+            for (const delta of [1, 24]) {
+                await page.mouse.move(x, y + delta);
+                await expect(bar).toHaveAttribute('aria-valuenow', String(minimum + delta));
+                for (const frame of await settledHoldings(page, 'TSLA')) expect(frame.top).toBe(target);
+            }
+        } finally {
+            await page.mouse.up();
+        }
+        for (const frame of await settledHoldings(page, 'TSLA')) expect(frame.top).toBe(target);
+
+        const samples = await stop();
+        const first = samples[0];
+        let wheeled = false;
+        for (const frame of samples) {
+            const delta = Math.max(0, frame.dy);
+            expectDividerGeometry(frame, minimum + delta, first.room + delta, first);
+            if (frame.top === target) wheeled = true;
+            expect(frame.top, JSON.stringify(frame)).toBe(wheeled || delta ? target : start.top);
+        }
+        expect(samples.some(frame => frame.dy === 1 && frame.phase === 'frame')).toBe(true);
+        expect(samples.at(-1).dy).toBe(24);
+
+        // A distinct drag can follow the chart again.
+        await bar.hover();
+        const next = await bar.boundingBox();
+        await page.mouse.down();
+        try {
+            await page.mouse.move(x, next.y + next.height / 2 + 1);
+            await expect(bar).toHaveAttribute('aria-valuenow', String(minimum + 25));
+        } finally {
+            await page.mouse.up();
+        }
+        for (const frame of await settledHoldings(page, 'TSLA')) expect(frame.top).toBe(start.top);
+    });
+
+    for (const [blocked, verticalStep, peak] of [
+        [0, 0, 1_300], [0, 1, 1_300],
+        [1, 0, 1_000], [24, 0, 810], [24, 1, 1_000],
+    ]) {
+        const title = blocked
+            ? `rebases a blocked Holdings divider (${blocked}px, ${verticalStep}px, ${reducedMotion})`
+            : `uses resized Holdings height for a held divider (${verticalStep}px, ${reducedMotion})`;
+        test(title, async ({page}) => {
+            const scroll = await openScrollableHoldings(page, 'view=holdings&ticker=TSLA&range=ytd', {
+                reducedMotion, height: blocked ? 800 : 1_230,
+            });
+            const [start] = await settledHoldings(page, 'TSLA');
+            const stop = await watchHoldingDivider(page);
+            await wheelHoldings(page, scroll, start.top, -120);
+            const bar = page.locator('#investment_section_resizer');
+            const value = async () => Number(await bar.getAttribute('aria-valuenow'));
+            const initial = await value();
+            const box = await bar.boundingBox();
+            const x = box.x + box.width / 2;
+            const y = box.y + box.height / 2;
+            const top = start.top - 120;
+            let resized;
+            let room;
+            await page.mouse.move(x, y);
+            await page.mouse.down();
+            try {
+                await expect(bar).toHaveClass(/is-resizing/);
+                if (blocked) {
+                    await expect(bar).toHaveAttribute('aria-valuemin', String(initial));
+                    await expect(bar).toHaveAttribute('aria-valuemax', String(initial));
+                    await page.mouse.move(x, y + blocked);
+                    expect(await value()).toBe(initial);
+                }
+                await page.setViewportSize({width: 836, height: peak});
+                for (const frame of await settledHoldings(page, 'TSLA')) expect(frame.top).toBe(top);
+                resized = await value();
+                if (blocked) {
+                    expect(resized).toBe(initial);
+                    expect(Number(await bar.getAttribute('aria-valuemax'))).toBeGreaterThan(initial);
+                } else {
+                    expect(resized).toBeGreaterThan(initial);
+                }
+                room = await scroll.evaluate(el => el.clientHeight);
+                await page.mouse.move(x + 40, y + blocked + verticalStep);
+                const during = await settledHoldings(page, 'TSLA');
+                expect(await value()).toBe(resized + verticalStep);
+                for (const frame of during) {
+                    if (verticalStep) expect(frame.top).toBeGreaterThan(top);
+                    else expect(frame.top).toBe(top);
+                }
+            } finally {
+                await page.mouse.up();
+            }
+            const final = await settledHoldings(page, 'TSLA');
+            expect(await value()).toBe(resized + verticalStep);
+            expect(await scroll.evaluate(el => el.clientHeight)).toBe(room + verticalStep);
+            for (const frame of final) {
+                if (verticalStep) expect(frame.top).toBeGreaterThan(top);
+                else expect(frame.top).toBe(top);
+            }
+            const samples = await stop();
+            const first = samples[0];
+            expect(samples.some(f => f.phase === 'resize' && f.viewport === peak && !f.released)).toBe(true);
+            expect(samples.some(f => f.phase === 'frame' && f.dx === 40 && !f.released)).toBe(true);
+            let wheeled = false;
+            let height = initial;
+            let aria = initial;
+            for (const frame of samples) {
+                const moved = frame.dx === 40;
+                const delta = moved ? verticalStep : 0;
+                const grown = frame.viewport === peak;
+                // CSS and ARIA can settle in separate callbacks. Each may advance exactly once
+                // before the next pointer sample, never jump backward or use an intermediate value.
+                if (grown && (moved || frame.height === resized)) height = resized;
+                if (grown && (moved || frame.aria === resized)) aria = resized;
+                expectDividerGeometry(frame, height + delta, height === resized ? room + delta : first.room,
+                    first, aria + delta);
+                if (frame.top === top) wheeled = true;
+                if (delta) {
+                    expect(frame.dy).toBe(blocked + verticalStep);
+                    expectReachableHoldingChart(frame);
+                } else {
+                    expect(frame.top, JSON.stringify(frame)).toBe(wheeled || grown ? top : start.top);
+                }
+            }
+        });
+    }
+}
+
+for (const [cancel, delta] of [['lostpointercapture', 0], ['pointercancel', 24], ['blur', 24], ['visibilitychange', 0]]) {
+    test(`cancels a Holdings divider at the resized proportion (${cancel})`, async ({page}) => {
+        const scroll = await openScrollableHoldings(page, 'view=holdings&ticker=TSLA&range=ytd');
+        const bar = page.locator('#investment_section_resizer');
+        const card = page.locator('.investment-report-card');
+        const height = async () => (await card.boundingBox()).height;
+        const [start] = await settledHoldings(page, 'TSLA');
+        await wheelHoldings(page, scroll, start.top, -120);
+        const initial = await height();
+        await bar.evaluate(el => el.addEventListener('pointerdown', event => {
+            window.heldDividerPointer = event.pointerId;
+        }, {once: true}));
+        await bar.hover();
+        const box = await bar.boundingBox();
+        const x = box.x + box.width / 2;
+        const y = box.y + box.height / 2;
+        let resized;
+        await page.mouse.down();
+        try {
+            await expect(bar).toHaveClass(/is-resizing/);
+            await page.setViewportSize({width: 836, height: 1_300});
+            await settledHoldings(page, 'TSLA');
+            resized = await height();
+            expect(resized).toBeGreaterThan(initial);
+            await page.mouse.move(x + 10, y + delta);
+            expect(await height()).toBe(resized + delta);
+            await bar.evaluate((el, cancel) => {
+                const pointerId = window.heldDividerPointer;
+                if (cancel === 'lostpointercapture') el.releasePointerCapture(pointerId);
+                if (cancel === 'pointercancel') el.dispatchEvent(new PointerEvent(cancel, {pointerId, bubbles: true}));
+                if (cancel === 'blur') window.dispatchEvent(new Event(cancel));
+                if (cancel === 'visibilitychange') {
+                    Object.defineProperty(document, 'visibilityState', {configurable: true, value: 'hidden'});
+                    try {
+                        document.dispatchEvent(new Event(cancel));
+                    } finally {
+                        delete document.visibilityState;
+                    }
+                }
+            }, cancel);
+            if (cancel === 'lostpointercapture') await page.mouse.move(x + 20, y);
+            await expect(bar).not.toHaveClass(/is-resizing/);
+        } finally {
+            await page.mouse.up();
+        }
+        const final = await settledHoldings(page, 'TSLA');
+        expect(await height()).toBe(resized);
+        await expect(bar).toHaveAttribute('aria-valuenow', String(resized));
+        for (const frame of final) expect(frame.top).toBe(start.top - 120);
+        await bar.hover();
+        const next = await bar.boundingBox();
+        await page.mouse.down();
+        try {
+            await page.mouse.move(x, next.y + next.height / 2 + 1);
+        } finally {
+            await page.mouse.up();
+        }
+        await settledHoldings(page, 'TSLA');
+        expect(await height()).toBe(resized + 1);
+    });
+}
+
+for (const offset of [-4, 0, 4]) {
+    test(`keeps a plain Holdings divider at its grab point (${offset}px)`, async ({page}) => {
+        const scroll = await openScrollableHoldings(page, 'view=holdings');
+        const bar = page.locator('#investment_section_resizer');
+        const card = page.locator('.investment-report-card');
+        const height = async () => (await card.boundingBox()).height;
+        await settledHoldings(page);
+        await expect(scroll.locator('tr[data-investment-holding-detail]')).toHaveCount(0);
+        await wheelHoldings(page, scroll, 0, 80);
+        const initial = await height();
+        const box = await bar.boundingBox();
+        const x = box.x + box.width / 2;
+        const y = box.y + box.height / 2 + offset;
+        await page.mouse.click(x, y);
+        expect(await height()).toBe(initial);
+        let resized;
+        await page.mouse.down();
+        try {
+            await expect(bar).toHaveClass(/is-resizing/);
+            expect(await height()).toBe(initial);
+            await page.setViewportSize({width: 836, height: 1_300});
+            await settledHoldings(page);
+            resized = await height();
+            expect(resized).toBeGreaterThan(initial);
+            await page.mouse.move(x + 40, y);
+            expect(await height()).toBe(resized);
+            await page.mouse.move(x + 40, y + 1);
+            expect(await height()).toBe(resized + 1);
+        } finally {
+            await page.mouse.up();
+        }
+        for (const frame of await settledHoldings(page)) expect(frame.top).toBe(80);
+        expect(await height()).toBe(resized + 1);
+        await bar.press('ArrowDown');
+        expect(await height()).toBe(resized + 17);
+        await bar.press('Shift+ArrowUp');
+        expect(await height()).toBe(resized - 31);
+        for (const [key, attr] of [['Home', 'aria-valuemin'], ['End', 'aria-valuemax']]) {
+            await bar.press(key);
+            await expect(bar).toHaveAttribute('aria-valuenow', await bar.getAttribute(attr));
+        }
+    });
+}
+
+test('respects a later Holdings wheel during a moving divider gesture', async ({page}) => {
+    const scroll = await openScrollableHoldings(page, 'view=holdings&ticker=TSLA&range=ytd', {height: 1_800});
+    const bar = page.locator('#investment_section_resizer');
+    await settledHoldings(page, 'TSLA');
+    await bar.hover();
+    const box = await bar.boundingBox();
+    const x = box.x + box.width / 2;
+    let target;
+    await page.mouse.down();
+    try {
+        await expect(bar).toHaveClass(/is-resizing/);
+        await page.mouse.move(x, 1, {steps: 4});
+        await expect(bar).toHaveAttribute('aria-valuenow', await bar.getAttribute('aria-valuemin'));
+        const [atMinimum] = await settledHoldings(page, 'TSLA');
+        target = atMinimum.top - 120;
+        await wheelHoldings(page, scroll, atMinimum.top, -120);
+        const min = await bar.boundingBox();
+        await page.mouse.move(x, min.y + min.height / 2 + 30);
+        await expect(bar).not.toHaveAttribute('aria-valuenow', await bar.getAttribute('aria-valuemin'));
+        for (const frame of await settledHoldings(page, 'TSLA')) expect(frame.top).toBe(target);
+    } finally {
+        await page.mouse.up();
+    }
+    for (const frame of await settledHoldings(page, 'TSLA')) expect(frame.top).toBe(target);
+});
+
+for (const input of ['pointer', 'keyboard']) {
+    test(`follows a new Holdings divider command after a completed wheel round trip by ${input}`, async ({page}) => {
+        const scroll = await openScrollableHoldings(page, 'view=holdings&ticker=TSLA&range=ytd', {height: 1_800});
+        const [start] = await settledHoldings(page, 'TSLA');
+        await wheelHoldings(page, scroll, start.top, -120);
+        await wheelHoldings(page, scroll, start.top - 120, 120);
+        const bar = page.locator('#investment_section_resizer');
+        const checkChart = async () => {
+            const chart = scroll.locator('.investment-stock-details-price-chart-canvas');
+            const {height, gap} = await chart.evaluate(canvas => {
+                const el = canvas.closest('.investment-holdings-table-scroll');
+                const header = el.parentElement.querySelector(':scope > [data-table-header]');
+                const bounds = canvas.getBoundingClientRect();
+                return {
+                    height: bounds.height,
+                    gap: Math.min(bounds.top - header.getBoundingClientRect().bottom,
+                        el.getBoundingClientRect().top + el.clientTop + el.clientHeight - bounds.bottom),
+                };
+            });
+            expect(height).toBeGreaterThan(0);
+            expect(gap).toBeGreaterThanOrEqual(-1);
+        };
+        for (const end of ['max', 'min']) {
+            try {
+                if (input === 'keyboard') {
+                    await bar.press(end === 'max' ? 'End' : 'Home');
+                } else {
+                    await bar.hover();
+                    const box = await bar.boundingBox();
+                    await page.mouse.down();
+                    await expect(bar).toHaveClass(/is-resizing/);
+                    await page.mouse.move(box.x + box.width / 2, end === 'max' ? 1_798 : 1, {steps: 5});
+                }
+                await expect(bar).toHaveAttribute('aria-valuenow', await bar.getAttribute('aria-value' + end));
+                const [frame] = await settledHoldings(page, 'TSLA');
+                if (end === 'max') expect(frame.max).toBe(0);
+                else expect(frame.max).toBeGreaterThan(0);
+                await checkChart();
+            } finally {
+                if (input === 'pointer') await page.mouse.up();
+            }
+            await settledHoldings(page, 'TSLA');
+            await checkChart();
+        }
+        for (const frame of await settledHoldings(page, 'TSLA')) expect(frame.below).toBeGreaterThanOrEqual(0);
+    });
+}
+
+for (const resize of ['viewport', 'divider']) {
+    test(`restores the selected Holdings row after a ${resize} scroll clamp`, async ({page}) => {
+        const divider = resize === 'divider';
+        await openScrollableHoldings(page, 'view=holdings&ticker=TSLA&range=ytd', {
+            height: divider ? 1_800 : 1_230,
+        });
+        const [start] = await settledHoldings(page, 'TSLA');
+        expect(start.top).toBeGreaterThan(0);
+        if (divider) {
+            const bar = page.locator('#investment_section_resizer');
+            await bar.hover();
+            const box = await bar.boundingBox();
+            await page.mouse.down();
+            try {
+                await expect(bar).toHaveClass(/is-resizing/);
+                await page.mouse.move(box.x + box.width / 2, 1_798);
+            } finally {
+                await page.mouse.up();
+            }
+        } else {
+            await page.setViewportSize({width: 836, height: 2_800});
+        }
+        for (const frame of await settledHoldings(page, 'TSLA')) {
+            expect(frame.max).toBe(0);
+            expect(frame.top).toBe(0);
+        }
+        const height = divider ? 800 : 1_230;
+        const stop = await watchSelectedHolding(page, height);
+        await page.setViewportSize({width: 836, height});
+        const final = await settledHoldings(page, 'TSLA');
+        const during = await stop();
+        for (const frame of final) {
+            expect(frame.top).toBeGreaterThan(0);
+            if (!divider) expect(frame.top).toBe(start.top);
+            expect(Math.min(frame.gap, frame.below)).toBeGreaterThanOrEqual(-1);
+        }
+        for (const frame of during) {
+            expect(frame.top, JSON.stringify(frame)).toBeGreaterThan(0);
+            expect(Math.min(frame.gap, frame.below), JSON.stringify(frame)).toBeGreaterThanOrEqual(-1);
+        }
+    });
+}
+
+test('restores the selected Holdings row at a fixed chart height unless the user scrolled', async ({page}) => {
+    const scroll = await openScrollableHoldings(page, 'view=holdings&ticker=TSLA&range=ytd', {
+        tickers: ['SIM1', 'SIM2', 'SIM3', ...scrollTickers],
+    });
+    const detail = scroll.locator('tr[data-investment-holding-detail="TSLA"]');
+    const [start] = await settledHoldings(page, 'TSLA');
+    expect(start.top).toBeGreaterThan(0);
+    for (const userScrolled of [false, true]) {
+        if (userScrolled) {
+            const [current] = await settledHoldings(page, 'TSLA');
+            await wheelHoldings(page, scroll, current.top, -120);
+        }
+        await page.setViewportSize({width: 836, height: 3_000});
+        const [wide] = await settledHoldings(page, 'TSLA');
+        expect(wide.max).toBe(0);
+        const height = (await detail.boundingBox()).height;
+        await page.setViewportSize({width: 836, height: 1_650});
+        for (const frame of await settledHoldings(page, 'TSLA')) {
+            expect(frame.max).toBeGreaterThan(0);
+            if (userScrolled) {
+                expect(frame.top).toBe(0);
+            } else {
+                expect(frame.top).toBeGreaterThan(120);
+                expect(Math.min(frame.gap, frame.below)).toBeGreaterThanOrEqual(-1);
+            }
+        }
+        expect((await detail.boundingBox()).height).toBe(height);
+    }
+});
+
+for (const query of ['view=stock-details&ticker=TSLA', 'ticker=TSLA']) {
+    test(`positions a deep Holdings row before releasing input for ${query}`, async ({page}) => {
+        await page.addInitScript(() => {
+            window.holdingsPosition = () => {
+                const scroll = document.querySelector('#investment_holdings_panel .investment-holdings-table-scroll');
+                const header = scroll.parentElement.querySelector(':scope > [data-table-header]');
+                const row = scroll.querySelector('tr[data-investment-holdings-ticker="TSLA"]').getBoundingClientRect();
+                return {
+                    top: scroll.scrollTop,
+                    above: row.top - header.getBoundingClientRect().bottom,
+                    below: scroll.getBoundingClientRect().bottom - row.bottom,
+                };
+            };
+            const observer = new MutationObserver(() => {
+                if (document.getElementById('investment_startup_state')?.hidden && !window.holdingsCompletion) {
+                    const indicator = document.getElementById('workspace_modal_overlay_icon');
+                    window.holdingsCompletion = {
+                        progress: indicator.dataset.loadingProgress,
+                        blocked: document.querySelector('main.page').inert,
+                    };
+                }
+                if (!document.getElementById('investment_startup')?.hidden
+                    || !document.querySelector('main.page:not([inert])')) return;
+                observer.disconnect();
+                window.positionAtDismissal = window.holdingsPosition();
+            });
+            observer.observe(document, {subtree: true, attributes: true, attributeFilter: ['hidden', 'inert']});
+        });
+        const scroll = await openScrollableHoldings(page, query);
+        expect(await page.evaluate(() => window.holdingsCompletion)).toEqual({progress: '100', blocked: true});
+        expect(new URL(page.url()).searchParams.get('view')).toBe('holdings');
+        await expect(scroll.locator('[data-investment-holding-detail="TSLA"]')).toBeVisible();
+        await settledHoldings(page);
+        const positions = await page.evaluate(() => [window.positionAtDismissal, window.holdingsPosition()]);
+        for (const position of positions) {
+            expect(position.top).toBeGreaterThan(0);
+            expect(Math.min(position.above, position.below)).toBeGreaterThanOrEqual(-1);
+        }
+    });
+}
+
 for (const motion of ['reduce', 'no-preference']) {
     test(`fully reveals a clicked Holdings row clipped at either edge with ${motion} motion`, async ({page}) => {
         await page.setViewportSize({width: 856, height: 1_105});
@@ -819,3 +1605,134 @@ test('keeps the entire inline Holdings chart visible while dragging the divider 
         await page.mouse.up();
     }
 });
+
+for (const [width, height] of [[836, 1_230], [1_280, 960]]) {
+    for (const reducedMotion of ['no-preference', 'reduce']) {
+        for (const phase of ['before', 'held', 'after', 'wheel', 'round trip']) {
+            test(`recovers the Holdings owner after a font swap (${phase}, ${width}, ${reducedMotion})`, async ({page}) => {
+                const bar = page.locator('#investment_section_resizer');
+                const scroll = page.locator(holdingsScroll);
+                const top = () => scroll.evaluate(el => el.scrollTop);
+                const press = async () => {
+                    await bar.hover();
+                    await page.mouse.down();
+                    await expect(bar).toHaveClass(/is-resizing/);
+                };
+                const release = async () => {
+                    await page.mouse.up();
+                    await expect(bar).not.toHaveClass(/is-resizing/);
+                };
+                let start;
+                const userScrolled = phase === 'wheel' || phase === 'round trip';
+                await withDelayedHoldingsFonts(page, async () => {
+                    await page.setViewportSize({width, height});
+                    await page.emulateMedia({reducedMotion});
+                    await mockStockDetails(page, scrollTickers);
+                    await page.goto('/trade/investment?view=holdings&ticker=TSLA&range=ytd', {waitUntil: 'commit'});
+                    await expectHoldingsReady(page);
+                    await expect(page.locator('#workspace_modal_overlay')).toBeHidden();
+                    await page.waitForFunction(() => !document.querySelector('main.page').inert
+                        && !document.getElementById('investment_view_surface').style.height
+                        && Array.from(document.fonts).filter(face =>
+                            face.family.includes('Univers Next for HSBC') && face.status === 'loading').length === 3);
+                    await expect(scroll.locator('tr[data-investment-holding-detail="TSLA"]')).toBeVisible();
+                    // Wait for the opening disclosure, without resolving the three font requests.
+                    await page.waitForFunction(() => !Array.from(document.querySelectorAll(
+                        '.investment-holding-detail-reveal')).some(el => el.getAnimations().length));
+                    if (phase === 'round trip') await bar.press('Home');
+                    start = await top();
+                    expect(start).toBeGreaterThan(120);
+                    if (phase === 'wheel') await wheelHoldings(page, scroll, start, -1);
+                    if (phase !== 'before') await press();
+                    if (phase === 'round trip') {
+                        await wheelHoldings(page, scroll, start, -1);
+                        await wheelHoldings(page, scroll, start - 1, 1);
+                    }
+                    if (phase === 'after') await release();
+                });
+                const expected = phase === 'wheel' ? start - 1 : start;
+                for (const frame of await settledHoldings(page, 'TSLA')) expect(frame.top).toBe(expected);
+                if (phase === 'before') await press();
+                if (phase !== 'after') await release();
+                for (const frame of await settledHoldings(page, 'TSLA')) expect(frame.top).toBe(expected);
+                // Home lowers the latent split ratio. Grow far enough to exhaust that range too.
+                await page.setViewportSize({width, height: phase === 'round trip' ? 3_200 : 2_800});
+                await expect.poll(() => scroll.evaluate(el => el.scrollHeight - el.clientHeight)).toBe(0);
+                for (const frame of await settledHoldings(page, 'TSLA')) {
+                    expect(frame.max).toBe(0);
+                    expect(frame.top).toBe(0);
+                }
+                await page.setViewportSize({width, height});
+                await expect.poll(() => scroll.evaluate(el => el.scrollHeight - el.clientHeight)).toBeGreaterThanOrEqual(start);
+                for (const frame of await settledHoldings(page, 'TSLA')) {
+                    expect(frame.max).toBeGreaterThanOrEqual(start);
+                    expect(frame.top).toBe(userScrolled ? 0 : start);
+                    if (!userScrolled) expect(Math.min(frame.gap, frame.below)).toBeGreaterThanOrEqual(-1);
+                }
+            });
+        }
+    }
+}
+
+for (const width of [390, 767, 768, 836]) {
+    for (const reducedMotion of ['reduce', 'no-preference']) {
+        test(`positions a stacked Holdings deep link across the breakpoint (${width}, ${reducedMotion})`, async ({page}) => {
+            const height = 1_230;
+            await page.setViewportSize({width, height});
+            await page.emulateMedia({reducedMotion});
+            await mockStockDetails(page, scrollTickers);
+            await page.goto('/trade/investment?view=holdings&ticker=TSLA&range=ytd&summary=expanded');
+            await expectHoldingsReady(page);
+            const scroll = page.locator(holdingsScroll);
+            const toggle = page.locator('[data-investment-holdings-overview-toggle]');
+            await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+            const check = async () => {
+                const frames = await settledHoldings(page, 'TSLA');
+                for (const frame of frames) {
+                    expect(Math.min(frame.gap, frame.below), JSON.stringify(frame)).toBeGreaterThanOrEqual(-1);
+                }
+                const chart = await scroll.evaluate(el => {
+                    const canvas = el.querySelector('.investment-stock-details-price-chart-canvas').getBoundingClientRect();
+                    const header = el.parentElement.querySelector(':scope > [data-table-header]').getBoundingClientRect();
+                    const bottom = el.getBoundingClientRect().top + el.clientTop + el.clientHeight;
+                    return {height: canvas.height, gap: Math.min(canvas.top - header.bottom, bottom - canvas.bottom)};
+                });
+                expect(chart.height).toBeGreaterThan(0);
+                expect(chart.gap).toBeGreaterThanOrEqual(-1);
+                return frames.at(-1).top;
+            };
+            const first = await check();
+            if (width === 390) {
+                const box = await scroll.boundingBox();
+                await page.mouse.move(box.x + 24, box.y + box.height - 23);
+                await page.mouse.wheel(54, 0);
+                await expect.poll(() => scroll.evaluate(el => el.scrollLeft)).toBeGreaterThan(0);
+                const left = await scroll.evaluate(el => el.scrollLeft);
+                expect(await check()).toBe(first);
+                expect(await scroll.evaluate(el => el.scrollLeft)).toBe(left);
+                await page.mouse.wheel(-left, 0);
+                await expect.poll(() => scroll.evaluate(el => el.scrollLeft)).toBe(0);
+            }
+            for (const expanded of [false, true]) {
+                const stop = reducedMotion === 'reduce' ? await watchSelectedHolding(page, height, expanded) : null;
+                await togglePortfolioOverview(page, expanded);
+                if (stop) {
+                    for (const frame of await stop()) {
+                        expect(Math.min(frame.gap, frame.below), JSON.stringify(frame)).toBeGreaterThanOrEqual(-1);
+                    }
+                }
+                await check();
+            }
+            await page.setViewportSize({width: width < 768 ? 768 : 767, height});
+            await check();
+            await page.setViewportSize({width, height});
+            const top = await check();
+            await wheelHoldings(page, scroll, top, -120);
+            for (const expanded of [false, true]) {
+                for (const frame of await togglePortfolioOverview(page, expanded)) expect(frame.top).toBe(top - 120);
+            }
+        });
+    }
+}
+
+test.describe('Holdings v8.0.0', registerHoldingsInteractions);
