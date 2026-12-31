@@ -1,5 +1,21 @@
 # Known issues and operating constraints
 
+## Holdings disclosure and divider integration, 31 Dec 2026
+
+Version `v13.0.3` applies pending size and limit changes before a new
+keyboard command or pointer sample. While the divider holds capture, its
+resize keys refresh the measured accessible range without moving the split.
+Backtest retains its own keyboard behavior. On desktop, resizing space
+below a fully visible table preserves the chart position. A change to the
+visible area or a row anchor can still reposition a followed disclosure.
+
+A retained page detaches its listeners and observers, cancels pending
+input frames, and restores one binding with the committed split ratio.
+Replacing a divider retires the previous owner. A retired Backtest disposer
+cannot clear the current History minimum. In stacked Holdings the History
+floor also applies with no detail open. A passive clamp rechecks an
+ambiguous first scrollbar measurement before reporting the chart height.
+
 ## Holdings disclosure and divider follow-up, 30 Dec 2026
 
 Candidate `v13.0.2` reserves the wrapped transaction heading and the first
@@ -82,10 +98,9 @@ scrollbar inset on every move. Keep a fixed reservation during a drag
 while the measurements admit a common inset. Disjoint intervals reset
 blocked travel even if the rounded reservation is unchanged. Measure the
 track after installing a new minimum so a reversal delivered only on
-release still uses the new lower bound. Use the fractional measurement
-before rounding the chart minimum. An initial
-zero can be revised outside the gesture if later measurements prove that
-the floor needs an extra pixel. The model can reserve one spare pixel.
+release still uses the new lower bound. Refine the first rounded inset
+when later measurements prove that it reserved too little space, keeping
+the original drag reference. The model can reserve one spare pixel.
 Changes within overlapping intervals can remain indistinguishable.
 
 Mobile test checkpoints read the active ticker transaction header and
@@ -103,17 +118,16 @@ font delivery, just before requesting release, and on pointerup before
 teardown. Record interruptions without reading layout and distinguish
 manual scrolling from a missed wheel event after release.
 
-Product choices remain open for a viewport-only change during a stationary
-cancellation, keys during a drag after manual scrolling, and how much of
-a partially visible ticker or wide header should be exposed. During
-collapse, a passive horizontal clamp can look like a deliberate pan.
-The priority of a newer vertical scroll during close remains open.
-A changing inset can also leave the percentage text behind the numeric
-height until a size callback or release.
+A settled disclosure requires both plots. Opening frames check each
+mounted plot, its clipping ancestors and plot separation. The font case
+without layout reads checks event delivery and ownership. A separate
+observed case measures signed wheel travel. Event metadata alone cannot
+establish signed travel in the same run.
 
-These changes have synthetic layout coverage. Page retention eligibility,
-browser timing, focus behavior, actual font delivery, platform scrollbars,
-and touch behavior still need verification.
+During collapse, a passive horizontal clamp can look like a deliberate
+pan. The priority of a newer vertical scroll during close remains open.
+Actual page retention, touch input and scrollbar rounding still depend
+on the browser and device.
 
 ## Holdings startup scroll, 28 Dec 2026
 

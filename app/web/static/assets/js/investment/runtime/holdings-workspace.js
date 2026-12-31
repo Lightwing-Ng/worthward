@@ -1,9 +1,10 @@
 /**
  * Holdings workspace rendering and navigation.
  *
- * Code version: v1.15.12
- * - Fixed: Reveal the focused ticker after the split shrinks or the column leaves the scrollport.
- * - Fixed: Keep the focused ticker visible when its disclosure closes.
+ * Code version: v1.15.16
+ * - Fixed: Expose a hidden ticker on collapse while preserving a later horizontal pan.
+ * - Fixed: Measure the focused ticker after releasing the chart minimum on collapse.
+ * - Fixed: Expose the focused link after collapse and identify completed disclosure positioning.
  * - Fixed: Finish the disclosure against its live content after releasing the animation.
  * - Fixed: Keep the active detail's scroll position when opening Portfolio overview.
  * - Fixed: Preserve scrolling during ticker expansion and deferred selection.
@@ -29,7 +30,7 @@
  * - Added: Extracted from the Investment workspace composition root.
  */
 
-import {INVESTMENT_HOLDING_DETAIL_CLOSED, revealInvestmentHoldingRow, settleInvestmentHoldingRow, trackInvestmentHoldingPosition} from '../layout.js?v=investment-layout-v1.10.4';
+import {INVESTMENT_HOLDING_DETAIL_CLOSED, getInvestmentTableViewport, settleInvestmentHoldingRow, trackInvestmentHoldingPosition} from '../layout.js?v=investment-layout-v1.10.5';
 import {requestInvestmentHoldingsPlotAlignment} from '../holdings-chart-alignment.js?v=investment-holdings-chart-alignment-v1.1.0';
 
 export function createInvestmentHoldingsWorkspaceRuntime(runtime) {
@@ -652,7 +653,15 @@ function mountInvestmentHoldingsStockDetails() {
             const previousReveal = previousRow.querySelector('.investment-holding-detail-reveal');
             const closing = holdingDetailAnimations.get(previousReveal);
             if (closing?.expanded === false) {
-                finishHoldingDetailCollapse(selectedRow, {replaced: true, startLeft: closing.startLeft});
+                holdingDetailAnimations.delete(previousReveal);
+                closing.animation.cancel();
+                // Removing the active link can move focus to the document body.
+                // Leave any control that acquired focus during the close alone.
+                const restore = closing.focusLink
+                    && (document.activeElement === document.body || document.activeElement === closing.focusLink);
+                const link = restore ? selectedRow.querySelector('[data-investment-stock-link]') : null;
+                link?.focus({preventScroll: true});
+                finishHoldingDetailCollapse(selectedRow, link, closing.startLeft);
                 return;
             }
         }
@@ -683,8 +692,10 @@ function mountInvestmentHoldingsStockDetails() {
         collapse.setAttribute('aria-controls', panel.id);
         collapse.setAttribute('aria-expanded', 'true');
         collapse.addEventListener('click', () => {
-            selectedRow.querySelector('[data-investment-stock-link]')?.focus({preventScroll: true});
-            collapseHoldingDetail(selectedRow);
+            if (!detailRow.isConnected || selectedRow.nextElementSibling !== detailRow) return;
+            const link = selectedRow.querySelector('[data-investment-stock-link]');
+            link?.focus({preventScroll: true});
+            collapseHoldingDetail(selectedRow, link);
         });
         actions.append(collapse);
         if (shareActions) actions.append(shareActions);
@@ -697,14 +708,17 @@ function mountInvestmentHoldingsStockDetails() {
         previousRow?.remove();
         trackInvestmentHoldingPosition(scroll, detailRow);
         if (revealSelection && !runtime.state.investmentHoldingRowOpening) {
-            window.requestAnimationFrame(() => settleInvestmentHoldingRow(scroll, detailRow));
+            window.requestAnimationFrame(() => {
+                if (selectedRow.nextElementSibling !== detailRow || holdingDetailAnimations.has(reveal)) return;
+                settleInvestmentHoldingRow(scroll, detailRow, detailRow, {disclosure: true});
+            });
         }
         syncSelectedStockLinkState();
     }
 
 const holdingDetailAnimations = new WeakMap();
 
-function animateHoldingDetail(reveal, expanded, onFinish, startLeft) {
+function animateHoldingDetail(reveal, expanded, onFinish, focusLink = null, startLeft) {
         const previous = holdingDetailAnimations.get(reveal);
         const currentHeight = Number.parseFloat(getComputedStyle(reveal).height);
         const startHeight = expanded && !previous ? 0 : currentHeight;
@@ -715,7 +729,7 @@ function animateHoldingDetail(reveal, expanded, onFinish, startLeft) {
             {height: `${startHeight}px`},
             {height: `${endHeight}px`},
         ], {duration: 320, easing: window.WorthwardMotion?.easingTokens?.spring || 'linear', fill: 'both'});
-        holdingDetailAnimations.set(reveal, {animation, expanded, startLeft});
+        holdingDetailAnimations.set(reveal, {animation, expanded, focusLink, startLeft});
         animation.addEventListener('finish', () => {
             if (holdingDetailAnimations.get(reveal)?.animation !== animation) return;
             holdingDetailAnimations.delete(reveal);
@@ -730,17 +744,20 @@ function expandHoldingDetail(row, reduceMotion, previousTop = null) {
         const reveal = detailRow.querySelector('.investment-holding-detail-reveal');
         const actions = reveal.querySelector('.investment-holding-detail-actions');
         const scroll = row.closest('.investment-holdings-table-scroll');
+        const ticker = detailRow.dataset.investmentHoldingDetail;
         const reversing = holdingDetailAnimations.get(reveal)?.expanded === false;
         if (!reduceMotion) {
             animateHoldingDetail(reveal, true, () => {
-                if (detailRow.isConnected && row.nextElementSibling === detailRow) {
-                    settleInvestmentHoldingRow(scroll, detailRow, reveal.firstElementChild, {openingFinished: true});
+                if (detailRow.isConnected && row.nextElementSibling === detailRow
+                    && detailRow.dataset.investmentHoldingDetail === ticker
+                    && runtime.state.selectedInvestmentStockTicker === ticker) {
+                    settleInvestmentHoldingRow(scroll, detailRow, reveal.firstElementChild, {disclosure: true});
                 }
             });
         }
         // A reversal continues the same disclosure, including its scroll ownership.
         if (reversing) {
-            settleInvestmentHoldingRow(scroll, detailRow, actions);
+            settleInvestmentHoldingRow(scroll, detailRow, actions, {disclosure: true});
             return;
         }
         // Replacing a chart above the clicked row can move the row before the first frame.
@@ -750,69 +767,71 @@ function expandHoldingDetail(row, reduceMotion, previousTop = null) {
         trackInvestmentHoldingPosition(scroll, detailRow);
     }
 
-function getHoldingsScroll() {
-        return document.getElementById('investment_holdings_panel')?.querySelector('.investment-holdings-table-scroll');
+function nearestFocusShift(start, end, low, high) {
+        if (high <= low || (start <= low && end >= high)) return 0;
+        const oversized = end - start > high - low;
+        if (start < low) return Math.floor(oversized ? end - high : start - low);
+        if (end > high) return Math.ceil(oversized ? start - low : end - high);
+        return 0;
     }
 
-function revealHiddenTickerColumn(scroll, link) {
-        if (!scroll.clientWidth || scroll.scrollWidth <= scroll.clientWidth) return;
-        const box = link.getBoundingClientRect();
-        if (!(box.width > 0)) return;
-        const left = scroll.getBoundingClientRect().left + (scroll.clientLeft || 0);
-        const right = left + scroll.clientWidth;
-        // Keep a partially visible column where the user placed it. For a link
-        // entirely outside the table, expose as much as fits at the nearer edge.
-        if (box.right <= left) {
-            scroll.scrollBy({left: Math.floor(Math.max(box.left - left, box.right - right)), behavior: 'instant'});
-        } else if (box.left >= right) {
-            scroll.scrollBy({left: Math.ceil(Math.min(box.right - right, box.left - left)), behavior: 'instant'});
-        }
-    }
-
-function finishHoldingDetailCollapse(row, {replaced = false, startLeft} = {}) {
+function finishHoldingDetailCollapse(row, focusLink, startLeft) {
         runtime.state.investmentHistoryCurrentPage = 1;
         runtime.setInvestmentView('holdings');
-
-        // Removing the detail can clamp the table into view on its own. Measure
-        // afterward and respect a user who moved focus during the animation.
-        const link = row.querySelector('[data-investment-stock-link]');
-        if (!link) return;
-        if (replaced && document.activeElement === document.body) link.focus({preventScroll: true});
-        if (document.activeElement && document.activeElement !== link) return;
-        const scroll = getHoldingsScroll();
-        if (!scroll) return;
+        const scroll = document.getElementById('investment_holdings_panel')?.querySelector('.investment-holdings-table-scroll');
+        const ownsFocus = () => runtime.state.activeInvestmentView === 'holdings'
+            && (!document.activeElement || document.activeElement === focusLink)
+            && row.querySelector('[data-investment-stock-link]') === focusLink
+            && scroll.contains?.(focusLink) !== false;
+        if (!focusLink || !scroll || !ownsFocus()) return;
+        // Release the chart floor on this split before measuring the link. Waiting
+        // for the mutation observer would leave the old client height in effect.
         const workspace = scroll.closest?.('.investment-workspace-header');
-        // Release the chart floor before measuring. A later frame could otherwise
-        // obscure the focused ticker or overwrite a newer scroll.
-        workspace?.dispatchEvent?.(new Event(INVESTMENT_HOLDING_DETAIL_CLOSED));
-        if (document.activeElement && document.activeElement !== link) return;
-        const target = link.getBoundingClientRect?.().height ? link : row;
+        workspace?.dispatchEvent(new Event(INVESTMENT_HOLDING_DETAIL_CLOSED));
+        if (!ownsFocus()) return;
+        const bounds = () => focusLink.getBoundingClientRect?.() ?? row.getBoundingClientRect();
+        const target = bounds();
+        const viewport = getInvestmentTableViewport(scroll);
+        const start = scroll.getBoundingClientRect().left + (scroll.clientLeft || 0);
+        const top = nearestFocusShift(target.top, target.bottom, viewport.top, viewport.bottom);
+        // A partially visible ticker preserves the user's column offset.
+        // A pan during the close takes precedence even if the row was replaced.
+        const end = start + scroll.clientWidth;
+        const hidden = target.right <= start || target.left >= end;
         const panned = startLeft !== undefined && startLeft !== scroll.scrollLeft;
-        if (!panned && target === link && document.activeElement === link) {
-            revealHiddenTickerColumn(scroll, link);
-        }
-        revealInvestmentHoldingRow(scroll, target, target);
-
+        const left = hidden && !panned && document.activeElement === focusLink
+            ? nearestFocusShift(target.left, target.right, start, end) : 0;
+        if (top || left) scroll.scrollBy({top, left, behavior: 'instant'});
         if (workspace?.scrollHeight > workspace?.clientHeight) {
             const origin = workspace.getBoundingClientRect().top + workspace.clientTop;
-            const bottom = Math.min(origin + workspace.clientHeight, window.innerHeight);
-            const box = target.getBoundingClientRect();
-            const shift = Math.min(Math.floor(box.top - Math.max(0, origin)), Math.max(0, Math.ceil(box.bottom - bottom)));
+            const end = Math.min(origin + workspace.clientHeight, window.innerHeight);
+            const moved = bounds();
+            const shift = nearestFocusShift(moved.top, moved.bottom, Math.max(origin, 0), end);
             if (shift) workspace.scrollBy({top: shift, behavior: 'instant'});
         }
     }
 
-function collapseHoldingDetail(row) {
+function collapseHoldingDetail(row, focusLink = null) {
         const detailRow = row.nextElementSibling;
+        const ticker = detailRow?.dataset?.investmentHoldingDetail;
+        const link = focusLink || row.querySelector('[data-investment-stock-link]');
+        if (document.activeElement === link) focusLink = link;
         const reveal = detailRow?.querySelector('.investment-holding-detail-reveal');
         if (!reveal || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-            holdingDetailAnimations.get(reveal)?.animation.cancel();
-            finishHoldingDetailCollapse(row);
+            const previous = holdingDetailAnimations.get(reveal);
+            holdingDetailAnimations.delete(reveal);
+            previous?.animation.cancel();
+            finishHoldingDetailCollapse(row, focusLink);
         } else if (holdingDetailAnimations.get(reveal)?.expanded !== false) {
-            const startLeft = getHoldingsScroll()?.scrollLeft;
+            const startLeft = document.getElementById('investment_holdings_panel')
+                ?.querySelector('.investment-holdings-table-scroll')?.scrollLeft;
             animateHoldingDetail(reveal, false, () => {
-                if (detailRow.isConnected) finishHoldingDetailCollapse(row, {startLeft});
-            }, startLeft);
+                if (detailRow.isConnected && row.nextElementSibling === detailRow
+                    && detailRow.dataset.investmentHoldingDetail === ticker
+                    && runtime.state.selectedInvestmentStockTicker === ticker) {
+                    finishHoldingDetailCollapse(row, focusLink, startLeft);
+                }
+            }, focusLink, startLeft);
         }
     }
 

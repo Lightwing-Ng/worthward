@@ -2923,24 +2923,24 @@ button.investment-holdings-rewards-toggle:focus-visible {
     min-height: 0;
 }
 
+/* A font swap can reflow wrapped labels before the loaded promise resolves.
+   Reserve the final line height while an open detail is anchored to the header. */
+#investment_holdings_panel .investment-holdings-table-shell:has(tr[data-investment-holding-detail]) > [data-table-header] thead th {
+    line-height: 1.2;
+}
+
+/* Keep the leading inset on the same CSS pixel as the chart floor when
+   the shared table controller rounds its overlay up to a device pixel. */
+#investment_holdings_panel .investment-holdings-table-scroll:has(tr[data-investment-holding-detail]) {
+    padding-block-start: round(down, var(--scrollable-data-table-header-height), 1px);
+    scroll-padding-block-start: round(down, var(--scrollable-data-table-header-height), 1px);
+}
+
 /* The detail row follows the visible table viewport at narrow widths. */
 #investment_holdings_panel .investment-holdings-table-scroll {
     container-type: size;
     /* The row controller owns vertical placement across font swaps and divider release. */
     overflow-anchor: none;
-}
-
-/* Keep each wrapped column label at its final line height during a font swap.
-   The browser can lay out the new face before its loaded promise resolves. */
-#investment_holdings_panel .investment-holdings-table-shell:has(tr[data-investment-holding-detail]) > [data-table-header] thead th {
-    line-height: 1.2;
-}
-
-/* The table controller rounds the header up to a device pixel. Match the
-   splitter's integer offsetHeight so the two measurements cannot move the row. */
-#investment_holdings_panel .investment-holdings-table-scroll:has(tr[data-investment-holding-detail]) {
-    padding-block-start: round(down, var(--scrollable-data-table-header-height), 1px);
-    scroll-padding-block-start: round(down, var(--scrollable-data-table-header-height), 1px);
 }
 
 /* Apply the header, chart and track dimensions together without the global 1ms transition. */
@@ -3187,6 +3187,7 @@ button.investment-holdings-overview-toggle {
 
 @media (max-width: 767px) {
     .investment-workspace-header:has(.investment-holding-detail-content) {
+        /* Browser anchoring during startup would look like a user scroll to the disclosure controller. */
         overflow-anchor: none;
         grid-template-rows:
             auto

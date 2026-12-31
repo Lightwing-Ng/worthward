@@ -1,19 +1,19 @@
 /**
  * Backtest split-layout binding.
  *
- * Code version: v0.7.36
+ * Code version: v0.7.40
  */
 
-import {bindInvestmentSectionResizer} from '../investment/layout.js?v=investment-layout-v1.10.4';
+import {bindInvestmentSectionResizer} from '../investment/layout.js?v=investment-layout-v1.10.5';
 
 const bootstrap = window.WORTHWARD_BOOTSTRAP = window.WORTHWARD_BOOTSTRAP || {};
 const PROBABILITY_STAGE_MINIMUM_PROPERTY = '--backtest-probability-stage-min-height';
 const PROBABILITY_HISTORY_MINIMUM_PROPERTY = '--backtest-probability-history-min-height';
 const PROBABILITY_STAGE_MINIMUM_CHANGE_EVENT = 'worthward:backtest-probability-stage-minimum-change';
-let cleanupBacktestLayout = () => {};
+let cleanupBacktestLayout = null;
 
 export function initBacktestLayout() {
-    cleanupBacktestLayout();
+    cleanupBacktestLayout?.();
 
     const workspaceHeader = document.querySelector(
         '.backtest-results-stack.investment-workspace-header',
@@ -128,11 +128,15 @@ export function initBacktestLayout() {
         observeHistorySurfaceResize: false,
         onChartsResized: () => bootstrap.backtestChartLayoutRefresh?.(),
     });
-    cleanupBacktestLayout = () => {
+    const dispose = () => {
+        // A retired binding must never clear the replacement's history minimum.
+        if (cleanupBacktestLayout !== dispose) return;
+        cleanupBacktestLayout = null;
         cleanupSectionResizer?.();
-        setProbabilityHistoryMinimum(0);
+        if (!cleanupBacktestLayout) setProbabilityHistoryMinimum(0);
     };
-    return cleanupBacktestLayout;
+    cleanupBacktestLayout = dispose;
+    return dispose;
 }
 
 bootstrap.initBacktestLayout = initBacktestLayout;

@@ -1,4 +1,4 @@
-/* Code version: v13.0.2
+/* Code version: v13.0.3
  * Exercise the actual E2E checkpoints on synthetic boxes and input transcripts.
  * Only the selected functions and test declarations run, without a browser.
  */
@@ -6,6 +6,9 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {runInNewContext} from 'node:vm';
+import {
+    assertHoldingInputsV10, assertHoldingIntentV10, assertHoldingsFramesV9,
+} from '../../e2e/investment/holdings-frame-assertions.mjs';
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
 const spec = read('../../e2e/investment/holdings-interactions.mjs');
@@ -19,12 +22,13 @@ function section(source, from, to) {
 }
 const checks = [
     section(filters, 'function syncInvestmentStockDetailsTableVisibility()', 'function scheduleInvestmentStockDetailsVisibleLayoutSync()'),
+    section(spec, 'function mobileHoldingSnapshotV10(', 'async function expectHoldingPlotsV10('),
     section(spec, 'async function readMobileHoldingV8(', 'async function pressMobileDividerV8('),
     section(spec, 'function expectStillMobileV8(', 'const mobileClickCasesV8'),
     section(spec, 'async function cancelDesktopDividerV8(', 'async function reverseDesktopDividerV8('),
     section(spec, 'for (const height of [568, 600, 667, 844, 915])', 'const mobileScreensV8'),
     section(spec, '// Position the pointer and prepare event-only evidence', 'async function expectV8HeldFrames('),
-    '({sync: syncInvestmentStockDetailsTableVisibility, read: readMobileHoldingV8, mobile: expectMobileHoldingV8})',
+    '({sync: syncInvestmentStockDetailsTableVisibility, read: readMobileHoldingV8, mobile: expectMobileHoldingV8, transaction: expectTransactionHeaderV10})',
 ].join('\n');
 const expect = actual => ({
     toBe: value => assert.equal(actual, value),
@@ -44,16 +48,20 @@ expect.poll = readValue => ({
 function rect(top, bottom, left = 12, width = 300) {
     return {top, bottom, height: bottom - top, left, right: left + width, width};
 }
-const frames = runInNewContext('(' + section(spec, 'function assertHoldingsFramesV9(', '// A checkpoint labels') + ')');
+const frameBox = (top, bottom, left, width) => ({
+    ...rect(top, bottom, left, width), clipLeft: 8, clipRight: 370,
+});
 function transient(change, extra = () => []) {
     const frame = {
         event: 'frame', width: 390, height: 568, x: 0, y: 493, max: 550, outer: 0, outerMax: 250,
-        screen: [90, 568], horizontal: [8, 370], owner: 'TSLA', rowOwner: 'TSLA', count: 1,
-        actual: 480, aria: ['480', '480', '980'], held: false, row: rect(95, 130),
-        actions: rect(131, 170), price: rect(180, 400), chips: rect(180, 400),
+        screen: [90, 568], inline: [8, 370], owner: 'TSLA', rowOwner: 'TSLA', count: 1,
+        actual: 480, aria: ['480', '480', '980'], held: false, row: rect(95, 130), distinctPlots: true,
+        content: frameBox(130, 420, 8, 362), actions: frameBox(131, 170), overview: frameBox(175, 410, 8, 362),
+        priceHost: frameBox(180, 400, 8, 180), chipsHost: frameBox(180, 400, 188, 182),
+        price: frameBox(180, 400, 8, 180), chips: frameBox(180, 400, 188, 182),
     };
     const check = {event: 'check', count: 3, for: 'current', plots: true, y: 493, outer: 0, x: 0, actual: 480};
-    frames([
+    assertHoldingsFramesV9([
         {phase: 'start'}, frame, frame, frame, check,
         {phase: 'press'}, ...[{}, change, {}].map(v => ({...frame, held: true, ...v})), check,
         {phase: 'release'}, frame, frame, frame, check,
@@ -61,10 +69,11 @@ function transient(change, extra = () => []) {
     ], 'TSLA');
 }
 
-test('stable frames allow a one-pixel edge and reject transient vertical or height changes', () => {
-    transient({chips: rect(180, 400, 7)});
+test('stable frames allow subpixel edge rounding and reject transient vertical or height changes', () => {
+    transient({chips: frameBox(180, 400, 188, 182.5)});
+    assert.throws(() => transient({chips: frameBox(180, 400, 188, 183)}), /chips horizontal/);
     assert.throws(() => transient({actual: 521, aria: ['480', '521', '980']}), /press actual/);
-    assert.throws(() => transient({chips: rect(180, 590)}), /chipsbottom/);
+    assert.throws(() => transient({chips: frameBox(180, 590, 188, 182)}), /chipsbottom/);
 });
 test('a viewport change between callbacks needs a trusted resize and matching rendered frames', () => {
     const pending = {event: 'viewport pending', requested: {width: 390, height: 568}, width: 768, height: 1230};
@@ -79,17 +88,19 @@ test('a viewport change between callbacks needs a trusted resize and matching re
     assert.throws(() => replay({actual: 474}), /resize actual/);
 });
 
-for (const item of ['actions', 'price', 'chips']) {
+for (const [item, left, width] of [['actions', 8, 362], ['price', 8, 180], ['chips', 188, 182]]) {
     test(item + ' must fit inside both horizontal edges throughout a gesture', () => {
-        const box = left => item === 'actions' ? rect(131, 170, left) : rect(180, 400, left);
-        for (const x of [-11, 6, 72, 100]) {
-            assert.throws(() => transient({[item]: box(x)}), /horizontal/);
+        const box = x => item === 'actions' ? frameBox(131, 170, x, width) : frameBox(180, 400, x, width);
+        transient({[item]: box(left)});
+        for (const delta of [-19, -2, 2, 30]) {
+            assert.throws(() => transient({[item]: box(left + delta)}), new RegExp(item + ' horizontal'));
         }
     });
 }
 
 class Element {
     hidden = false;
+    isConnected = true;
     dataset = {};
     clientLeft = 0;
     clientTop = 0;
@@ -102,6 +113,7 @@ class Element {
     classList = {
         add: key => this.classes.add(key), remove: key => this.classes.delete(key),
         contains: key => this.classes.has(key),
+        toggle: (key, on) => on ? this.classes.add(key) : this.classes.delete(key),
     };
     get held() { return this.classList.contains('is-resizing'); }
     constructor(bounds, fields = {}) {
@@ -114,15 +126,17 @@ class Element {
     releasePointerCapture() { this.capture = null; }
     hasPointerCapture(id) { return this.capture === id; }
     setAttribute(key, value) { this[key] = value; }
+    getAttribute(key) { return this[key] ?? null; }
     getBoundingClientRect() {
         const box = this.hidden || this.parent?.hidden ? rect(0, 0, 0, 0) : this.bounds;
         return {...box, toJSON: () => box};
     }
     getClientRects() { return this.getBoundingClientRect().width ? [this.bounds] : []; }
     evaluate(fn, arg) { return fn(this, arg); }
-    addEventListener(type, fn, {capture} = {}) {
+    addEventListener(type, fn, {capture, signal} = {}) {
         const key = capture ? 'capture:' + type : type;
         (this.listeners[key] ??= new Set()).add(fn);
+        signal?.addEventListener('abort', () => this.listeners[key].delete(fn), {once: true});
     }
     removeEventListener(type, fn) { this.listeners[type]?.delete(fn); }
     fire(event, capture = false) {
@@ -140,14 +154,26 @@ class Element {
 function fixture(fault = '') {
     const trace = [];
     const outer = new Element(rect(0, 1030, 0, 390), {scrollTop: 0, clientHeight: 1030, scrollHeight: 1400});
-    const ordinary = new Element(rect(760, 920), {parent: outer});
-    const host = new Element(rect(620, 750, 20, 330), {parent: outer, clientWidth: 330, textContent: ''});
+    const surface = new Element(rect(620, 920, 0, 390), {parent: outer});
+    surface.style.overflowX = surface.style.overflowY = 'visible';
+    const ordinary = new Element(rect(760, 920), {parent: surface});
+    const host = new Element(rect(620, 750, 20, 330), {parent: surface, clientWidth: 330, textContent: ''});
     const shell = new Element(host.bounds, {parent: host, clientWidth: 330});
     const inactive = new Element(rect(760, 796), {parent: ordinary});
     const history = new Element(rect(620, 656, 20), {parent: shell});
+    history.classList.add('investment-stock-details-table');
+    inactive.classList.add('investment-ledger-table');
+    outer.children = {'#investment_history_surface': [surface]};
+    surface.children = {
+        ':scope > #history_table_wrap': [ordinary], ':scope > #investment_stock_details_table_host': [host],
+        '[data-table-header]': [history, inactive],
+    };
+    ordinary.children = {'[data-table-header]': [inactive], ':scope > [data-table-header]': [inactive]};
+    shell.children = {':scope > [data-table-header]': [history]};
     host.children = {'.investment-stock-details-table-shell': [shell],
-        '.investment-stock-details-table-shell > [data-table-header]': [history]};
+        ':scope > .investment-stock-details-table-shell': [shell], '[data-table-header]': [history]};
     const runtime = {
+        investmentHistorySurface: surface,
         investmentStockDetailsTableHost: host, historyTable: ordinary, state: {activeInvestmentView: 'holdings'},
         attachStockDetailsTableAlignmentSync() {}, mountInvestmentHistoryPagination() {}, teardownStockDetailsTableAlignmentSync() {},
     };
@@ -155,16 +181,19 @@ function fixture(fault = '') {
         dataset: {investmentHoldingDetail: 'TSLA'},
         previousElementSibling: new Element(rect(95, 130), {dataset: {investmentHoldingsTicker: 'TSLA'}}),
         children: {
+            '[data-investment-stock-allocation]': [new Element(rect(131, 170), {dataset: {ticker: 'TSLA'}})],
             '.investment-stock-details-price-chart-canvas': [new Element(rect(180, 400))],
             '[data-investment-stock-chips-canvas]': [new Element(rect(180, 400))],
             '.investment-holding-detail-actions': [new Element(rect(131, 170))],
             '.investment-stock-details-overview': [new Element(rect(180, 400))],
         },
     });
+    const link = new Element(rect(95, 130), {parent: detail.previousElementSibling, dataset: {investmentStockTicker: 'TSLA'}});
     const header = new Element(rect(50, 90), {children: {'.investment-chart-stack': [new Element(rect(0, 220))]}});
     const scroll = new Element(rect(90, 720, 0, 390), {
         closest: () => outer, clientHeight: 630, scrollHeight: 1180,
-        children: {'tr[data-investment-holding-detail]': [detail]},
+        children: {'tr[data-investment-holding-detail]': [detail],
+            '[data-investment-stock-link][aria-expanded="true"]': [link]},
         parentElement: new Element(null, {children: {':scope > [data-table-header]': [header]}}),
     });
     const bar = new Element(rect(500, 510), {
@@ -176,7 +205,9 @@ function fixture(fault = '') {
     window.dispatchEvent = () => {};
     const holdingsScroll = '#investment_holdings_panel .investment-holdings-table-scroll';
     const document = new Element(null, {
-        documentElement: {scrollWidth: 390}, elementFromPoint: () => bar,
+        documentElement: {scrollWidth: 390, clientWidth: 390},
+        elementFromPoint: (_, y) => y >= history.bounds.top && y < history.bounds.bottom ? history : bar,
+        getElementById: id => id === 'investment_section_resizer' ? bar : null,
         children: {
             [holdingsScroll]: [scroll], '#investment_section_resizer': [bar], '.investment-report-card': [card],
             '#history_table_wrap': [ordinary], '#history_table_wrap > [data-table-header]': [inactive],
@@ -216,7 +247,13 @@ function fixture(fault = '') {
         };
     }
     const page = {
-        locator: selector => document.querySelector(selector), evaluate: fn => fn(),
+        locator: selector => document.querySelector(selector),
+        evaluate(fn, arg) {
+            const result = fn(arg);
+            // The fixture delivers a scroll synchronously or the receipt is missing.
+            if (fault === 'ignored wheel' && arg === 1) assert.ok(!result?.then, 'missing scroll receipt');
+            return result;
+        },
         waitForTimeout() {
             if (fault === 'release during wait') input('pointerup', bar);
         },
@@ -260,7 +297,11 @@ function fixture(fault = '') {
             wheel(_, dy) {
                 const hit = fault !== 'wrong wheel';
                 input('wheel', hit ? scroll : outer, dy);
-                if (hit && fault !== 'ignored wheel') { top += dy; manual = true; }
+                if (hit && fault !== 'ignored wheel') {
+                    top += dy;
+                    manual = true;
+                    window.fire({type: 'scroll', target: scroll, isTrusted: true, composedPath: () => [scroll]}, true);
+                }
             },
         },
         setViewportSize({height}) {
@@ -274,7 +315,8 @@ function fixture(fault = '') {
     const api = runInNewContext(checks, {
         expect, test: (name, fn) => cases.set(name, fn), runtime, HTMLElement: Element, window, document,
         PointerEvent: class { constructor(type, {pointerId}) { Object.assign(this, {type, pointerId}); } },
-        Event, innerWidth: 390, innerHeight: 1030, performance, holdingsScroll,
+        Event, AbortController, innerWidth: 390, innerHeight: 1030, performance, holdingsScroll,
+        assertHoldingInputsV10, assertHoldingIntentV10, expectHoldingPlotsV10() {},
         getComputedStyle: node => ({overflowY: 'auto', overflowX: 'hidden', visibility: 'visible', ...node.style}),
         holdingsDiagnosticsV8: new Map([[page, {endpoints: []}]]),
         settledHoldings: () => [{top: scroll.scrollTop, max: scroll.scrollHeight - scroll.clientHeight, gap: 2, below: 8}],
@@ -291,12 +333,15 @@ function fixture(fault = '') {
     api.sync();
     assert.equal(inactive.getBoundingClientRect().width, 0);
     assert.equal(history.getBoundingClientRect().width, 300);
-    const headers = host.children['.investment-stock-details-table-shell > [data-table-header]'];
+    const headers = shell.children[':scope > [data-table-header]'];
     if (fault === 'missing') headers.length = 0;
     if (fault === 'duplicate') headers.push(new Element(history.bounds));
     if (fault === 'hidden') history.hidden = true;
     if (fault === 'hidden host') host.hidden = true;
-    if (fault === 'missing sibling') document.children['#history_table_wrap'] = [];
+    if (fault === 'missing sibling') {
+        document.children['#history_table_wrap'] = [];
+        surface.children[':scope > #history_table_wrap'] = [];
+    }
     if (fault === 'duplicate host') document.children['#investment_stock_details_table_host'].push(host);
     if (fault === 'both visible') ordinary.hidden = false;
     if (fault === 'wrong ticker') detail.previousElementSibling.dataset.investmentHoldingsTicker = 'META';
@@ -323,11 +368,16 @@ test('the active transaction header lets the resize test reach pointer cancellat
     await run(cancel);
     assert.deepEqual(trace, ['pointerdown', 568, 'pointercancel', 'pointerup']);
 });
-for (const fault of ['missing', 'duplicate', 'hidden', 'hidden host', 'missing sibling', 'duplicate host',
-    'both visible', 'wrong ticker', 'unreachable']) {
+for (const [fault, expected] of [
+    ['missing', /data-table-header.*saw 0/], ['duplicate', /data-table-header.*saw 2/],
+    ['hidden', /Hidden or clipped transaction header/], ['hidden host', /Hidden or clipped transaction header/],
+    ['missing sibling', /#history_table_wrap, saw 0/], ['duplicate host', /#investment_stock_details_table_host, saw 2/],
+    ['both visible', /Conflicting transaction hosts/], ['wrong ticker', /Inconsistent selected ticker/],
+    ['unreachable', />= -1/],
+]) {
     test('mobile transaction header rejects ' + fault + ' before pressing', async () => {
         const {trace, run} = fixture(fault);
-        await assert.rejects(run(cancel), /header|ticker|META|>= -1/i);
+        await assert.rejects(run(cancel), expected);
         assert.deepEqual(trace, []);
     });
 }
@@ -423,16 +473,17 @@ for (const [edge, overflowX, visible] of [
 
 for (const [height, reachable] of [[284, false], [285, true], [286, true]]) {
     test(`transaction header can use only the workspace travel inside an outer clip of ${height}`, async () => {
-        const {outer, trace, run} = fixture();
-        // At maximum travel the header occupies 250 through 286.
+        const {outer, api, page, trace, run} = fixture();
+        // At maximum travel the header occupies 250 through 286. A fixed
+        // ancestor also obscures the plots, regardless of header reachability.
         outer.parentElement = new Element(rect(0, height, 0, 390));
-        if (reachable) {
-            await run(cancel);
-            assert.deepEqual(trace, ['pointerdown', 568, 'pointercancel', 'pointerup']);
-        } else {
-            await assert.rejects(run(cancel), /-2 >= -1/);
-            assert.deepEqual(trace, []);
-        }
+        const state = await api.read(page, 'TSLA');
+        if (reachable) api.transaction(state);
+        else assert.throws(() => api.transaction(state), /-2 >= -1/);
+        assert.equal(state.screenBottom, height);
+        assert.ok(state.plotBottom - state.screenBottom > state.rowTop - state.screenTop);
+        await assert.rejects(run(cancel), /95 <= 1/);
+        assert.deepEqual(trace, []);
     });
 }
 
@@ -465,8 +516,11 @@ for (const offset of [0, 1]) {
         outer.parentElement = new Element(rect(621, 1030, 0, 390));
         outer.scrollTop = offset;
         const state = await api.read(page, 'TSLA');
-        if (offset) api.mobile(state, true);
-        else assert.throws(() => api.mobile(state, true), /-2 >= -1/);
+        if (offset) api.transaction(state);
+        else assert.throws(() => api.transaction(state), /-2 >= -1/);
+        // The clipped transaction header can recover, but the selected row cannot.
+        assert.ok(state.rowBottom < state.screenTop);
+        assert.throws(() => api.mobile(state, true), /-531 > 0/);
     });
 }
 

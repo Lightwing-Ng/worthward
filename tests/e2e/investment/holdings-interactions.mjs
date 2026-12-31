@@ -1,8 +1,20 @@
-/* Code version: v1.0.1 */
+/* Code version: v10.0.5 */
 import {expect, test} from '@playwright/test';
 import {
-    expectHoldingsReady, holdingsScroll, mockStockDetails, openScrollableHoldings,
-    scrollTickers, settledHoldings, wheelHoldings, withDelayedHoldingsFonts,
+    assertHoldingInputsV10,
+    assertHoldingIntentV10,
+    assertHoldingsFramesV9,
+    assertObservedHoldingTravelV10,
+} from './holdings-frame-assertions.mjs';
+import {
+    expectHoldingsReady,
+    holdingsScroll,
+    mockStockDetails,
+    openScrollableHoldings,
+    scrollTickers,
+    settledHoldings,
+    wheelHoldings,
+    withDelayedHoldingsFonts,
 } from './holdings-fixtures.mjs';
 
 // Holdings v8.0.0. Framed runs and endpoint runs are separate test cases.
@@ -46,131 +58,6 @@ export function registerHoldingsInteractions() {
         expect(pending).toEqual([]);
     });
 
-    // Code version: v10.0.0
-    // Keep this oracle independent of Playwright so synthetic frame sequences can exercise it.
-    function assertHoldingsFramesV9(samples, ticker) {
-        const groups = [];
-        for (const sample of samples) {
-            if (sample.phase) groups.push({input: sample, frames: [], checks: [], pending: []});
-            if (sample.event === 'viewport pending') groups.at(-1).pending.push(sample);
-            if (sample.event === 'frame') groups.at(-1).frames.push(sample);
-            if (sample.event === 'check') groups.at(-1).checks.push(sample);
-        }
-        const require = (ok, field, sample) => {
-            if (!ok) throw new Error('Holdings ' + field + ': ' + JSON.stringify(sample));
-        };
-        require(groups.some(g => g.checks.length), 'missing checkpoints', ticker);
-        let previous;
-        let opening = false;
-        let held = false;
-        let quiet;
-        let awaitingResize = [];
-        for (const {input, frames, checks, pending} of groups) {
-            const phase = input.phase;
-            for (const sample of awaitingResize) {
-                require(phase === 'resize' && input.trusted
-                    && (sample.width !== sample.requested.width || sample.height !== sample.requested.height)
-                    && frames[0]?.width === sample.width && frames[0]?.height === sample.height,
-                'expected a matching resize frame', {sample, input});
-            }
-            awaitingResize = pending;
-            if (phase === 'open') {
-                require(!checks.length, 'checkpoint before disclosure finish', checks);
-                opening = true;
-                previous = undefined;
-                continue;
-            }
-            if (phase === 'disclosure finish') opening = false;
-            if (phase === 'press') held = true;
-            if (['release', 'cancel'].includes(phase)) held = false;
-            // A continuous pointer path can deliver several moves in one render cycle.
-            // Explicitly checked moves and every other required phase need their own samples.
-            if (!checks.length && !frames.length && phase === 'drag' && input.coalescible) continue;
-            require(frames.length >= (checks.length ? 2 : 1), 'missing frames for ' + phase, input);
-            const last = frames.at(-1);
-            require(last.aria && Number(last.aria[1]) === Math.round(last.actual), phase + ' final ARIA', last);
-            for (const check of checks) {
-                require((check.for === phase || check.for === 'current') && check.count >= 2, 'checkpoint ' + check.label, {input, check});
-                for (const key of ['width', 'height', 'y', 'outer', 'x']) {
-                    if (check[key] !== undefined) require(last[key] === check[key], key, {last, check});
-                }
-                if (check.actual !== undefined) {
-                    require(Math.abs(last.actual - check.actual) < 0.5
-                        && Number(last.aria[1]) === Math.round(check.actual), 'target height', {last, check});
-                }
-                if (check.quiet) {
-                    require(phase === 'disclosure finish' && check.t - input.t >= 1_110
-                        && frames.length >= 4 && last.t - frames[0].t >= 1_000, 'quiet interval', check);
-                    quiet = last;
-                }
-            }
-            if (phase === 'press' && quiet) {
-                require(input.t - quiet.t >= 0, 'premature press', input);
-                quiet = undefined;
-            }
-            // A wheel can be delivered before its compositor scroll. A resize or font
-            // swap may update metrics in different callbacks. Only one old-to-new
-            // transition per value is allowed. A reversion or third value fails.
-            const changing = ['wheel', 'resize', 'font release'].includes(phase);
-            const advanced = new Set();
-            const stable = (key, value, target, old, tolerance = 0) => {
-                if (Math.abs(value - target) <= tolerance) advanced.add(key);
-                else require(changing && !advanced.has(key) && Math.abs(value - old) <= tolerance,
-                    phase + ' ' + key, {value, target, old, t: input.t});
-            };
-            for (const f of frames) {
-                const [min, now, max] = f.aria.map(Number);
-                require(f.held === held && f.aria.every(v => v !== null && v !== '' && Number.isInteger(Number(v)))
-                    && min > 0 && min <= now && now <= max && f.actual > 0, 'ARIA range or capture', f);
-                require(f.width === last.width && f.height === last.height, 'viewport', f);
-                for (const key of ['actual', 'outer', 'y', 'x']) stable(key, f[key], last[key], previous?.[key]);
-                for (let i = 0; i < 3; i++) stable('aria' + i, +f.aria[i], +last.aria[i], Number(previous?.aria[i]));
-                // CSS and ARIA may cross their resize boundaries in either order.
-                // The per-value transition checks above constrain both to old or new.
-                require(now === Math.round(f.actual) || (phase === 'resize' && previous), 'ARIA height', f);
-                require(f.y >= 0 && f.y <= f.max + 1 && f.outer >= 0 && f.outer <= f.outerMax + 1,
-                    'scroll bounds', f);
-                require(f.owner === ticker && f.rowOwner === ticker && f.count === 1, 'selected row', f);
-                const boxes = ['row', 'actions', 'price', 'chips'];
-                for (const key of boxes) {
-                    const box = f[key];
-                    require(box?.width > 0 && box.bottom > box.top, key + ' bounds', f);
-                    // A wide owner row can pan. Its sticky detail content must stay in view.
-                    if (key !== 'row') {
-                        const [left, right] = f.horizontal;
-                        require(Math.min(box.left - left, right - box.right) >= -1, key + ' horizontal bounds', f);
-                    }
-                    // Compare all four clearances independently. A minimum alone can hide
-                    // a clipped action or a jump in the other plot. Manual scroll positions
-                    // can legitimately leave the row or a plot outside the visible area.
-                    for (const [edge, side, sign] of [[0, 'top', 1], [1, 'bottom', -1]]) {
-                        const gap = s => sign * (s[key][side] - s.screen[edge]);
-                        stable(key + side, gap(f), gap(last), previous && gap(previous), 1);
-                    }
-                }
-                require(Math.min(f.actions.top - f.row.bottom, f.price.top - f.actions.bottom,
-                    f.chips.top - f.actions.bottom) >= -1, 'row and plot order', f);
-                if (checks.some(check => check.plots) && (!changing || (f.y === last.y && f.outer === last.outer))) {
-                    for (const b of [f.price, f.chips]) require(Math.min(b.top - f.screen[0],
-                        f.screen[1] - b.bottom) >= -1, 'visible chart', f);
-                }
-                if (checks.some(check => check.quiet)) {
-                    require(Math.min(f.row.top - f.screen[0], f.screen[1] - f.row.bottom,
-                        f.actions.top - f.screen[0], f.screen[1] - f.actions.bottom) >= -1,
-                    'visible disclosure', f);
-                }
-            }
-            if (previous && (['press', 'release', 'font ready'].includes(phase) || (phase === 'font release' && held))) {
-                for (const key of ['actual', 'x', 'y', 'outer']) {
-                    require(previous[key] === last[key], phase + ' changed ' + key, {previous, last});
-                }
-            }
-            previous = last;
-        }
-        require(!awaitingResize.length, 'missing resize after viewport change', awaitingResize);
-        require(!held && !opening && !quiet, 'unfinished input', {held, opening, quiet: !!quiet});
-    }
-
     // A checkpoint labels the existing segment. It never starts one after an input,
     // which would omit an early transient. Endpoint runs install no frame observer.
     async function checkpointV9(page, phase, expected = {}) {
@@ -193,17 +80,9 @@ export function registerHoldingsInteractions() {
         await checkpointV9(page, 'wheel', {y: start + dy});
     }
 
-    async function expectHoldingPlotsMounted(page, ticker) {
-        const detail = page.locator(holdingsScroll).locator(`tr[data-investment-holding-detail="${ticker}"]`
-            + ':has(canvas.investment-stock-details-price-chart-canvas)'
-            + ':has(canvas[data-investment-stock-chips-canvas])');
-        await expect(detail, 'Both plots must be mounted for ' + ticker).toBeAttached();
-    }
-
     async function startV8Frames(page, ticker = 'TSLA', waitForClick = false) {
-        // The startup overlay may disappear before the preselected price canvas mounts.
-        // For click-driven disclosures, start observing before the first interaction.
-        if (!waitForClick) await expectHoldingPlotsMounted(page, ticker);
+        // Click runs start before the disclosure exists and record partial mounts.
+        if (!waitForClick) await expectHoldingPlotsV10(page, ticker);
         await page.evaluate(waitForClick => {
             const events = [];
             const controller = new AbortController();
@@ -211,8 +90,8 @@ export function registerHoldingsInteractions() {
             let count;
             let held = false;
             let divider = false;
-            const mark = (phase, input) => {
-                current = {phase, event: input?.type || phase, t: performance.now(),
+            const mark = (phase, input, animated = false) => {
+                current = {phase, animated, event: input?.type || phase, t: performance.now(),
                     coalescible: !!window.holdingsFramesV9?.coalescible,
                     trusted: input?.isTrusted, x: input?.clientX, y: input?.clientY};
                 count = 0;
@@ -261,28 +140,52 @@ export function registerHoldingsInteractions() {
                 const header = box(scroll.parentElement.querySelector(':scope > [data-table-header]'));
                 const detail = scroll.querySelector('tr[data-investment-holding-detail]');
                 const row = box(detail?.previousElementSibling);
-                const price = box(detail?.querySelector('.investment-stock-details-price-chart-canvas'));
-                const chips = box(detail?.querySelector('[data-investment-stock-chips-canvas]'));
+                const priceCanvas = detail?.querySelector('.investment-stock-details-price-chart-canvas');
+                const chipsCanvas = detail?.querySelector('[data-investment-stock-chips-canvas]');
+                // Intersect all clipping ancestors. The price stage can move with
+                // the canvas while the surrounding overflow-hidden card stays put.
+                const clips = new WeakMap();
+                const clip = el => {
+                    if (!el) return {clipLeft: 0, clipRight: document.documentElement.clientWidth};
+                    if (clips.has(el)) return clips.get(el);
+                    let bounds = clip(el.parentElement);
+                    const css = getComputedStyle(el);
+                    if (css.display !== 'contents' && css.overflowX !== 'visible') {
+                        const left = box(el).left + el.clientLeft;
+                        bounds = {clipLeft: Math.max(bounds.clipLeft, left),
+                            clipRight: Math.min(bounds.clipRight, left + el.clientWidth)};
+                    }
+                    clips.set(el, bounds);
+                    return bounds;
+                };
+                const inlineBox = el => el ? {...box(el), ...clip(el.parentElement)} : undefined;
+                const price = inlineBox(priceCanvas);
+                const chips = inlineBox(chipsCanvas);
                 const bar = document.getElementById('investment_section_resizer');
                 const table = box(scroll);
                 const viewport = box(outer);
                 const end = table.top + scroll.clientTop + scroll.clientHeight;
-                const tableLeft = table.left + scroll.clientLeft;
                 const outerLeft = viewport.left + outer.clientLeft;
+                const innerLeft = table.left + scroll.clientLeft;
                 events.push({
                     event, requested, t: performance.now(), width: innerWidth, height: innerHeight, dpr: devicePixelRatio,
                     owner: detail?.dataset.investmentHoldingDetail,
                     rowOwner: detail?.previousElementSibling?.dataset.investmentHoldingsTicker,
                     count: scroll.querySelectorAll('tr[data-investment-holding-detail]').length,
                     row, table, header, price, chips, viewport,
-                    actions: box(detail?.querySelector('.investment-holding-detail-actions')),
+                    inline: [Math.max(0, outerLeft, innerLeft), Math.min(innerWidth, document.documentElement.clientWidth,
+                        outerLeft + outer.clientWidth, innerLeft + scroll.clientWidth)],
+                    distinctPlots: priceCanvas instanceof HTMLCanvasElement
+                        && chipsCanvas instanceof HTMLCanvasElement && priceCanvas !== chipsCanvas,
+                    content: inlineBox(detail?.querySelector('.investment-holding-detail-content')),
+                    overview: inlineBox(detail?.querySelector('.investment-stock-details-overview')),
+                    priceHost: inlineBox(priceCanvas?.parentElement), chipsHost: inlineBox(chipsCanvas?.parentElement),
+                    actions: inlineBox(detail?.querySelector('.investment-holding-detail-actions')),
                     y: scroll.scrollTop, x: scroll.scrollLeft, max: scroll.scrollHeight - scroll.clientHeight,
                     client: scroll.clientHeight, top: row && row.top - header.bottom, below: row && end - row.bottom,
                     chartGap: price && chips && Math.min(price.top - header.bottom, chips.top - header.bottom,
                         end - price.bottom, end - chips.bottom),
                     outer: outer.scrollTop, outerMax: outer.scrollHeight - outer.clientHeight,
-                    horizontal: [Math.max(0, outerLeft, tableLeft),
-                        Math.min(innerWidth, outerLeft + outer.clientWidth, tableLeft + scroll.clientWidth)],
                     screen: [Math.max(0, viewport.top + outer.clientTop, header.bottom, table.top + scroll.clientTop),
                         Math.min(innerHeight, viewport.top + outer.clientTop + outer.clientHeight, end)],
                     actual: box(document.querySelector('.investment-report-card')).height,
@@ -306,8 +209,8 @@ export function registerHoldingsInteractions() {
                 const {phase, width, height} = pending.get(data);
                 pending.delete(data);
                 if (phase !== current) return;
-                // The viewport can change between rAF and this task, before the next
-                // resize event. Keep the read as evidence and require a matching resize.
+                // Chromium can change the viewport between rAF and this task, before
+                // the resize event. Retain that read without counting it as a painted frame.
                 if (innerWidth !== width || innerHeight !== height) record('viewport pending', {width, height});
                 else record('frame');
             };
@@ -830,7 +733,7 @@ export function registerHoldingsInteractions() {
                 const animation = reveal?.getAnimations().find(a => a.effect.getKeyframes().some(k => k.height));
                 const frames = window.holdingsFramesV9;
                 if (frames) {
-                    frames.mark('open');
+                    frames.mark('open', undefined, Boolean(animation) && !pause);
                     if (animation) {
                         animation.addEventListener('finish', () => frames.mark('disclosure finish'), {once: true});
                     } else {
@@ -851,104 +754,148 @@ export function registerHoldingsInteractions() {
         expect(await page.evaluate(() => window.v8HoldingClick)).toEqual({trusted: true, animated: !reduce});
     }
 
-    // Code version: v13.0.0
-    async function readMobileHoldingV8(page, ticker) {
-        const samples = await settledHoldings(page, ticker);
-        const state = await page.locator(holdingsScroll).evaluate(scroll => {
-            const workspace = scroll.closest('.investment-workspace-header');
-            const header = scroll.parentElement.querySelector(':scope > [data-table-header]');
-            const detail = scroll.querySelector('tr[data-investment-holding-detail]');
-            const box = el => el.getBoundingClientRect();
-            const bottom = el => box(el).top + el.clientTop + el.clientHeight;
-            // The summary toggle is independent of the open ticker. The ordinary
-            // History table stays mounted with zero layout boxes in this view.
-            const hosts = document.querySelectorAll('#investment_stock_details_table_host');
-            const inactive = document.querySelectorAll('#history_table_wrap');
-            if (hosts.length !== 1 || hosts[0].hidden || inactive.length !== 1
-                || !inactive[0].hidden || inactive[0].getClientRects().length) {
-                throw new Error('Expected only the stock detail header host to be visible');
+    // Code version: v13.0.1
+    // Evaluate against the current DOM on every read. Summary expansion is
+    // independent of whether the transaction host belongs to Stock Details.
+    function mobileHoldingSnapshotV10(scroll, ticker) {
+        const workspace = scroll.closest('.investment-workspace-header');
+        const box = el => el.getBoundingClientRect();
+        const bottom = el => box(el).top + el.clientTop + el.clientHeight;
+        const scrollable = el => ['auto', 'scroll', 'overlay'].includes(getComputedStyle(el).overflowY);
+        const one = (root, selector) => {
+            const nodes = root.querySelectorAll(selector);
+            if (nodes.length !== 1) throw new Error('Expected one ' + selector + ', saw ' + nodes.length);
+            return nodes[0];
+        };
+        const surface = one(workspace, '#investment_history_surface');
+        const ordinary = one(surface, ':scope > #history_table_wrap');
+        const stock = one(surface, ':scope > #investment_stock_details_table_host');
+        if (one(document, '#history_table_wrap') !== ordinary
+            || one(document, '#investment_stock_details_table_host') !== stock) {
+            throw new Error('Conflicting transaction header hosts');
+        }
+        const expanded = surface.classList.contains('is-stock-details-table-visible');
+        const inactive = expanded ? ordinary : stock;
+        if (expanded !== Boolean(ticker) || !inactive.hidden || inactive.getClientRects().length
+            || Array.from(inactive.querySelectorAll('[data-table-header]')).some(el => el.getClientRects().length)) {
+            throw new Error('Conflicting transaction hosts for ' + ticker);
+        }
+        const shell = expanded ? one(stock, ':scope > .investment-stock-details-table-shell') : ordinary;
+        const history = one(shell, ':scope > [data-table-header]');
+        if (!history.classList.contains(expanded ? 'investment-stock-details-table' : 'investment-ledger-table')
+            || Array.from(surface.querySelectorAll('[data-table-header]')).some(el => el !== history && !inactive.contains(el))) {
+            throw new Error('Unexpected transaction header');
+        }
+        const selected = '[data-investment-stock-link][aria-expanded="true"]';
+        const disclosure = 'tr[data-investment-holding-detail]';
+        const detail = expanded ? one(scroll, disclosure) : null;
+        if (expanded) {
+            const link = one(scroll, selected);
+            const owner = detail.previousElementSibling;
+            if (!owner?.contains(link) || link.dataset.investmentStockTicker !== ticker
+                || detail.dataset.investmentHoldingDetail !== ticker || owner.dataset.investmentHoldingsTicker !== ticker
+                || one(detail, '[data-investment-stock-allocation]').dataset.ticker !== ticker) {
+                throw new Error('Inconsistent selected ticker ' + ticker);
             }
-            const headers = hosts[0].querySelectorAll('.investment-stock-details-table-shell > [data-table-header]');
-            const history = headers[0];
-            if (headers.length !== 1 || !history.getClientRects().length || getComputedStyle(history).visibility !== 'visible') {
-                throw new Error('Expected one visible ticker transaction header');
-            }
-            const scrollable = el => ['auto', 'scroll', 'overlay'].includes(getComputedStyle(el).overflowY);
-            const plots = [box(detail.querySelector('.investment-stock-details-price-chart-canvas')),
-                box(detail.querySelector('[data-investment-stock-chips-canvas]'))];
-            const actions = box(detail.querySelector('.investment-holding-detail-actions'));
-            const row = box(detail.previousElementSibling);
-            const overview = header.querySelector('.investment-chart-stack');
-            const start = el => box(el).left + el.clientLeft;
-            const end = el => start(el) + el.clientWidth;
-            const left = Math.max(0, start(workspace), start(scroll));
-            const right = Math.min(innerWidth, end(workspace), end(scroll));
+        } else if (scroll.querySelector(selected) || scroll.querySelector(disclosure)) {
+            throw new Error('Unexpected selected ticker in ordinary History');
+        }
 
-            const transaction = box(history);
-            const inWorkspace = workspace.contains(history);
-            let x0 = Math.max(transaction.left, 0);
-            let x1 = Math.min(transaction.right, innerWidth);
-            let y0 = transaction.top;
-            let y1 = transaction.bottom;
-            let clipTop = 0;
-            let clipBottom = innerHeight;
-            let movesWithHeader = true;
-            for (let node = history.parentElement; node; node = node.parentElement) {
-                if (node === workspace) movesWithHeader = false;
-                const style = getComputedStyle(node);
-                if (style.display === 'contents') continue;
-                if (node === workspace || style.overflowX !== 'visible') {
-                    // Infer reserved whole pixels from rounded client metrics, then
-                    // subtract each gutter from the corresponding fractional edge.
-                    const bounds = box(node);
-                    const border = Number.parseFloat(style.borderLeftWidth) || 0;
-                    const leftGutter = Math.max(0, node.clientLeft - Math.round(border));
-                    const min = bounds.left + border + leftGutter;
-                    const max = bounds.right - (Number.parseFloat(style.borderRightWidth) || 0);
-                    const rightGutter = Math.max(0, Math.round(max - min) - node.clientWidth);
-                    x0 = Math.max(x0, min);
-                    x1 = Math.min(x1, max - rightGutter);
-                }
-                // Clips inside the workspace travel with the header. Clips above
-                // the workspace instead limit where scrolling can reveal it.
-                if (node === workspace || style.overflowY === 'visible') continue;
-                const top = box(node).top + node.clientTop;
-                if (movesWithHeader) {
-                    y0 = Math.max(y0, top);
-                    y1 = Math.min(y1, bottom(node));
-                } else {
-                    clipTop = Math.max(clipTop, top);
-                    clipBottom = Math.min(clipBottom, bottom(node));
-                }
+        const rect = box(history);
+        let x1 = Math.max(0, rect.left);
+        let x2 = Math.min(innerWidth, document.documentElement.clientWidth, rect.right);
+        let clippedTop = rect.top;
+        let clippedBottom = rect.bottom;
+        let clipTop = 0;
+        let clipBottom = innerHeight;
+        for (let el = history; el; el = el.parentElement) {
+            const css = getComputedStyle(el);
+            if (!el.isConnected || el.hidden || el.inert || el.getAttribute('aria-hidden') === 'true'
+                || css.display === 'none' || css.visibility !== 'visible' || Number(css.opacity) === 0
+                || (css.display !== 'contents' && (!el.getClientRects().length || box(el).width <= 0 || box(el).height <= 0))) {
+                throw new Error('Hidden or clipped transaction header or ancestor');
             }
-            // A wide table can pan. Require horizontal overlap and a readable
-            // header height, allowing one pixel for rounded client measurements.
-            if (!(x1 > x0 && y1 > y0 && y1 - y0 >= transaction.height - 1)) {
-                throw new Error('Clipped transaction header ' + JSON.stringify({transaction, x0, x1, y0, y1}));
+            if (el === history || css.display === 'contents') continue;
+            if (el === workspace || css.overflowX !== 'visible') {
+                // Subtract the reserved whole-pixel gutters from the fractional border box.
+                const bounds = box(el);
+                const border = Number.parseFloat(css.borderLeftWidth) || 0;
+                const left = bounds.left + border + Math.max(0, el.clientLeft - Math.round(border));
+                const right = bounds.right - (Number.parseFloat(css.borderRightWidth) || 0);
+                const gutter = Math.max(0, Math.round(right - left) - el.clientWidth);
+                x1 = Math.max(x1, left);
+                x2 = Math.min(x2, right - gutter);
             }
-            return {
-                t: performance.now(), width: innerWidth, x: scroll.scrollLeft, y: scroll.scrollTop,
-                owner: detail.dataset.investmentHoldingDetail, rowOwner: detail.previousElementSibling.dataset.investmentHoldingsTicker,
-                count: scroll.querySelectorAll('tr[data-investment-holding-detail]').length,
-                actual: box(document.querySelector('.investment-report-card')).height,
-                height: innerHeight, max: scroll.scrollHeight - scroll.clientHeight,
-                innerScrollable: scrollable(scroll), outerScrollable: scrollable(workspace),
-                history: {...transaction.toJSON(), inWorkspace, clipTop, clipBottom, clippedTop: y0, clippedBottom: y1},
-                outer: workspace.scrollTop, outerMax: workspace.scrollHeight - workspace.clientHeight,
-                screenTop: Math.max(0, box(workspace).top + workspace.clientTop),
-                screenBottom: Math.min(innerHeight, bottom(workspace)),
-                header: box(header).bottom, innerTop: Math.max(box(header).bottom, box(scroll).top + scroll.clientTop),
-                innerBottom: bottom(scroll), rowTop: row.top, rowBottom: row.bottom,
-                actionTop: actions.top, actionBottom: actions.bottom,
-                price: plots[0].toJSON(), chips: plots[1].toJSON(),
-                plotTop: Math.min(...plots.map(p => p.top)), plotBottom: Math.max(...plots.map(p => p.bottom)),
-                plotSize: Math.min(...plots.flatMap(p => [p.height, p.width])),
-                grid: box(detail.querySelector('.investment-stock-details-overview')).height,
-                overview: overview && box(overview).height,
-                horizontalGap: Math.min(...[actions, ...plots].flatMap(p => [p.left - left, right - p.right])),
-                overflow: Math.max(document.documentElement.scrollWidth - innerWidth, workspace.scrollWidth - workspace.clientWidth),
-            };
-        });
+            if (el === workspace || css.overflowY === 'visible') continue;
+            const top = box(el).top + el.clientTop;
+            if (workspace.contains(el)) {
+                // These clips travel with the header. Scrolling cannot restore the lost pixels.
+                clippedTop = Math.max(clippedTop, top);
+                clippedBottom = Math.min(clippedBottom, bottom(el));
+            } else {
+                clipTop = Math.max(clipTop, top);
+                clipBottom = Math.min(clipBottom, bottom(el));
+            }
+        }
+        if (!(x2 > x1 && clippedBottom > clippedTop && clippedBottom - clippedTop >= rect.height - 1)) {
+            throw new Error('Clipped transaction header ' + JSON.stringify({rect, x1, x2, clippedTop, clippedBottom}));
+        }
+        const transaction = {
+            history: {...rect.toJSON(), inWorkspace: workspace.contains(history), clipTop, clipBottom, clippedTop, clippedBottom},
+            height: innerHeight, outerScrollable: scrollable(workspace), outer: workspace.scrollTop,
+            outerMax: workspace.scrollHeight - workspace.clientHeight,
+            screenTop: Math.max(clipTop, box(workspace).top + workspace.clientTop),
+            screenBottom: Math.min(clipBottom, bottom(workspace)),
+        };
+        if (rect.top >= transaction.screenTop && rect.bottom <= transaction.screenBottom
+            && !history.contains(document.elementFromPoint((x1 + x2) / 2, (rect.top + rect.bottom) / 2))) {
+            throw new Error('Obscured transaction header');
+        }
+        if (!expanded) return transaction;
+        const header = scroll.parentElement.querySelector(':scope > [data-table-header]');
+        const plots = [box(one(detail, '.investment-stock-details-price-chart-canvas')),
+            box(one(detail, '[data-investment-stock-chips-canvas]'))];
+        const actions = box(detail.querySelector('.investment-holding-detail-actions'));
+        const row = box(detail.previousElementSibling);
+        const overview = header.querySelector('.investment-chart-stack');
+        const start = el => box(el).left + el.clientLeft;
+        const end = el => start(el) + el.clientWidth;
+        const left = Math.max(0, start(workspace), start(scroll));
+        const right = Math.min(innerWidth, end(workspace), end(scroll));
+        return {
+            t: performance.now(), width: innerWidth, x: scroll.scrollLeft, y: scroll.scrollTop,
+            owner: detail.dataset.investmentHoldingDetail, rowOwner: detail.previousElementSibling.dataset.investmentHoldingsTicker,
+            count: scroll.querySelectorAll('tr[data-investment-holding-detail]').length,
+            actual: box(document.querySelector('.investment-report-card')).height,
+            ...transaction, max: scroll.scrollHeight - scroll.clientHeight,
+            innerScrollable: scrollable(scroll),
+            header: box(header).bottom, innerTop: Math.max(box(header).bottom, box(scroll).top + scroll.clientTop),
+            innerBottom: bottom(scroll), rowTop: row.top, rowBottom: row.bottom,
+            actionTop: actions.top, actionBottom: actions.bottom,
+            price: plots[0].toJSON(), chips: plots[1].toJSON(),
+            plotTop: Math.min(...plots.map(p => p.top)), plotBottom: Math.max(...plots.map(p => p.bottom)),
+            plotSize: Math.min(...plots.flatMap(p => [p.height, p.width])),
+            grid: box(detail.querySelector('.investment-stock-details-overview')).height,
+            overview: overview && box(overview).height,
+            horizontalGap: Math.min(...[actions, ...plots].flatMap(p => [p.left - left, right - p.right])),
+            overflow: Math.max(document.documentElement.scrollWidth - innerWidth, workspace.scrollWidth - workspace.clientWidth),
+        };
+    }
+
+    async function expectHoldingPlotsV10(page, ticker) {
+        // A stable disclosure can still be waiting for the price host to stabilize.
+        // Gate on the selected disclosure's DOM, never on a desired scroll position.
+        const selected = page.locator(holdingsScroll).locator(
+            `tr[data-investment-holding-detail="${ticker}"]`
+            + ':has(canvas.investment-stock-details-price-chart-canvas):has(canvas[data-investment-stock-chips-canvas])',
+        );
+        await expect(selected, 'Both current plots must be mounted for ' + ticker).toBeAttached();
+    }
+
+    async function readMobileHoldingV8(page, ticker) {
+        await expectHoldingPlotsV10(page, ticker);
+        const samples = await settledHoldings(page, ticker);
+        const state = await page.locator(holdingsScroll).evaluate(mobileHoldingSnapshotV10, ticker);
         expect(samples.map(s => s.top)).toEqual(samples.map(() => state.y));
         expect([state.count, state.owner, state.rowOwner]).toEqual([1, ticker, ticker]);
         holdingsDiagnosticsV8.get(page).endpoints.push(state);
@@ -979,19 +926,42 @@ export function registerHoldingsInteractions() {
         }
         check('both plots', Math.min(s.price.top, s.chips.top), Math.max(s.price.bottom, s.chips.bottom));
 
-        // History is outside the Holdings table. Its header cannot use inner travel.
-        if (s.history) {
-            const {top, bottom, width, inWorkspace, clippedTop = top, clippedBottom = bottom} = s.history;
-            const start = inWorkspace ? Math.max(s.screenTop, s.history.clipTop ?? 0) : 0;
-            const end = inWorkspace ? Math.min(s.screenBottom, s.history.clipBottom ?? s.height) : s.height;
-            // Align the surviving interval with the fixed clip as far as legal travel
-            // allows. The one-pixel tolerance applies to total loss at this position.
-            const shift = inWorkspace && s.outerScrollable ? Math.max(-s.outer, Math.min(outerLeft, clippedTop - start)) : 0;
-            const visible = Math.min(end, clippedBottom - shift) - Math.max(start, clippedTop - shift);
-            expect(Math.min(width, bottom - top), JSON.stringify(s.history)).toBeGreaterThan(0);
-            expect(visible - (bottom - top), JSON.stringify(s)).toBeGreaterThanOrEqual(-1);
-            expect(visible, JSON.stringify(s.history)).toBeGreaterThan(0);
-        }
+        expectTransactionHeaderV10(s);
+    }
+
+    function expectTransactionHeaderV10(s) {
+        // Neither transaction header can borrow travel from the Holdings table.
+        const outerLeft = s.outerScrollable ? Math.max(0, s.outerMax - s.outer) : 0;
+        const {top, bottom, width, inWorkspace, clippedTop = top, clippedBottom = bottom} = s.history;
+        const start = inWorkspace ? Math.max(s.screenTop, s.history.clipTop ?? 0) : 0;
+        const end = inWorkspace ? Math.min(s.screenBottom, s.history.clipBottom ?? s.height) : s.height;
+        // One pixel of rounding applies across both fixed and moving clips together.
+        const shift = inWorkspace && s.outerScrollable ? Math.max(-s.outer, Math.min(outerLeft, clippedTop - start)) : 0;
+        const visible = Math.min(end, clippedBottom - shift) - Math.max(start, clippedTop - shift);
+        expect(Math.min(width, bottom - top), JSON.stringify(s.history)).toBeGreaterThan(0);
+        expect(visible - (bottom - top), JSON.stringify(s)).toBeGreaterThanOrEqual(-1);
+        expect(visible, JSON.stringify(s.history)).toBeGreaterThan(0);
+        expect(Math.min(top - shift - start, end - (bottom - shift)), JSON.stringify(s)).toBeGreaterThanOrEqual(-1);
+    }
+
+    for (const motion of ['no-preference', 'reduce']) {
+        test(`tracks the active transaction header through ticker changes and collapse (${motion})`, async ({page}) => {
+            await openMobileHoldingV8(page, 390, 1_230, 'view=holdings', motion);
+            const scroll = page.locator(holdingsScroll);
+            const ordinary = async () => {
+                await settledHoldings(page, 'META');
+                expectTransactionHeaderV10(await scroll.evaluate(mobileHoldingSnapshotV10, null));
+            };
+            await ordinary();
+            for (const ticker of ['META', 'EUV']) {
+                await scroll.locator(`[data-investment-stock-link][data-investment-stock-ticker="${ticker}"]`).click();
+                expectTransactionHeaderV10(await readMobileHoldingV8(page, ticker));
+            }
+            await scroll.locator('.investment-holding-detail-collapse').click();
+            await ordinary();
+            await scroll.locator('[data-investment-stock-link][data-investment-stock-ticker="META"]').click();
+            expectTransactionHeaderV10(await readMobileHoldingV8(page, 'META'));
+        });
     }
 
     function expectMobileHoldingV8(s, expanded) {
@@ -1205,7 +1175,11 @@ export function registerHoldingsInteractions() {
                         const x = r.left + r.width / 2;
                         const y = r.top + r.height / 2;
                         if (!el.contains(document.elementFromPoint(x, y))) throw new Error('Divider is obscured');
-                        el.addEventListener('pointerdown', e => { window.desktopDividerPointerV8 = e.pointerId; }, {once: true});
+                        window.resizedSplitPressV10 = false;
+                        el.addEventListener('pointerdown', e => {
+                            window.desktopDividerPointerV8 = e.pointerId;
+                            window.resizedSplitPressV10 = e.isTrusted && e.button === 0 && e.composedPath().includes(el);
+                        }, {once: true});
                         return {x, y};
                     });
                     if (framed) await startV8Frames(page);
@@ -1224,6 +1198,7 @@ export function registerHoldingsInteractions() {
                     } finally {
                         await page.mouse.up();
                     }
+                    expect(await page.evaluate(() => window.resizedSplitPressV10)).toBe(true);
                     const end = await readMobileHoldingV8(page, 'TSLA');
                     await checkpointV9(page, 'release', {y: end.y, outer: end.outer});
                     if (framed) {
@@ -1320,8 +1295,9 @@ export function registerHoldingsInteractions() {
                 await page.waitForFunction(() => window.v8Opening.playState === 'paused');
                 const start = await scroll.evaluate(el => el.scrollTop);
                 if (framed) {
-                    // Keep recording the opening phase while the paused row awaits its charts.
-                    await expectHoldingPlotsMounted(page, ticker);
+                    // Pausing the height animation does not pause asynchronous plot mounting.
+                    // Keep checking the opening frames until both canvases are attached.
+                    await expectHoldingPlotsV10(page, ticker);
                     await page.evaluate(() => window.holdingsFramesV9.mark('paused'));
                 }
                 await checkpointV9(page, 'paused', {y: start});
@@ -1390,7 +1366,7 @@ export function registerHoldingsInteractions() {
                 await checkpointV9(page, 'resize', {width: 390, height, actual: after.actual, y: after.y, outer: after.outer});
                 expectMobileHoldingV8(await readMobileHoldingV8(page, 'TSLA'), expanded);
                 const samples = await finishV8Frames(page);
-                // Use the same viewport before, during and after the swap, including the return from desktop.
+                // The same stacked viewport must retain its header through the swap and the return from desktop.
                 const heights = samples.filter(s => s.event === 'frame' && s.width === 390).map(s => s.header.height);
                 expect(Math.max(...heights) - Math.min(...heights)).toBeLessThanOrEqual(1);
             });
@@ -1483,7 +1459,7 @@ export function registerHoldingsInteractions() {
         }
     }
 
-    // Code version: v12.0.0
+    // Code version: v13.0.1
     // Position the pointer and prepare event-only evidence before pointerdown.
     // The held interval has no frame recorder, scroll probes or locator checks.
     for (const motion of ['no-preference', 'reduce']) {
@@ -1504,37 +1480,80 @@ export function registerHoldingsInteractions() {
                         baseline = await scroll.evaluate(el => {
                             const box = el.getBoundingClientRect();
                             const divider = document.querySelector('#investment_section_resizer');
-                            const events = window.holdingsInputsV9 = [];
+                            const events = [];
+                            const routing = [];
+                            const controller = new AbortController();
+                            const signal = controller.signal;
+                            let phase = 'start';
+                            let receipts = 0;
+                            let complete;
+                            let interrupted = false;
+                            // Each trusted wheel must produce a scroll on its own table before the next input.
+                            window.waitHoldingReceiptV10 = count => {
+                                if (interrupted || receipts >= count) return;
+                                return new Promise(resolve => { complete = resolve; });
+                            };
+                            const record = e => {
+                                const path = e.composedPath();
+                                const target = path.includes(divider) ? 'divider' : path.includes(el) ? 'table' : 'outside';
+                                routing.push({type: e.type, trusted: e.isTrusted, target, phase,
+                                    id: e.pointerId, dx: e.deltaX, dy: e.deltaY});
+                                if (e.type === 'scroll') receipts++;
+                                if (e.type === 'wheel' && target !== 'table') interrupted = true;
+                                if (e.type === 'scroll' || interrupted) {
+                                    complete?.();
+                                    complete = undefined;
+                                }
+                            };
+                            window.addEventListener('scroll', e => {
+                                if (phase === 'held' && e.target === el) record(e);
+                            }, {passive: true, capture: true, signal});
                             let active = null;
                             const capture = (phase, id) => events.push([phase, id,
                                 divider.classList.contains('is-resizing'), id !== null && divider.hasPointerCapture(id)]);
                             window.markHoldingsDragV12 = phase => capture(phase, active);
                             // Bubbling follows every handle listener even if the binding was replaced.
-                            window.addEventListener('pointerdown', e => capture('start', e.pointerId), {once: true});
+                            window.addEventListener('pointerdown', e => capture('start', e.pointerId), {once: true, signal});
                             for (const type of ['pointerdown', 'pointerup', 'wheel']) {
                                 window.addEventListener(type, e => {
+                                    record(e);
                                     const wheel = e.type === 'wheel';
                                     const hit = e.composedPath().includes(wheel ? el : divider);
                                     events.push([e.type, e.isTrusted, hit, wheel ? e.deltaY : e.pointerId]);
-                                    if (e.type === 'pointerdown') active = e.pointerId;
+                                    if (e.type === 'pointerdown') {
+                                        active = e.pointerId;
+                                        phase = 'held';
+                                    }
                                     if (e.type === 'pointerup') {
                                         capture('before release', e.pointerId);
+                                        phase = 'after';
                                         active = null;
                                     }
-                                }, {passive: true, capture: true});
+                                }, {passive: true, capture: true, signal});
                             }
-                            // Capture loss after a normal pointerup is expected.
+                            // An interruption of the active pointer invalidates the entire interval.
+                            const interrupt = type => {
+                                if (active === null) return;
+                                events.push([type, active]);
+                                interrupted = true;
+                                complete?.();
+                            };
                             for (const type of ['lostpointercapture', 'pointercancel']) {
                                 window.addEventListener(type, e => {
-                                    if (e.pointerId === active) events.push([type, active]);
-                                }, {capture: true});
+                                    if (e.pointerId === active) interrupt(type);
+                                }, {capture: true, signal});
                             }
-                            window.addEventListener('blur', () => {
-                                if (active !== null) events.push(['blur', active]);
-                            });
+                            window.addEventListener('blur', () => interrupt('blur'), {signal});
                             document.addEventListener('visibilitychange', () => {
-                                if (active !== null && document.visibilityState === 'hidden') events.push(['hidden', active]);
-                            });
+                                if (document.visibilityState === 'hidden') interrupt('hidden');
+                            }, {signal});
+                            window.finishHoldingInputsV10 = () => {
+                                controller.abort();
+                                delete window.finishHoldingInputsV10;
+                                delete window.waitHoldingReceiptV10;
+                                delete window.markHoldingsDragV12;
+                                return {events, routing};
+                            };
                             return {y: el.scrollTop, outer: el.closest('.investment-workspace-header').scrollTop,
                                 height: document.querySelector('.investment-report-card').getBoundingClientRect().height,
                                 point: [box.left + 24, box.bottom - 23]};
@@ -1543,9 +1562,10 @@ export function registerHoldingsInteractions() {
                         await page.mouse.down();
                         held = true;
                         if (deltas.length) await page.mouse.move(...baseline.point);
-                        for (const dy of deltas) {
+                        for (const [index, dy] of deltas.entries()) {
                             await page.mouse.wheel(0, dy);
                             await renderWithoutReadingV9(page);
+                            await page.evaluate(count => window.waitHoldingReceiptV10(count), index + 1);
                         }
                         await renderWithoutReadingV9(page);
                         // Bracket font delivery and the wait without reading layout. A single
@@ -1562,7 +1582,9 @@ export function registerHoldingsInteractions() {
                 const target = baseline.y + deltas.reduce((a, b) => a + b, 0);
                 for (const frame of await settledHoldings(page, 'TSLA')) expect(frame.top).toBe(target);
                 await expect(bar).not.toHaveClass(/is-resizing/);
-                const events = await page.evaluate(() => window.holdingsInputsV9);
+                const {events, routing} = await page.evaluate(() => window.finishHoldingInputsV10());
+                const endpoint = {baseline, events, routing, wheel, motion, delay};
+                holdingsDiagnosticsV8.get(page).endpoints.push(endpoint);
                 const pointer = events[0]?.[3];
                 expect(Number.isInteger(pointer)).toBe(true);
                 expect(events).toEqual([
@@ -1572,30 +1594,36 @@ export function registerHoldingsInteractions() {
                     ['request release', pointer, true, true],
                     ['pointerup', true, true, pointer], ['before release', pointer, true, true],
                 ]);
+                endpoint.delivery = assertHoldingInputsV10(routing, deltas);
                 expect(await bar.evaluate(el => [
                     document.querySelector('.investment-report-card').getBoundingClientRect().height,
                     Number(el.getAttribute('aria-valuenow')),
                     document.querySelector('#investment_holdings_panel .investment-holdings-table-scroll')
                         .closest('.investment-workspace-header').scrollTop,
                 ])).toEqual([baseline.height, Math.round(baseline.height), baseline.outer]);
-                await expectFontScrollRecovery(page, scroll, baseline.y, deltas.length > 0);
+                await expectFontScrollRecovery(page, scroll, baseline.y, deltas);
             });
         }
     }
 
     // A missed round trip and a real one have the same endpoint. Only the
     // manual scroll should stay at zero after clamping and restoring the range.
-    async function expectFontScrollRecovery(page, scroll, start, manual) {
+    async function expectFontScrollRecovery(page, scroll, start, deltas) {
+        const manual = deltas.length > 0;
         const range = () => scroll.evaluate(el => el.scrollHeight - el.clientHeight);
         await page.setViewportSize({width: 836, height: manual ? 3_200 : 2_800});
         await expect.poll(range).toBe(0);
-        for (const frame of await settledHoldings(page, 'TSLA')) {
+        const clamped = await settledHoldings(page, 'TSLA');
+        for (const frame of clamped) {
             expect(frame.max).toBe(0);
             expect(frame.top).toBe(0);
         }
         await page.setViewportSize({width: 836, height: 1_230});
         await expect.poll(range).toBeGreaterThanOrEqual(start);
-        for (const frame of await settledHoldings(page, 'TSLA')) {
+        const restored = await settledHoldings(page, 'TSLA');
+        holdingsDiagnosticsV8.get(page).endpoints.push({clamped, restored});
+        for (const frame of restored) {
+            assertHoldingIntentV10(deltas, start, clamped.at(-1).top, clamped.at(-1).max, frame.top, frame.max);
             expect(frame.top).toBe(manual ? 0 : start);
             if (!manual) expect(Math.min(frame.gap, frame.below)).toBeGreaterThanOrEqual(-1);
         }
@@ -1652,8 +1680,18 @@ export function registerHoldingsInteractions() {
                         await expect(bar).toHaveClass(/is-resizing/);
                         await checkpointV9(page, 'press', {y: start});
                         if (wheel) {
-                            await trackedWheelV9(page, scroll, start, -1);
-                            if (wheel === 'round trip') await trackedWheelV9(page, scroll, start - 1, 1);
+                            const deltas = wheel === 'round trip' ? [-1, 1] : [-1];
+                            const positions = [];
+                            holdingsDiagnosticsV8.get(page).endpoints.push({
+                                start, deltas, positions, wheel, motion: reducedMotion, delay: after,
+                            });
+                            let from = start;
+                            for (const dy of deltas) {
+                                await trackedWheelV9(page, scroll, from, dy);
+                                positions.push(await scroll.evaluate(el => el.scrollTop));
+                                from += dy;
+                            }
+                            assertObservedHoldingTravelV10(start, deltas, positions);
                             await expect(bar).toHaveAttribute('aria-valuenow', await bar.getAttribute('aria-valuemin'));
                         }
                         // Keep the timed reproduction independent of the frame recorder.
@@ -1691,7 +1729,7 @@ export function registerHoldingsInteractions() {
                     }
                 }
 
-                await expectFontScrollRecovery(page, scroll, start, Boolean(wheel));
+                await expectFontScrollRecovery(page, scroll, start, wheel === 'round trip' ? [-1, 1] : wheel ? [-1] : []);
             });
         }
     }

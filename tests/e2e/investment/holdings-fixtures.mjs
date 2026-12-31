@@ -1,4 +1,4 @@
-/* Code version: v1.0.0 */
+/* Code version: v10.0.2 */
 import {expect} from '@playwright/test';
 import {mockInvestmentReadApis} from '../critical_flows/support.mjs';
 

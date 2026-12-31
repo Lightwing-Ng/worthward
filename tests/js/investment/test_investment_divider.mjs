@@ -1,4 +1,4 @@
-/* Holdings adapter and shared resizer event tests. Code version: v1.9.1 */
+/* Holdings adapter and shared resizer event tests. Code version: v1.9.2 */
 
 import assert from 'node:assert/strict';
 import {getEventListeners} from 'node:events';
@@ -102,6 +102,10 @@ function split({space = 1122, holdings = true, expanded = holdings, setup} = {})
             trackInvestmentHoldingPosition(scroll, row);
             send(window, 'resize');
             frame();
+        },
+        close() {
+            expanded = false;
+            send(header, 'investment:holding-detail-closed');
         },
         resize(available) {
             header.clientHeight = available + 10;
@@ -311,11 +315,20 @@ for (const key of ['Home', 'End']) {
 test('stacked Holdings reserves the live header and fits a deep link until a vertical scroll', () => {
     let shell;
     let panel;
+    let onStyleChange;
     let overview = true;
     const padding = () => parseFloat(shell.style.getPropertyValue('--scrollable-data-table-header-height'));
     const s = split({setup({window, header, card, scroll, row, detail, Element}) {
         window.WORTHWARD_RESPONSIVE = {media: () => ({matches: true})};
         panel = header;
+        window.MutationObserver = class {
+            constructor(notify) { this.notify = notify; }
+            observe(target, options) {
+                if (target === shell && options.attributeFilter?.includes('style')) {
+                    onStyleChange = () => this.notify([{type: 'attributes', target, attributeName: 'style'}]);
+                }
+            }
+        };
         const tableHeader = new Element();
         Object.defineProperty(tableHeader, 'offsetHeight', {get: () => overview ? 448 : 216});
         tableHeader.getBoundingClientRect = () => ({height: tableHeader.offsetHeight, bottom: tableHeader.offsetHeight});
@@ -344,6 +357,15 @@ test('stacked Holdings reserves the live header and fits a deep link until a ver
     assert.equal(padding(), 448);
     assert.equal(s.scroll.scrollLeft, 54);
     assert.equal(panel.style.getPropertyValue('--investment-overview-min-height'), '802px');
+    assert.equal(panel.style.getPropertyValue('--investment-history-min-height'), '212px');
+    // The table finishes aligning its columns after the resize callback and before paint.
+    overview = false;
+    onStyleChange();
+    assert.equal(padding(), 216);
+    overview = true;
+    onStyleChange();
+    assert.equal(padding(), 448);
+    assert.equal(s.scroll.scrollTop, 494);
     s.userScroll(493);
     overview = false;
     s.resize(1122);
@@ -1196,6 +1218,65 @@ for (const inset of [0, 0.6]) {
     });
 }
 
+for (const key of ['ArrowDown', 'ArrowUp', 'Home', 'End']) {
+    test(`a captured ${key} reports the changed floor without accepting the command`, () => {
+        const {s, changeInset} = insetSplit(14);
+        s.key('Home');
+        assert.equal(sampleSplit(s, 'before').actual, 494);
+        s.pointer('pointerdown', 575);
+        changeInset(15);
+        s.key(key);
+        for (const phase of ['synchronous', 'frame']) {
+            const {actual, aria} = sampleSplit(s, phase);
+            assert.equal(actual, 495);
+            assert.deepEqual(aria, [495, 495, 980]);
+            assert.equal(s.handle.getAttribute('aria-valuetext'), 'Overview 42 percent');
+            s.frame();
+        }
+        s.pointer('pointercancel', 575);
+    });
+}
+
+test('an unrelated key does not perform a layout-changing range read', () => {
+    const {s, changeInset} = insetSplit(14);
+    s.key('Home');
+    changeInset(15);
+    s.key('Escape');
+    assert.equal(sampleSplit(s, 'unrelated command').actual, 494);
+    s.resize(1192);
+    assert.equal(sampleSplit(s, 'after resize').actual, 495);
+});
+
+test('a passive floor clamp refines its inset before the next observer and preserves the ratio', () => {
+    const {s} = measuredInsetSplit(15.6, {expanded: false});
+    s.pointer('pointerdown', 642);
+    s.pointer('pointerup', 702.25);
+    s.expand();
+    s.resize(1122);
+    assert.equal(sampleSplit(s, 'open').actual, 621.25);
+    s.resize(890);
+    const stop = sampleSplit(s, 'first clamp');
+    assert.equal(stop.client - 28, 410);
+    assert.equal(stop.actual, 496);
+    assert.deepEqual(stop.aria, [496, 496, 678]);
+    s.resize(1122);
+    assert.equal(sampleSplit(s, 'restored').actual, 621.25);
+});
+
+test('collapse releases the chart floor synchronously before the focus visibility check', () => {
+    const {s} = measuredInsetSplit(0, {expanded: false});
+    s.resize(592);
+    s.expand();
+    s.resize(592);
+    assert.equal(s.scroll.clientHeight, 438);
+    s.close();
+    assert.equal(s.scroll.clientHeight, 254);
+    assert.equal(s.card.getBoundingClientRect().height, 296);
+    assert.equal(s.handle.getAttribute('aria-valuenow'), '296');
+    s.frame();
+    assert.equal(s.scroll.clientHeight, 254);
+});
+
 for (const grabbing of [false, true]) {
     test(`two persisted returns retain one working split, active capture ${grabbing}`, () => {
         const observers = [];
@@ -1248,9 +1329,13 @@ for (const grabbing of [false, true]) {
             s.pointer('pointerup', 606);
             s.frame();
             check(start + 40);
-            assert.equal(observers.length, 2);
-            for (const observer of observers) {
-                assert.ok(!observer.disconnected);
+            const active = observers.filter(observer => !observer.disconnected);
+            assert.equal(active.length, 2);
+            for (const observer of observers.filter(observer => observer.disconnected)) {
+                observer.notify([{target: s.card, type: 'attributes', attributeName: 'hidden'}]);
+                assert.equal(s.frames.size, 0, 'a retired observer cannot schedule layout');
+            }
+            for (const observer of active) {
                 observer.notify([{target: s.card, type: 'attributes', attributeName: 'hidden'}]);
                 assert.equal(s.frames.size, 1);
                 s.frame();
