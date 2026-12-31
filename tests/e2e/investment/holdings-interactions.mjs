@@ -1,4 +1,4 @@
-/* Code version: v10.0.5 */
+/* Code version: v10.0.6 */
 import {expect, test} from '@playwright/test';
 import {
     assertHoldingInputsV10,
@@ -226,6 +226,15 @@ export function registerHoldingsInteractions() {
                 get phase() { return current.phase; },
                 async check(phase, expected) {
                     for (let n = 0; n < 3; n++) await new Promise(requestAnimationFrame);
+                    // Animation callbacks schedule the reads. A busy renderer can deliver
+                    // their MessageChannel tasks later, even after the third callback.
+                    const segment = current;
+                    const deadline = performance.now() + 2_000;
+                    while (count < 2) {
+                        if (performance.now() >= deadline) throw new Error('Missing Holdings frame samples for ' + phase);
+                        await new Promise(requestAnimationFrame);
+                        if (current !== segment) throw new Error('Holdings input changed while sampling ' + phase);
+                    }
                     events.push({event: 'check', for: phase, label: phase, ...expected, count, t: performance.now()});
                 },
                 finish() {
