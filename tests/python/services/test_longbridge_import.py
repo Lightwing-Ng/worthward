@@ -1,7 +1,7 @@
 """
 Regression tests for Longbridge cash-flow matching.
 
-Code version: v0.9.3
+Code version: v0.9.4
 - Added: HSBC open-position tax-lot attestations retain exact DRAM and EUV
   trade counts, quantities, and expected ending shares.
 - Added: paired-file reconciliation zero is not treated as an authoritative
@@ -478,6 +478,7 @@ class LongbridgeHkImportTest(unittest.TestCase):
     def setUpClass(cls) -> None:
         fund, orders = longbridge_files("HK")
         cls.fund_details_text = fund.read_text(encoding="utf-8")
+        cls.addClassCleanup(delattr, cls, "fund_details_text")
         account = fund.name.partition(" ")[0]
         evidence = patch.object(
             investment_import_service,
@@ -496,6 +497,7 @@ class LongbridgeHkImportTest(unittest.TestCase):
             fund_details_filename=fund.name,
             history_orders_filename=orders.name,
         )
+        cls.addClassCleanup(delattr, cls, "payload")
 
     def test_applies_only_explicit_broker_performance_calibrations(self) -> None:
         snapshot = self.payload["performance_snapshot"]

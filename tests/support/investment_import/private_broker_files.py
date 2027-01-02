@@ -1,18 +1,44 @@
 """Resolve explicitly selected, local-only broker regression files.
 
-Code version: v0.1.0
+Code version: v0.2.0
 """
 
 from __future__ import annotations
 
 import os
 import re
+from contextlib import contextmanager
+from multiprocessing import parent_process
 from pathlib import Path
+from threading import current_thread, local, main_thread
 from unittest import SkipTest
 
 
+_scope = local()
+
+
+@contextmanager
+def replay_scope(variable: str, directory: str | None):
+    """Keep selectors in the test thread. Never export them to child processes."""
+    previous = getattr(_scope, "current", None)
+    _scope.current = (os.getpid(), variable, directory)
+    try:
+        yield
+    finally:
+        _scope.current = previous
+
+
 def _directory(variable: str) -> Path:
-    value = os.environ.get(variable)
+    if current_thread() is not main_thread() or parent_process() is not None:
+        raise RuntimeError("Resolve private broker files in the serial test process.")
+    current = getattr(_scope, "current", None)
+    if current is None:
+        # Standalone resolver tests supply their own environment via monkeypatch.
+        value = os.environ.get(variable)
+    else:
+        pid, key, value = current
+        if pid != os.getpid() or key != variable or value is None:
+            raise RuntimeError("Broker files requested outside the matching private replay.")
     if value is None:
         raise SkipTest(f"Private broker replay requires {variable}.")
     directory = Path(value)
