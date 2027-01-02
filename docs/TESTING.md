@@ -1,6 +1,6 @@
 # Testing guide
 
-Documentation version: `v1.110.1`
+Documentation version: `v1.110.2`
 
 ## Isolated UI regression gate
 
@@ -107,6 +107,21 @@ and CI.
 | `WORTHWARD_TEST_FUTU_HK_DIR` | February and March 2023 statements named `<account>-2-202302-*.pdf` and `<account>-2-202303-*.pdf` | 1 |
 | `WORTHWARD_TEST_LONGBRIDGE_HK_DIR` | `<account> Fund Details.txt` and `<account> Historyorders.xlsx` for HK | 3 |
 | `WORTHWARD_TEST_LONGBRIDGE_SG_DIR` | The corresponding SG export pair | 2 |
+
+Use a fresh serial pytest process for private replays. The runner removes
+the three directory variables before application imports. Only the local
+file resolver receives a selected path. Futu HK and Longbridge SG use it
+during marked unittest calls, including instance setup and cleanup.
+Longbridge HK owns a fully marked class and releases its cached values
+during class cleanup. Module hooks and mixed-class hooks have no access.
+Resolve files on the main thread before dispatching work. The resolver
+rejects calls from background threads and multiprocessing children.
+
+The harness checks the six test identities and marker ownership before
+filtering. Update the inventory together with any deliberate rename. A
+configured distributed launch is rejected. Workers must exclude private
+items even if they did not inherit a selector. Keep all three variables
+unset for distributed runs and select `-m 'not private_broker'`.
 
 Use absolute directory paths. An unset variable skips only its own group.
 An invalid directory, missing file, symbolic link to a file, ambiguous

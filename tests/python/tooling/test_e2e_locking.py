@@ -1,6 +1,6 @@
 """Regression coverage for exclusive Playwright runtime ownership."""
 
-# Code version: v1.4.1
+# Code version: v1.4.2
 
 from __future__ import annotations
 
@@ -23,31 +23,147 @@ PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
 @pytest.mark.parametrize("hosted", [False, True])
 def test_local_replay_paths_never_reach_ui_or_ci(tmp_path: Path, hosted: bool) -> None:
-    """Use a tiny synthetic checkout to exercise the real conftest import boundary."""
+    """Verify order, class caching, worker inheritance, and missing marks."""
     tests = tmp_path / "tests"
     services = tests / "python/services"
     web = tests / "python/web"
-    for folder in (services, web):
+    directory = tmp_path / "empty"
+    for folder in (services, web, directory):
         folder.mkdir(parents=True)
     shutil.copy2(PROJECT_ROOT / "tests/conftest.py", tests)
-    key = "WORTHWARD_TEST_LONGBRIDGE_HK_DIR"
-    probe = f"import os\ndef test_account():\n    assert os.environ.get('{key}') is None\n"
-    (web / "test_page.py").write_text(probe, encoding="utf-8")
-    (services / "test_longbridge_sg_import.py").write_text(probe, encoding="utf-8")
-    (services / "test_longbridge_import.py").write_text(
-        probe if hosted else probe.replace(" is None", " == 'synthetic-source'"), encoding="utf-8",
+    shutil.copy2(PROJECT_ROOT / "pytest.ini", tmp_path)
+    key = "WORTHWARD_TEST_LONGBRIDGE_SG_DIR"
+    probe = f"""import os
+from concurrent.futures import ThreadPoolExecutor
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+import pytest
+
+from tests.support.investment_import.private_broker_files import _directory
+
+
+def check(private=False):
+    key = {key!r}
+    assert key not in os.environ
+    assert "WORTHWARD_HSBC_ACCOUNT_NUMBER" not in os.environ
+    assert "LONGBRIDGE_ACCESS_TOKEN" not in os.environ
+    if private and not {hosted}:
+        assert _directory(key) == Path({str(directory)!r})
+        with ThreadPoolExecutor(max_workers=1) as pool, pytest.raises(RuntimeError):
+            pool.submit(_directory, key).result(timeout=10)
+        subprocess.run([sys.executable, "-c", f"import os; assert {{key!r}} not in os.environ"], check=True)
+    else:
+        with pytest.raises(unittest.SkipTest if {hosted} else RuntimeError):
+            _directory(key)
+
+
+def setup_module():
+    check()
+
+
+def teardown_module():
+    check()
+
+
+class LongbridgeSgImportTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        check()
+
+    @classmethod
+    def tearDownClass(cls):
+        check()
+
+    @pytest.mark.private_broker
+    def test_source_files_replay_flat_tqqq_and_nvda_positions(self):
+        assert os.environ["FIRST"] == ("ordinary" if hasattr(type(self), "seen") else "private")
+        check(private=True)
+
+    def test_ordinary(self):
+        type(self).seen = True
+        check()
+"""
+    target = services / "test_longbridge_sg_import.py"
+    target.write_text(probe, encoding="utf-8")
+    (web / "test_page.py").write_text(
+        f"import os\ndef test_page():\n    assert {key!r} not in os.environ\n", encoding="utf-8",
     )
+    environment = {
+        **os.environ, "CI": "true" if hosted else "", key: str(directory),
+        "WORTHWARD_HSBC_ACCOUNT_NUMBER": "synthetic", "LONGBRIDGE_ACCESS_TOKEN": "synthetic",
+        "PYTHONPATH": str(PROJECT_ROOT), "PYTEST_ADDOPTS": "",
+    }
+    for name in ("PYTEST_XDIST_WORKER", "PYTEST_XDIST_WORKER_COUNT"):
+        environment.pop(name, None)
+
+    def run(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [sys.executable, "-m", "pytest", "-q", *args], cwd=tmp_path,
+            env=environment, text=True, capture_output=True, timeout=60,
+        )
+
+    prefix = f"{target}::LongbridgeSgImportTests::"
+    replay = prefix + "test_source_files_replay_flat_tqqq_and_nvda_positions"
+    ordinary = prefix + "test_ordinary"
+    for order in ((replay, ordinary), (ordinary, replay)):
+        environment["FIRST"] = "private" if order[0] == replay else "ordinary"
+        result = run(*order, str(web))
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "3 passed" in result.stdout
+    environment["PYTEST_XDIST_WORKER"] = "gw0"
+    blocked = run(replay)
+    assert blocked.returncode == 4 and "serial pytest" in blocked.stderr
+    environment.pop("PYTEST_XDIST_WORKER")
+    target.write_text(probe.replace("    @pytest.mark.private_broker", ""), encoding="utf-8")
+    missing = run("-m", "private_broker")
+    assert missing.returncode == 4 and "private_broker" in missing.stderr
+    assert not list(directory.iterdir())
+
+
+def test_private_broker_collection_contract():
+    """Keep all six original-document tests discoverable without running them."""
     result = subprocess.run(
-        [sys.executable, "-m", "pytest", "-q", str(services), str(web)],
-        cwd=tmp_path,
-        env={
-            **os.environ, "CI": "true" if hosted else "", key: "synthetic-source",
-            "PYTHONPATH": str(PROJECT_ROOT), "PYTEST_ADDOPTS": "",
-        },
+        [sys.executable, "-m", "pytest", "-q", "--collect-only", "-m", "private_broker",
+         "tests/python/services/test_investment_import.py",
+         "tests/python/services/test_longbridge_import.py",
+         "tests/python/services/test_longbridge_sg_import.py"],
+        cwd=PROJECT_ROOT, env={**os.environ, "PYTEST_ADDOPTS": "", "PYTEST_XDIST_WORKER": ""},
         text=True, capture_output=True, timeout=60,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "3 passed" in result.stdout
+    ids = [line for line in result.stdout.splitlines() if line.startswith("tests/python/services/")]
+    assert len(ids) == len(set(ids)) == 6
+
+
+@pytest.mark.parametrize("fail_setup", [False, True])
+def test_private_hk_class_releases_cached_inputs(monkeypatch, fail_setup):
+    """Exercise the real class setup and cleanup with in-memory sentinels."""
+    from unittest.mock import Mock
+
+    from tests.python.services import test_longbridge_import as hk
+
+    class Probe(hk.LongbridgeHkImportTest):
+        pass
+
+    fund, orders = Mock(), Mock()
+    fund.name, orders.name = "SYNTHETIC", "SYNTHETIC"
+    monkeypatch.setattr(hk, "longbridge_files", lambda _: (fund, orders))
+    parse = Mock(side_effect=RuntimeError("synthetic") if fail_setup else None)
+    monkeypatch.setattr(hk, "build_investment_payload_from_longbridge_hk_files", parse)
+    try:
+        if fail_setup:
+            with pytest.raises(RuntimeError, match="synthetic"):
+                Probe.setUpClass()
+        else:
+            Probe.setUpClass()
+            assert Probe.payload is parse.return_value
+    finally:
+        Probe.doClassCleanups()
+    assert not hasattr(Probe, "fund_details_text")
+    assert not hasattr(Probe, "payload")
 
 
 def _wait_for(path: Path, *, timeout: float = 15.0) -> None:
